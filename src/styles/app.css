@@ -941,6 +941,23 @@ mark.folio-find {
   border-radius: 6px;
 }
 
+.doc-prose ins.docx-ins {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 2px;
+  background: var(--accent-soft);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.doc-prose del.docx-del {
+  text-decoration: line-through;
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
 .tabular-shell {
   display: flex;
   flex-direction: column;

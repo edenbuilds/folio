@@ -57,7 +57,15 @@ fn run_cli(args: &[String]) -> Result<(), String> {
         }))?,
         other => return Err(format!("Unknown CLI command: {other}")),
     };
-    println!("{}", serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
+    let json_out = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    if let Err(err) = writeln!(out, "{json_out}").and_then(|()| out.flush()) {
+        if err.kind() == io::ErrorKind::BrokenPipe {
+            return Ok(());
+        }
+        return Err(err.to_string());
+    }
     Ok(())
 }
 

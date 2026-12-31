@@ -4,7 +4,7 @@ const ALLOWED_TAGS = [
   "h1", "h2", "h3", "h4", "h5", "h6",
   "p", "br", "hr", "blockquote", "pre", "code",
   "ul", "ol", "li", "dl", "dt", "dd",
-  "strong", "em", "del", "s", "sub", "sup", "mark",
+  "strong", "em", "u", "ins", "del", "s", "sub", "sup", "mark",
   "table", "thead", "tbody", "tfoot", "tr", "th", "td",
   "a", "img", "div", "span", "input",
 ];
