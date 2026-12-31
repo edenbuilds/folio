@@ -56,8 +56,8 @@ for p in src-tauri/Info.plist src-tauri/Entitlements.plist src-tauri/Entitlement
   plutil -lint "$p" >/dev/null 2>&1 && ok "Valid plist: $p" || fail "Invalid plist: $p"
 done
 
-if grep -q "X62Q8VT4D3" src-tauri/Entitlements.plist; then
-  warn "src-tauri/Entitlements.plist still contains X62Q8VT4D3 placeholder"
+if grep -q "YOUR_TEAM_ID" src-tauri/Entitlements.plist; then
+  warn "src-tauri/Entitlements.plist still contains YOUR_TEAM_ID placeholder"
 fi
 
 # 6. Icons
