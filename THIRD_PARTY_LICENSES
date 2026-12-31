@@ -1,0 +1,35 @@
+Folio Third-Party Licenses
+==========================
+
+Folio is dual-licensed under MIT OR Apache-2.0. All bundled third-party
+dependencies use permissive open-source licenses (MIT, Apache-2.0, BSD-2-Clause,
+BSD-3-Clause, ISC, or Unlicense). No AGPL or GPL dependencies are included.
+
+Frontend (JavaScript / TypeScript)
+----------------------------------
+- React & React DOM (https://github.com/facebook/react) — MIT
+- Tauri API & Plugins (https://github.com/tauri-apps/tauri) — MIT OR Apache-2.0
+- Tiptap (@tiptap/core, @tiptap/react, @tiptap/starter-kit, @tiptap/pm) — MIT
+- ProseMirror (via @tiptap/pm) — MIT
+- @tanstack/react-virtual — MIT
+- PDF.js (pdfjs-dist, https://github.com/mozilla/pdf.js) — Apache-2.0
+- pdf-lib (https://github.com/Hopding/pdf-lib) — MIT
+- KaTeX (https://github.com/KaTeX/KaTeX) — MIT
+- Mermaid (https://github.com/mermaid-js/mermaid) — MIT
+- DOMPurify (https://github.com/cure53/DOMPurify) — Apache-2.0 OR MPL-2.0 (used under Apache-2.0)
+- highlight.js (https://github.com/highlightjs/highlight.js) — BSD-3-Clause
+
+Backend (Rust / Cargo)
+----------------------
+- Tauri (https://github.com/tauri-apps/tauri) — MIT OR Apache-2.0
+- comrak (https://github.com/kivikakk/comrak) — BSD-2-Clause
+- calamine (https://github.com/tafia/calamine) — MIT
+- umya-spreadsheet (https://github.com/MathNya/umya-spreadsheet) — MIT
+- csv (https://github.com/BurntSushi/csv) — Unlicense OR MIT
+- zip (https://github.com/zip-rs/zip2) — MIT
+- quick-xml (https://github.com/tafia/quick-xml) — MIT
+- serde & serde_json — MIT OR Apache-2.0
+- thiserror — MIT OR Apache-2.0
+- uuid — Apache-2.0 OR MIT
+- base64 — MIT OR Apache-2.0
+- notify (file watching for live reload) — CC0-1.0 OR Artistic-2.0
