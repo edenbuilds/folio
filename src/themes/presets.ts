@@ -86,13 +86,13 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: "graphite-dark",
     label: "Graphite Dark",
     mode: "dark",
-    canvas: "#17161b",
-    cardBg: "#232229",
-    fg: "#f1f2f6",
-    fgMuted: "#a8a7b8",
-    sidebarBg: "#1f1e25",
-    toolbarBg: "#17161b",
-    accent: "#5c80ff",
+    canvas: "#141318",
+    cardBg: "#1c1b22",
+    fg: "#f4f4f6",
+    fgMuted: "#9a9aa8",
+    sidebarBg: "#18171e",
+    toolbarBg: "#1c1b22",
+    accent: "#3760f9",
     fontBody:
       '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
     fontMono: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
@@ -218,6 +218,17 @@ export function applyThemeSettings(
   const preset = THEME_PRESETS.find((p) => p.id === settings.presetId) ?? THEME_PRESETS[0];
   const root = document.documentElement;
   const effectiveMode = resolveEffectiveTheme(settings.themeMode, systemPrefersDark);
+  const prevMode = root.dataset.themeMode;
+  const prevPreset = root.dataset.themePreset;
+
+  if (prevMode && (prevMode !== effectiveMode || prevPreset !== preset.id)) {
+    root.classList.add("theme-switching");
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
+    });
+  }
 
   root.dataset.themePreset = preset.id;
   root.dataset.themePreference = settings.themeMode;
@@ -240,7 +251,7 @@ export function applyThemeSettings(
   root.style.setProperty("--accent", effectiveAccent);
   root.style.setProperty(
     "--accent-soft",
-    effectiveMode === "dark" ? "rgba(92, 128, 255, 0.22)" : "#dad9fb"
+    effectiveMode === "dark" ? "rgba(55, 96, 249, 0.18)" : "#dad9fb"
   );
 
   const cellPad =

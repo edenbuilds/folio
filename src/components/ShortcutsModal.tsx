@@ -56,7 +56,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Cmd", "-"], label: "Zoom out" },
       { keys: ["Cmd", "0"], label: "Reset zoom to 100%" },
       { keys: ["Cmd", "Shift", "D"], label: "Cycle Light / Dark / System theme" },
-      { keys: ["Cmd", ","], label: "Open Customize drawer" },
+      { keys: ["Cmd", ","], label: "Open Settings drawer" },
       { keys: ["Cmd", "J"], label: "Toggle AI assistant drawer" },
       { keys: ["Cmd", "/"], label: "Toggle shortcuts sheet" },
     ],
@@ -101,10 +101,11 @@ export function ShortcutsModal({ open, onClose }: Props) {
             </p>
           </div>
           <button
-            className="mac-btn icon-btn"
+            className="icon-btn"
             type="button"
             onClick={onClose}
             aria-label="Close shortcuts"
+            title="Close (Esc)"
           >
             <CloseIcon size={14} />
           </button>

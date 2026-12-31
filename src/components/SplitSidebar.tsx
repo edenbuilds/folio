@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 const MIN_W = 190;
-const MAX_W = 360;
-const DEFAULT_W = 240;
+const MAX_W = 340;
+const DEFAULT_W = 236;
 
 function rubberband(overshoot: number, dim = 120, c = 0.55): number {
   return (overshoot * dim * c) / (dim + c * Math.abs(overshoot));
@@ -139,6 +139,7 @@ export function SplitSidebar({ open, children }: Props) {
       className="sidebar"
       style={{ width, opacity: open || width > 2 ? 1 : 0 }}
       aria-hidden={!open}
+      aria-label="Document sidebar"
     >
       <div className="sidebar-top-spacer" data-tauri-drag-region />
       <div className="sidebar-scroll" style={{ width: savedWidth }}>
@@ -149,6 +150,7 @@ export function SplitSidebar({ open, children }: Props) {
           className="sidebar-resizer"
           role="separator"
           aria-orientation="vertical"
+          aria-label="Resize sidebar"
           aria-valuemin={MIN_W}
           aria-valuemax={MAX_W}
           aria-valuenow={Math.round(Math.min(MAX_W, Math.max(MIN_W, width)))}

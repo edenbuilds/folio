@@ -6,6 +6,7 @@ import {
   type ThemeMode,
   type UserThemeSettings,
 } from "../themes/presets";
+import { CloseIcon, KeyboardIcon, TerminalIcon } from "./Icons";
 
 interface Props {
   open: boolean;
@@ -13,6 +14,8 @@ interface Props {
   onChange: (next: UserThemeSettings) => void;
   onClose: () => void;
   onCopyStyledHtml: () => void;
+  onOpenAi: () => void;
+  onOpenShortcuts: () => void;
   canExportHtml: boolean;
 }
 
@@ -22,6 +25,8 @@ export function SettingsDrawer({
   onChange,
   onClose,
   onCopyStyledHtml,
+  onOpenAi,
+  onOpenShortcuts,
   canExportHtml,
 }: Props) {
   if (!open) return null;
@@ -32,11 +37,17 @@ export function SettingsDrawer({
   const extensions = listExtensions();
 
   return (
-    <aside className="side-drawer" aria-label="Customization Settings">
+    <aside className="side-drawer" aria-label="Settings">
       <div className="drawer-header">
-        <strong>Customize</strong>
-        <button className="mac-btn" type="button" onClick={onClose}>
-          Done
+        <strong>Settings</strong>
+        <button
+          className="icon-btn"
+          type="button"
+          onClick={onClose}
+          aria-label="Close settings"
+          title="Close (Esc)"
+        >
+          <CloseIcon size={13} />
         </button>
       </div>
 
@@ -50,7 +61,7 @@ export function SettingsDrawer({
                 type="button"
                 role="radio"
                 aria-checked={settings.themeMode === mode}
-                className={`mac-btn pill-tool flex-1 ${settings.themeMode === mode ? "active" : ""}`}
+                className={`segmented-btn ${settings.themeMode === mode ? "active" : ""}`}
                 onClick={() => update("themeMode", mode)}
               >
                 {mode === "auto" ? "System" : mode === "light" ? "Light" : "Dark"}
@@ -58,7 +69,7 @@ export function SettingsDrawer({
             ))}
           </div>
           <p className="drawer-hint">
-            Follows macOS Light or Dark appearance automatically when set to System. Press Cmd+Shift+D to cycle.
+            Follows macOS appearance when set to System. Press Cmd+Shift+D to cycle.
           </p>
         </section>
 
@@ -84,15 +95,18 @@ export function SettingsDrawer({
                   className="preset-swatch"
                   style={{ background: preset.canvas, borderColor: preset.accent }}
                 />
-                {preset.label}
+                <span className="preset-label">{preset.label}</span>
               </button>
             ))}
           </div>
         </section>
 
         <section className="drawer-section">
+          <div className="drawer-label">Reading &amp; Layout</div>
           <label className="drawer-row">
-            <span>Font Size ({settings.fontSizePx}px)</span>
+            <span>
+              Font Size <strong className="tabular-val">{settings.fontSizePx}px</strong>
+            </span>
             <input
               type="range"
               min={12}
@@ -102,7 +116,9 @@ export function SettingsDrawer({
             />
           </label>
           <label className="drawer-row">
-            <span>Line Height ({settings.lineHeight.toFixed(2)})</span>
+            <span>
+              Line Height <strong className="tabular-val">{settings.lineHeight.toFixed(2)}</strong>
+            </span>
             <input
               type="range"
               min={1.2}
@@ -113,7 +129,9 @@ export function SettingsDrawer({
             />
           </label>
           <label className="drawer-row">
-            <span>Reading Width ({settings.measureCh}ch)</span>
+            <span>
+              Measure <strong className="tabular-val">{settings.measureCh}ch</strong>
+            </span>
             <input
               type="range"
               min={52}
@@ -125,6 +143,7 @@ export function SettingsDrawer({
           <label className="drawer-row">
             <span>Accent Color</span>
             <input
+              className="color-input"
               type="color"
               value={settings.accentColor}
               onChange={(e) => update("accentColor", e.target.value)}
@@ -145,16 +164,53 @@ export function SettingsDrawer({
         </section>
 
         <section className="drawer-section">
+          <div className="drawer-label">Tools &amp; Help</div>
+          <div className="drawer-link-list">
+            <button
+              className="drawer-link-row"
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenAi();
+              }}
+            >
+              <span className="drawer-link-left">
+                <TerminalIcon size={14} />
+                <span>AI Assistant (BYOK)</span>
+              </span>
+              <kbd className="kbd-pill">Cmd+J</kbd>
+            </button>
+            <button
+              className="drawer-link-row"
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenShortcuts();
+              }}
+            >
+              <span className="drawer-link-left">
+                <KeyboardIcon size={14} />
+                <span>Keyboard Shortcuts</span>
+              </span>
+              <kbd className="kbd-pill">Cmd+/</kbd>
+            </button>
+          </div>
+          <p className="drawer-hint">
+            BYOK assistant connects only when you click Run. API keys are stored in macOS Keychain.
+          </p>
+        </section>
+
+        <section className="drawer-section">
           <div className="drawer-label">Scoped Custom CSS</div>
           <textarea
             className="drawer-code"
-            rows={5}
+            rows={4}
             placeholder="p { margin-bottom: 1.1em; }&#10;h1 { letter-spacing: -0.03em; }"
             value={settings.customCss}
             onChange={(e) => update("customCss", e.target.value)}
           />
           <p className="drawer-hint">
-            Scoped strictly inside document content; remote URLs and @import are stripped.
+            Scoped inside document content. Remote URLs and @import rules are stripped.
           </p>
         </section>
 
@@ -167,10 +223,10 @@ export function SettingsDrawer({
               disabled={!canExportHtml}
               onClick={onCopyStyledHtml}
             >
-              Copy Styled HTML
+              Copy HTML
             </button>
             <button className="mac-btn" type="button" onClick={() => window.print()}>
-              Print / Save PDF
+              Print / PDF
             </button>
             <button
               className="mac-btn"
@@ -183,7 +239,7 @@ export function SettingsDrawer({
         </section>
 
         <section className="drawer-section">
-          <div className="drawer-label">Loaded Extensions ({extensions.length})</div>
+          <div className="drawer-label">Extensions ({extensions.length})</div>
           {extensions.map((ext) => (
             <div className="ext-row" key={ext.id}>
               <strong>{ext.name}</strong>

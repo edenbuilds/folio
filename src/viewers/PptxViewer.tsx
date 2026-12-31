@@ -225,6 +225,7 @@ interface Props {
   searchQuery?: string;
   onDirtyChange: (dirty: boolean) => void;
   onMatchStateChange?: (state: SearchMatchState) => void;
+  onMetaChange?: (meta: { slideIndex: number; slideCount: number; titles: string[]; zoom: number }) => void;
 }
 
 export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewer(
@@ -237,13 +238,14 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
     searchQuery = "",
     onDirtyChange,
     onMatchStateChange,
+    onMetaChange,
   },
   ref
 ) {
   const [slides, setSlides] = useState<SlideModel[]>(() => initialSlides.map(slideToModel));
   const [activeIdx, setActiveIdx] = useState(0);
   const [notesOpen, setNotesOpen] = useState(true);
-  const [thumbsOpen, setThumbsOpen] = useState(true);
+  const [thumbsOpen, setThumbsOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [activeHitIdx, setActiveHitIdx] = useState(0);
   const [undoStack, setUndoStack] = useState<SlideModel[][]>([]);
@@ -260,6 +262,15 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
     setRedoStack([]);
     onDirtyChange(false);
   }, [docId, initialSlides, onDirtyChange]);
+
+  useEffect(() => {
+    onMetaChange?.({
+      slideIndex: activeIdx,
+      slideCount: slides.length,
+      titles: slides.map((s, i) => s.title.trim() || `Slide ${i + 1}`),
+      zoom,
+    });
+  }, [activeIdx, slides, zoom, onMetaChange]);
 
   const current = slides[activeIdx] ?? slides[0];
 

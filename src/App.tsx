@@ -17,11 +17,23 @@ import { AiDrawer } from "./components/AiDrawer";
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
 import {
   AlertIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
   CloseIcon,
+  EditIcon,
+  FileEmptyIcon,
+  FolderOpenIcon,
   FolioMark,
   HomeTabIcon,
   KindBadge,
   PlusIcon,
+  SaveIcon,
+  SearchIcon,
+  SettingsIcon,
+  SidebarIcon,
   ThemeModeIcon,
 } from "./components/Icons";
 import { JumpPopover } from "./components/JumpPopover";
@@ -109,14 +121,35 @@ const SUPPORTED_EXTENSIONS = [
   "ico",
 ] as const;
 
-const FORMAT_GROUPS = [
-  { badge: "MD" as const, label: "Markdown", exts: ".md, .mdx" },
-  { badge: "DOCX" as const, label: "Word", exts: ".docx" },
-  { badge: "PDF" as const, label: "PDF", exts: ".pdf" },
-  { badge: "XLSX" as const, label: "Spreadsheets", exts: ".csv, .tsv, .xlsx, .xls, .ods" },
-  { badge: "PPTX" as const, label: "Presentations", exts: ".pptx" },
-  { badge: "IMG" as const, label: "Images", exts: ".png, .jpg, .webp, .gif, .svg" },
+const FORMAT_CHIPS = [
+  { badge: "MD" as const, label: "MD" },
+  { badge: "DOCX" as const, label: "DOCX" },
+  { badge: "PDF" as const, label: "PDF" },
+  { badge: "XLSX" as const, label: "XLSX" },
+  { badge: "CSV" as const, label: "CSV" },
+  { badge: "PPTX" as const, label: "PPTX" },
+  { badge: "IMG" as const, label: "Images" },
 ] as const;
+
+interface PdfMeta {
+  pageNum: number;
+  pageCount: number;
+  scale: number;
+}
+
+interface PptxMeta {
+  slideIndex: number;
+  slideCount: number;
+  titles: string[];
+  zoom: number;
+}
+
+interface ImageMeta {
+  width: number;
+  height: number;
+  zoomPercent: number;
+  zoomMode: "fit" | "actual" | "custom";
+}
 
 interface FolioTab {
   id: string;
@@ -134,6 +167,9 @@ interface FolioTab {
   matchState: SearchMatchState;
   zoomPercent: number;
   scrolled: boolean;
+  pdfMeta?: PdfMeta;
+  pptxMeta?: PptxMeta;
+  imageMeta?: ImageMeta;
 }
 
 let tabCounter = 1;
@@ -306,6 +342,30 @@ function tabBadgeKind(tab: FolioTab) {
   return fileBadgeFromPath(tab.path);
 }
 
+function buildDocMetaSubtitle(tab: FolioTab): string | null {
+  const doc = tab.doc;
+  if (!doc) return null;
+  const parts: string[] = [];
+  if (doc.initial.kind === "pdf" && tab.pdfMeta && tab.pdfMeta.pageCount > 0) {
+    parts.push(`${tab.pdfMeta.pageCount} ${tab.pdfMeta.pageCount === 1 ? "page" : "pages"}`);
+  } else if (doc.initial.kind === "pptx" && tab.pptxMeta && tab.pptxMeta.slideCount > 0) {
+    parts.push(`${tab.pptxMeta.slideCount} ${tab.pptxMeta.slideCount === 1 ? "slide" : "slides"}`);
+  } else if (doc.initial.kind === "tabular") {
+    if (doc.initial.sheets.length > 1) {
+      parts.push(`${doc.initial.sheets.length} sheets`);
+    } else if (doc.initial.sheets.length === 1) {
+      const r = doc.initial.sheets[0].rowCount;
+      parts.push(`${r.toLocaleString()} ${r === 1 ? "row" : "rows"}`);
+    }
+  } else if (doc.initial.kind === "image") {
+    const w = tab.imageMeta?.width || doc.initial.width || 0;
+    const h = tab.imageMeta?.height || doc.initial.height || 0;
+    if (w > 0 && h > 0) parts.push(`${w}x${h} px`);
+  }
+  parts.push(formatBytes(doc.metadata.sizeBytes));
+  return parts.join(" · ");
+}
+
 function shortcutAction(e: KeyboardEvent): string | undefined {
   const key = e.key.toLowerCase();
   if (key === "tab" && e.ctrlKey) return e.shiftKey ? "previous-tab" : "next-tab";
@@ -328,6 +388,8 @@ export default function App() {
   const [tabs, renderTabs] = useState<FolioTab[]>(() => [createWelcomeTab()]);
   const [activeTabId, renderActiveTabId] = useState(tabs[0].id);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [recentExpanded, setRecentExpanded] = useState(true);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -355,6 +417,9 @@ export default function App() {
   const proseRefObjs = useRef<Record<string, React.RefObject<HTMLElement | null>>>({});
   const dirtyHandlers = useRef<Record<string, (dirty: boolean) => void>>({});
   const matchHandlers = useRef<Record<string, (state: SearchMatchState) => void>>({});
+  const pdfMetaHandlers = useRef<Record<string, (meta: PdfMeta) => void>>({});
+  const pptxMetaHandlers = useRef<Record<string, (meta: PptxMeta) => void>>({});
+  const imageMetaHandlers = useRef<Record<string, (meta: ImageMeta) => void>>({});
   const scrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const tabsRef = useRef<FolioTab[]>(tabs);
@@ -474,6 +539,9 @@ export default function App() {
     delete proseRefObjs.current[tabId];
     delete dirtyHandlers.current[tabId];
     delete matchHandlers.current[tabId];
+    delete pdfMetaHandlers.current[tabId];
+    delete pptxMetaHandlers.current[tabId];
+    delete imageMetaHandlers.current[tabId];
     delete scrollRefs.current[tabId];
   }, []);
 
@@ -518,6 +586,69 @@ export default function App() {
               : { ...t, matchState }
           );
         matchHandlers.current[tabId] = fn;
+      }
+      return fn;
+    },
+    [updateTab]
+  );
+
+  const getPdfMetaHandler = useCallback(
+    (tabId: string) => {
+      let fn = pdfMetaHandlers.current[tabId];
+      if (!fn) {
+        fn = (pdfMeta: PdfMeta) =>
+          updateTab(tabId, (t) =>
+            t.pdfMeta &&
+            t.pdfMeta.pageNum === pdfMeta.pageNum &&
+            t.pdfMeta.pageCount === pdfMeta.pageCount &&
+            t.pdfMeta.scale === pdfMeta.scale
+              ? t
+              : { ...t, pdfMeta }
+          );
+        pdfMetaHandlers.current[tabId] = fn;
+      }
+      return fn;
+    },
+    [updateTab]
+  );
+
+  const getPptxMetaHandler = useCallback(
+    (tabId: string) => {
+      let fn = pptxMetaHandlers.current[tabId];
+      if (!fn) {
+        fn = (pptxMeta: PptxMeta) =>
+          updateTab(tabId, (t) =>
+            t.pptxMeta &&
+            t.pptxMeta.slideIndex === pptxMeta.slideIndex &&
+            t.pptxMeta.slideCount === pptxMeta.slideCount &&
+            t.pptxMeta.zoom === pptxMeta.zoom &&
+            t.pptxMeta.titles.length === pptxMeta.titles.length &&
+            t.pptxMeta.titles.every((v, i) => v === pptxMeta.titles[i])
+              ? t
+              : { ...t, pptxMeta }
+          );
+        pptxMetaHandlers.current[tabId] = fn;
+      }
+      return fn;
+    },
+    [updateTab]
+  );
+
+  const getImageMetaHandler = useCallback(
+    (tabId: string) => {
+      let fn = imageMetaHandlers.current[tabId];
+      if (!fn) {
+        fn = (imageMeta: ImageMeta) =>
+          updateTab(tabId, (t) =>
+            t.imageMeta &&
+            t.imageMeta.width === imageMeta.width &&
+            t.imageMeta.height === imageMeta.height &&
+            t.imageMeta.zoomPercent === imageMeta.zoomPercent &&
+            t.imageMeta.zoomMode === imageMeta.zoomMode
+              ? t
+              : { ...t, imageMeta }
+          );
+        imageMetaHandlers.current[tabId] = fn;
       }
       return fn;
     },
@@ -1246,45 +1377,135 @@ export default function App() {
   };
 
   const handleSelectHeading = (id: string) => {
+    setActiveHeadingId(id);
     const prose = proseRefs.current[currentTabId];
     const target = prose?.querySelector(`#${CSS.escape(id)}`) ?? document.getElementById(id);
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  // Update active heading scroll spy when scrolling Markdown or DOCX prose.
+  const syncActiveHeading = useCallback(
+    (tabId: string) => {
+      if (tabId !== activeTabIdRef.current) return;
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      const list = tab?.doc?.metadata.headings ?? [];
+      if (list.length === 0) {
+        setActiveHeadingId(null);
+        return;
+      }
+      const scroller = scrollRefs.current[tabId];
+      const prose = proseRefs.current[tabId];
+      if (!scroller || !prose) return;
+      const cutoff = scroller.getBoundingClientRect().top + 120;
+      let current: string | null = list[0].id;
+      for (const h of list) {
+        const el = prose.querySelector(`#${CSS.escape(h.id)}`);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= cutoff) current = h.id;
+        else break;
+      }
+      setActiveHeadingId(current);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (headings.length === 0) {
+      setActiveHeadingId(null);
+      return;
+    }
+    setActiveHeadingId(headings[0].id);
+    const raf = requestAnimationFrame(() => syncActiveHeading(currentTabId));
+    return () => cancelAnimationFrame(raf);
+  }, [currentTabId, headings, syncActiveHeading]);
+
   const isDocScrolled = effectiveActiveTab.scrolled;
+  const showTabStrip = tabs.length > 1;
+  const activeMetaSubtitle = buildDocMetaSubtitle(effectiveActiveTab);
+  const activeBadge = activeDoc
+    ? fileBadgeFromDocKind(activeDoc.metadata.kind, activeDoc.metadata.fileName)
+    : null;
+  const docKind = activeDoc?.initial.kind ?? null;
+  const showSavePill =
+    Boolean(activeDoc) && (effectiveActiveTab.editMode || effectiveActiveTab.isDirty);
 
   return (
     <div
-      className={`window-frame ${sidebarOpen ? "" : "sidebar-collapsed"} ${isDragging ? "is-dragging" : ""}`}
+      className={`window-frame ${sidebarOpen ? "" : "sidebar-collapsed"} ${showTabStrip ? "has-tab-strip" : ""} ${isDragging ? "is-dragging" : ""}`}
       onDragEnter={handleHtmlDragEnter}
       onDragOver={handleHtmlDragOver}
       onDragLeave={handleHtmlDragLeave}
       onDrop={handleHtmlDrop}
     >
       <SplitSidebar open={sidebarOpen}>
-        {headings.length > 0 && (
-          <>
+        {(docKind === "markdown" || docKind === "docx") && (
+          <div className="sidebar-group">
             <div className="sidebar-section-label">Outline</div>
-            {headings.map((h) => (
-              <a
-                key={h.id}
-                className="sidebar-item"
-                href={`#${h.id}`}
-                style={{ paddingLeft: `${(h.level - 1) * 12 + 10}px` }}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleSelectHeading(h.id);
-                }}
-              >
-                {h.text}
-              </a>
-            ))}
-          </>
+            {headings.length > 0 ? (
+              headings.map((h) => (
+                <a
+                  key={h.id}
+                  className={`sidebar-item sidebar-outline-item ${activeHeadingId === h.id ? "active" : ""}`}
+                  href={`#${h.id}`}
+                  style={{ paddingLeft: `${(h.level - 1) * 12 + 12}px` }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleSelectHeading(h.id);
+                  }}
+                >
+                  <span className="sidebar-item-label">{h.text}</span>
+                </a>
+              ))
+            ) : (
+              <p className="sidebar-hint">No headings in this document.</p>
+            )}
+          </div>
         )}
 
-        {sheets.length > 0 && (
-          <>
-            <div className="sidebar-section-label">Sheets</div>
+        {docKind === "pdf" && (
+          <div className="sidebar-group">
+            <div className="sidebar-section-label">
+              Pages
+              {effectiveActiveTab.pdfMeta && effectiveActiveTab.pdfMeta.pageCount > 0 && (
+                <span className="sidebar-section-count">
+                  {effectiveActiveTab.pdfMeta.pageCount}
+                </span>
+              )}
+            </div>
+            {effectiveActiveTab.pdfMeta && effectiveActiveTab.pdfMeta.pageCount > 0 ? (
+              <div className="sidebar-page-list" role="listbox" aria-label="PDF pages">
+                {Array.from(
+                  { length: effectiveActiveTab.pdfMeta.pageCount },
+                  (_, i) => i + 1
+                ).map((p) => {
+                  const isCurrent = p === effectiveActiveTab.pdfMeta?.pageNum;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      role="option"
+                      aria-selected={isCurrent}
+                      className={`sidebar-item ${isCurrent ? "active" : ""}`}
+                      onClick={() => pdfRefs.current[currentTabId]?.jumpToPage(p)}
+                    >
+                      <span className="sidebar-num-badge">{p}</span>
+                      <span className="sidebar-item-label">Page {p}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="sidebar-hint">Loading pages...</p>
+            )}
+          </div>
+        )}
+
+        {docKind === "tabular" && sheets.length > 0 && (
+          <div className="sidebar-group">
+            <div className="sidebar-section-label">
+              Sheets
+              <span className="sidebar-section-count">{sheets.length}</span>
+            </div>
             {sheets.map((s) => (
               <button
                 key={s.index}
@@ -1294,263 +1515,368 @@ export default function App() {
                   updateTab(currentTabId, (t) => ({ ...t, activeSheetIndex: s.index }))
                 }
               >
-                {s.name}
-                {s.hidden ? " (hidden)" : ""}
+                <span className="sidebar-item-label">
+                  {s.name}
+                  {s.hidden ? " (hidden)" : ""}
+                </span>
+                <span className="sidebar-item-meta">
+                  {s.rowCount.toLocaleString()}x{s.colCount}
+                </span>
               </button>
             ))}
-          </>
-        )}
-
-        {headings.length === 0 && sheets.length === 0 && (
-          <div className="sidebar-empty">
-            <div className="sidebar-section-label">Workspace</div>
-            <p className="sidebar-hint">
-              {activeDoc
-                ? `${activeDoc.metadata.fileName} (${formatBytes(activeDoc.metadata.sizeBytes)})`
-                : `${tabs.length} open ${tabs.length === 1 ? "tab" : "tabs"}. Open any Markdown, Word, PDF, Spreadsheet, PPTX, or Image file.`}
-            </p>
-            <div className="sidebar-open-tabs">
-              <div className="sidebar-section-label">Open Tabs</div>
-              {tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className={`sidebar-item ${tab.id === currentTabId ? "active" : ""}`}
-                  onClick={() => setActiveTabId(tab.id)}
-                >
-                  <span className="sidebar-tab-title">{tabDisplayTitle(tab)}</span>
-                  {tab.isDirty && <span className="dirty-dot" title="Unsaved changes" />}
-                </button>
-              ))}
-            </div>
           </div>
         )}
+
+        {docKind === "pptx" && (
+          <div className="sidebar-group">
+            <div className="sidebar-section-label">
+              Slides
+              {effectiveActiveTab.pptxMeta && (
+                <span className="sidebar-section-count">
+                  {effectiveActiveTab.pptxMeta.slideCount}
+                </span>
+              )}
+            </div>
+            {effectiveActiveTab.pptxMeta && effectiveActiveTab.pptxMeta.slideCount > 0 ? (
+              <div className="sidebar-page-list" role="listbox" aria-label="Presentation slides">
+                {effectiveActiveTab.pptxMeta.titles.map((title, idx) => {
+                  const isCurrent = idx === effectiveActiveTab.pptxMeta?.slideIndex;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      role="option"
+                      aria-selected={isCurrent}
+                      className={`sidebar-item ${isCurrent ? "active" : ""}`}
+                      onClick={() => pptxRefs.current[currentTabId]?.jumpToSlide(idx + 1)}
+                    >
+                      <span className="sidebar-num-badge">{idx + 1}</span>
+                      <span className="sidebar-item-label">{title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="sidebar-hint">No slides found.</p>
+            )}
+          </div>
+        )}
+
+        {docKind === "image" && activeDoc && activeDoc.initial.kind === "image" && (
+          <div className="sidebar-group">
+            <div className="sidebar-section-label">Inspector</div>
+            <dl className="inspector-list">
+              <div className="inspector-row">
+                <dt>Format</dt>
+                <dd>{activeDoc.initial.formatLabel}</dd>
+              </div>
+              <div className="inspector-row">
+                <dt>Dimensions</dt>
+                <dd>
+                  {effectiveActiveTab.imageMeta?.width || activeDoc.initial.width
+                    ? `${effectiveActiveTab.imageMeta?.width || activeDoc.initial.width} x ${effectiveActiveTab.imageMeta?.height || activeDoc.initial.height}`
+                    : "Unknown"}
+                </dd>
+              </div>
+              <div className="inspector-row">
+                <dt>File Size</dt>
+                <dd>{formatBytes(activeDoc.metadata.sizeBytes)}</dd>
+              </div>
+              <div className="inspector-row">
+                <dt>Zoom</dt>
+                <dd>
+                  {effectiveActiveTab.imageMeta?.zoomMode === "fit"
+                    ? "Fit"
+                    : `${effectiveActiveTab.imageMeta?.zoomPercent ?? 100}%`}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        )}
+
+        <div className="sidebar-group sidebar-recents-group">
+          <button
+            type="button"
+            className="sidebar-section-toggle"
+            aria-expanded={recentExpanded}
+            onClick={() => setRecentExpanded((v) => !v)}
+          >
+            <span className="sidebar-disclosure-icon">
+              {recentExpanded ? <ChevronDownIcon size={11} /> : <ChevronRightIcon size={11} />}
+            </span>
+            <span>Recent Files</span>
+          </button>
+          {recentExpanded && (
+            recentFiles.length > 0 ? (
+              <div className="sidebar-recents-list">
+                {recentFiles.map((filePath) => {
+                  const { name } = splitDisplayPath(filePath);
+                  const isOpenHere = effectiveActiveTab.path === filePath;
+                  return (
+                    <button
+                      key={filePath}
+                      type="button"
+                      className={`sidebar-item sidebar-recent-item ${isOpenHere ? "active" : ""}`}
+                      onClick={() => void loadPath(filePath)}
+                      title={filePath}
+                    >
+                      <KindBadge kind={fileBadgeFromPath(filePath)} compact />
+                      <span className="sidebar-item-label">{name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="sidebar-hint">Opened files will appear here.</p>
+            )
+          )}
+        </div>
       </SplitSidebar>
 
       <section className={`content-column ${isDocScrolled ? "scrolled" : ""}`}>
         <div className="top-chrome">
           <header className="toolbar" data-tauri-drag-region>
-            <button
-              className="mac-btn"
-              type="button"
-              onClick={() => setSidebarOpen((v) => !v)}
-              title="Toggle Sidebar (Cmd+B)"
-            >
-              Sidebar
-            </button>
-            <button
-              className="mac-btn"
-              type="button"
-              onClick={() => void pickFile()}
-              title="Open File (Cmd+O)"
-            >
-              Open
-            </button>
-            <span className="toolbar-title">
-              {activeDoc?.metadata.fileName ?? "Folio"}
-              {effectiveActiveTab.isDirty && (
-                <span className="dirty-dot" title="Unsaved changes" />
-              )}
-            </span>
-            {activeDoc &&
-              (activeDoc.initial.kind === "markdown" || activeDoc.initial.kind === "docx") &&
-              effectiveActiveTab.zoomPercent !== 100 && (
-                <button
-                  type="button"
-                  className="zoom-pill"
-                  onClick={() => handleZoom("reset")}
-                  title="Reset zoom (Cmd+0)"
-                >
-                  {effectiveActiveTab.zoomPercent}%
-                </button>
-              )}
-            <span className="toolbar-spacer" />
-            {showSearch && (
-              <div className="search-cluster" role="search">
-                <input
-                  ref={searchInputRef}
-                  autoFocus
-                  aria-label="Find in document"
-                  className="mac-search"
-                  placeholder="Find in document..."
-                  value={effectiveActiveTab.searchQuery}
-                  onChange={(e) =>
-                    updateTab(currentTabId, (t) => ({ ...t, searchQuery: e.target.value }))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      if (e.shiftKey) handlePrevMatch();
-                      else handleNextMatch();
-                    }
-                  }}
-                />
-                {showMatchControls && (
-                  <>
-                    <span className="match-pill" role="status">
-                      {effectiveActiveTab.matchState.totalMatches > 0
-                        ? `${effectiveActiveTab.matchState.currentMatch} / ${effectiveActiveTab.matchState.totalMatches}`
-                        : "0"}
+            <div className="toolbar-zone toolbar-left" data-tauri-drag-region>
+              <button
+                className={`toolbar-icon-btn ${sidebarOpen ? "is-active" : ""}`}
+                type="button"
+                onClick={() => setSidebarOpen((v) => !v)}
+                aria-label="Toggle Sidebar"
+                title="Toggle Sidebar (Cmd+B)"
+              >
+                <SidebarIcon size={16} />
+              </button>
+              <button
+                className="mac-btn toolbar-open-btn"
+                type="button"
+                onClick={() => void pickFile()}
+                title="Open File (Cmd+O)"
+              >
+                <FolderOpenIcon size={15} />
+                <span>Open</span>
+              </button>
+            </div>
+
+            <div className="toolbar-zone toolbar-center" data-tauri-drag-region>
+              {activeDoc ? (
+                <div className="toolbar-doc-meta" data-tauri-drag-region>
+                  <div className="toolbar-title-row" data-tauri-drag-region>
+                    {activeBadge && <KindBadge kind={activeBadge} compact />}
+                    <span className="toolbar-title">{activeDoc.metadata.fileName}</span>
+                    {effectiveActiveTab.isDirty && (
+                      <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />
+                    )}
+                    {(docKind === "markdown" || docKind === "docx") &&
+                      effectiveActiveTab.zoomPercent !== 100 && (
+                        <button
+                          type="button"
+                          className="zoom-pill"
+                          onClick={() => handleZoom("reset")}
+                          title="Reset zoom (Cmd+0)"
+                        >
+                          {effectiveActiveTab.zoomPercent}%
+                        </button>
+                      )}
+                  </div>
+                  {activeMetaSubtitle && (
+                    <span className="toolbar-subtitle" data-tauri-drag-region>
+                      {activeMetaSubtitle}
                     </span>
-                    <button
-                      className="mac-btn pill-tool"
-                      type="button"
-                      disabled={effectiveActiveTab.matchState.totalMatches === 0}
-                      onClick={handlePrevMatch}
-                      title="Previous match (Shift+Enter)"
-                    >
-                      Prev
-                    </button>
-                    <button
-                      className="mac-btn pill-tool"
-                      type="button"
-                      disabled={effectiveActiveTab.matchState.totalMatches === 0}
-                      onClick={handleNextMatch}
-                      title="Next match (Enter)"
-                    >
-                      Next
-                    </button>
-                  </>
-                )}
-                <button type="button" className="mac-btn icon-btn" onClick={dismissFind} aria-label="Close Find">
-                  <CloseIcon size={12} />
-                </button>
-              </div>
-            )}
-            {activeDoc && effectiveActiveTab.editMode && (
-              <>
+                  )}
+                </div>
+              ) : (
+                <div className="toolbar-brand-center" data-tauri-drag-region>
+                  <FolioMark size={18} />
+                  <span className="toolbar-wordmark">folio</span>
+                </div>
+              )}
+            </div>
+
+            <div className="toolbar-zone toolbar-right" data-tauri-drag-region>
+              {activeDoc && (
                 <button
-                  className="mac-btn"
+                  className={`toolbar-icon-btn ${showSearch ? "is-active" : ""}`}
                   type="button"
-                  disabled={saving}
-                  onClick={() => void handleSave(true)}
-                  title="Save As (Cmd+Shift+S)"
+                  onClick={() => (showSearch ? dismissFind() : showFind())}
+                  aria-label="Find in document"
+                  title="Find (Cmd+F)"
                 >
-                  Save As
+                  <SearchIcon size={15} />
                 </button>
+              )}
+              {showSavePill && (
                 <button
-                  className={`mac-btn primary ${effectiveActiveTab.isDirty ? "has-dirty" : ""}`}
+                  className={`mac-btn primary toolbar-pill-btn ${effectiveActiveTab.isDirty ? "has-dirty" : ""}`}
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSave(false)}
                   title="Save (Cmd+S)"
                 >
-                  {saving ? "Saving..." : "Save"}
+                  <SaveIcon size={14} />
+                  <span>{saving ? "Saving..." : "Save"}</span>
+                </button>
+              )}
+              {activeDoc && (
+                <button
+                  className={`mac-btn toolbar-pill-btn ${effectiveActiveTab.editMode ? "is-editing" : ""}`}
+                  type="button"
+                  onClick={toggleEdit}
+                  title={effectiveActiveTab.editMode ? "Done Editing (Cmd+E)" : "Edit Document (Cmd+E)"}
+                >
+                  {effectiveActiveTab.editMode ? <CheckIcon size={14} /> : <EditIcon size={14} />}
+                  <span>{effectiveActiveTab.editMode ? "Done Editing" : "Edit"}</span>
+                </button>
+              )}
+              <button
+                className="toolbar-icon-btn"
+                type="button"
+                onClick={cycleTheme}
+                aria-label={`Appearance: ${themeModeLabel(themeSettings.themeMode)}`}
+                title={`Appearance: ${themeModeLabel(themeSettings.themeMode)} (Cmd+Shift+D)`}
+              >
+                <ThemeModeIcon mode={themeSettings.themeMode} size={15} />
+              </button>
+              <button
+                className={`toolbar-icon-btn ${settingsOpen ? "is-active" : ""}`}
+                type="button"
+                onClick={() => {
+                  setAiOpen(false);
+                  setSettingsOpen((v) => !v);
+                }}
+                aria-label="Settings"
+                title="Settings (Cmd+,)"
+              >
+                <SettingsIcon size={15} />
+              </button>
+            </div>
+          </header>
+
+          {showTabStrip && (
+            <nav className="tab-strip" aria-label="Open documents">
+              <div className="tab-strip-scroll" role="tablist">
+                {tabs.map((tab, idx) => {
+                  const isActive = tab.id === currentTabId;
+                  const badge = tabBadgeKind(tab);
+                  const title = tabDisplayTitle(tab);
+                  return (
+                    <div
+                      key={tab.id}
+                      role="tab"
+                      aria-selected={isActive}
+                      tabIndex={isActive ? 0 : -1}
+                      className={`doc-tab ${isActive ? "is-active" : ""}`}
+                      onClick={() => setActiveTabId(tab.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setActiveTabId(tab.id);
+                        }
+                      }}
+                      title={`${tab.path ?? "Welcome"}${idx < 9 ? ` (Cmd+${idx + 1})` : ""}`}
+                    >
+                      {badge === "HOME" ? (
+                        <span className="tab-home-icon">
+                          <HomeTabIcon size={12} />
+                        </span>
+                      ) : (
+                        <KindBadge kind={badge} compact />
+                      )}
+                      <span className="doc-tab-title">
+                        {tab.loading ? `Opening ${title}...` : title}
+                      </span>
+                      {tab.isDirty && (
+                        <span className="dirty-dot tab-dirty-dot" title="Unsaved changes" />
+                      )}
+                      <button
+                        type="button"
+                        className="doc-tab-close"
+                        aria-label={`Close ${title}`}
+                        title={`Close ${title} (Cmd+W)`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          requestCloseTab(tab.id);
+                        }}
+                      >
+                        <CloseIcon size={10} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="tab-add-btn"
+                onClick={openWelcomeTab}
+                title="New Tab (Cmd+T)"
+                aria-label="New tab"
+              >
+                <PlusIcon size={13} />
+              </button>
+            </nav>
+          )}
+        </div>
+
+        {showSearch && (
+          <div className="search-cluster" role="search">
+            <SearchIcon size={14} />
+            <input
+              ref={searchInputRef}
+              autoFocus
+              aria-label="Find in document"
+              className="mac-search"
+              placeholder="Find in document..."
+              value={effectiveActiveTab.searchQuery}
+              onChange={(e) =>
+                updateTab(currentTabId, (t) => ({ ...t, searchQuery: e.target.value }))
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (e.shiftKey) handlePrevMatch();
+                  else handleNextMatch();
+                }
+              }}
+            />
+            {showMatchControls && (
+              <>
+                <span className="match-pill" role="status">
+                  {effectiveActiveTab.matchState.totalMatches > 0
+                    ? `${effectiveActiveTab.matchState.currentMatch} / ${effectiveActiveTab.matchState.totalMatches}`
+                    : "0"}
+                </span>
+                <button
+                  className="icon-btn find-nav-btn"
+                  type="button"
+                  disabled={effectiveActiveTab.matchState.totalMatches === 0}
+                  onClick={handlePrevMatch}
+                  aria-label="Previous match"
+                  title="Previous match (Shift+Enter)"
+                >
+                  <ChevronUpIcon size={13} />
+                </button>
+                <button
+                  className="icon-btn find-nav-btn"
+                  type="button"
+                  disabled={effectiveActiveTab.matchState.totalMatches === 0}
+                  onClick={handleNextMatch}
+                  aria-label="Next match"
+                  title="Next match (Enter)"
+                >
+                  <ChevronDownIcon size={13} />
                 </button>
               </>
             )}
-            {activeDoc && (
-              <button
-                className={`mac-btn ${effectiveActiveTab.editMode ? "active" : ""}`}
-                type="button"
-                onClick={toggleEdit}
-                title="Toggle Edit Mode (Cmd+E)"
-              >
-                {effectiveActiveTab.editMode ? "Read" : "Edit"}
-              </button>
-            )}
-            <button
-              className="mac-btn theme-mode-btn"
-              type="button"
-              onClick={cycleTheme}
-              title={`Theme: ${themeModeLabel(themeSettings.themeMode)} (Cmd+Shift+D to cycle)`}
-            >
-              <ThemeModeIcon mode={themeSettings.themeMode} />
-              <span>{themeModeLabel(themeSettings.themeMode)}</span>
-            </button>
-            <button
-              className={`mac-btn ${shortcutsOpen ? "active" : ""}`}
-              type="button"
-              onClick={() => setShortcutsOpen((v) => !v)}
-              title="Keyboard Shortcuts (Cmd+/ or ?)"
-            >
-              Keys
-            </button>
-            <button
-              className={`mac-btn ${aiOpen ? "active" : ""}`}
-              type="button"
-              onClick={() => {
-                setSettingsOpen(false);
-                setAiOpen((v) => !v);
-              }}
-              title="BYOK Assistant (Cmd+J)"
-            >
-              AI
-            </button>
-            <button
-              className={`mac-btn ${settingsOpen ? "active" : ""}`}
-              type="button"
-              onClick={() => {
-                setAiOpen(false);
-                setSettingsOpen((v) => !v);
-              }}
-              title="Customize (Cmd+,)"
-            >
-              Theme
-            </button>
-          </header>
-
-          <nav className="tab-strip" aria-label="Open documents">
-            <div className="tab-strip-scroll" role="tablist">
-              {tabs.map((tab, idx) => {
-                const isActive = tab.id === currentTabId;
-                const badge = tabBadgeKind(tab);
-                const title = tabDisplayTitle(tab);
-                return (
-                  <div
-                    key={tab.id}
-                    role="tab"
-                    aria-selected={isActive}
-                    tabIndex={isActive ? 0 : -1}
-                    className={`doc-tab ${isActive ? "is-active" : ""}`}
-                    onClick={() => setActiveTabId(tab.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setActiveTabId(tab.id);
-                      }
-                    }}
-                    title={`${tab.path ?? "Welcome"} (Cmd+${idx < 9 ? idx + 1 : ""})`}
-                  >
-                    {badge === "HOME" ? (
-                      <span className="tab-home-icon">
-                        <HomeTabIcon size={12} />
-                      </span>
-                    ) : (
-                      <KindBadge kind={badge} compact />
-                    )}
-                    <span className="doc-tab-title">
-                      {tab.loading ? `Opening ${title}...` : title}
-                    </span>
-                    {tab.isDirty && (
-                      <span className="dirty-dot tab-dirty-dot" title="Unsaved changes" />
-                    )}
-                    <button
-                      type="button"
-                      className="doc-tab-close"
-                      aria-label={`Close ${title}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        requestCloseTab(tab.id);
-                      }}
-                    >
-                      <CloseIcon size={11} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
             <button
               type="button"
-              className="tab-add-btn"
-              onClick={openWelcomeTab}
-              title="New Welcome Tab (Cmd+T)"
-              aria-label="New tab"
+              className="icon-btn find-nav-btn"
+              onClick={dismissFind}
+              aria-label="Close Find"
+              title="Close Find (Esc)"
             >
-              <PlusIcon size={13} />
+              <CloseIcon size={12} />
             </button>
-          </nav>
-        </div>
+          </div>
+        )}
 
         <JumpPopover
           open={jumpOpen && Boolean(activeDoc)}
@@ -1633,6 +1959,12 @@ export default function App() {
                   if (tab.scrolled !== nextScrolled) {
                     updateTab(tab.id, (t) => ({ ...t, scrolled: nextScrolled }));
                   }
+                  if (
+                    tab.doc?.initial.kind === "markdown" ||
+                    tab.doc?.initial.kind === "docx"
+                  ) {
+                    syncActiveHeading(tab.id);
+                  }
                 }}
               >
                 {tab.loading && (
@@ -1642,7 +1974,7 @@ export default function App() {
                         <div className="spinner-ring" aria-hidden="true" />
                         <div className="loading-copy">
                           <strong>
-                            Opening {tab.loadingPath ? splitDisplayPath(tab.loadingPath).name : "file"}
+                            Opening {tab.loadingPath ? splitDisplayPath(tab.loadingPath).name : "document"}
                           </strong>
                           <p>
                             {tab.loadingPath
@@ -1651,12 +1983,19 @@ export default function App() {
                           </p>
                         </div>
                       </div>
-                      <div className="skeleton-lines" aria-hidden="true">
-                        <span className="skeleton-line w-60" />
-                        <span className="skeleton-line w-100" />
-                        <span className="skeleton-line w-92" />
-                        <span className="skeleton-line w-78" />
-                        <span className="skeleton-line w-85" />
+                      <div className="skeleton-doc" aria-hidden="true">
+                        <span className="skeleton-line skeleton-title w-55" />
+                        <div className="skeleton-block">
+                          <span className="skeleton-line w-100" />
+                          <span className="skeleton-line w-92" />
+                          <span className="skeleton-line w-78" />
+                        </div>
+                        <span className="skeleton-line skeleton-sub w-40" />
+                        <div className="skeleton-block">
+                          <span className="skeleton-line w-96" />
+                          <span className="skeleton-line w-85" />
+                          <span className="skeleton-line w-60" />
+                        </div>
                       </div>
                     </div>
                   </section>
@@ -1666,7 +2005,7 @@ export default function App() {
                   <section className="state-stage" role="alert">
                     <div className="error-state-card">
                       <div className="error-state-icon" aria-hidden="true">
-                        <AlertIcon size={22} />
+                        <AlertIcon size={20} />
                       </div>
                       <h2>{tab.error.title}</h2>
                       <p>{tab.error.description}</p>
@@ -1680,26 +2019,19 @@ export default function App() {
                         <pre className="error-detail-box">{tab.error.detail}</pre>
                       )}
                       <div className="error-state-actions">
-                        {tab.errorPath && (
-                          <button
-                            className="mac-btn primary"
-                            type="button"
-                            onClick={() =>
-                              void loadPath(tab.errorPath!, {
-                                forceReload: true,
-                                targetTabId: tab.id,
-                              })
-                            }
-                          >
-                            Retry
-                          </button>
-                        )}
                         <button
-                          className="mac-btn"
+                          className="mac-btn primary"
                           type="button"
                           onClick={() => void pickFile(undefined, tab.id)}
                         >
                           Open Another File
+                        </button>
+                        <button
+                          className="mac-btn"
+                          type="button"
+                          onClick={() => requestCloseTab(tab.id)}
+                        >
+                          Close Tab
                         </button>
                       </div>
                     </div>
@@ -1711,118 +2043,127 @@ export default function App() {
                     <div className="welcome-inner">
                       <header className="welcome-header">
                         <div className="welcome-brand">
-                          <FolioMark size={40} />
-                          <h1>Folio</h1>
+                          <FolioMark size={38} />
+                          <h1>folio</h1>
                         </div>
-                        <p>Fast, native viewer and editor for every office and Markdown file</p>
+                        <p>Open, read, and edit any document instantly.</p>
                       </header>
 
                       <div className={`welcome-dropzone ${isDragging ? "drag-active" : ""}`}>
                         <p className="welcome-drop-label">
                           {isDragging
                             ? "Release to open in a new tab"
-                            : "Drop any file here to open it in a new tab"}
+                            : "Drop a file anywhere in this window, or choose one below."}
                         </p>
                         <div className="welcome-actions">
                           <button
-                            className="mac-btn primary welcome-open-btn"
+                            className="ink-pill-btn welcome-open-btn"
                             type="button"
                             onClick={() => void pickFile()}
                           >
-                            Open File (Cmd+O)
+                            <span>Open File</span>
+                            <span className="lime-arrow-badge" aria-hidden="true">
+                              <ArrowRightIcon size={12} />
+                            </span>
                           </button>
                           <button
-                            className="mac-btn"
+                            className="mac-btn welcome-secondary-btn"
                             type="button"
                             onClick={() => void browseSamples()}
                           >
                             Browse Samples
                           </button>
                         </div>
+                        <div className="welcome-format-chips" aria-label="Supported formats">
+                          {FORMAT_CHIPS.map((chip) => (
+                            <span key={chip.label} className="format-chip">
+                              <KindBadge kind={chip.badge} compact />
+                              <span>{chip.label}</span>
+                            </span>
+                          ))}
+                        </div>
                       </div>
 
-                      {recentFiles.length > 0 && (
+                      <div className="welcome-lower-grid">
                         <div className="welcome-section">
                           <div className="welcome-section-head">
                             <span className="welcome-section-label">Recent Files</span>
-                            <button
-                              className="welcome-clear-btn"
-                              type="button"
-                              onClick={clearRecentFiles}
-                            >
-                              Clear Recents
-                            </button>
+                            {recentFiles.length > 0 && (
+                              <button
+                                className="welcome-clear-btn"
+                                type="button"
+                                onClick={clearRecentFiles}
+                              >
+                                Clear
+                              </button>
+                            )}
                           </div>
-                          <ul className="recent-list">
-                            {recentFiles.map((filePath) => {
-                              const { name, dir } = splitDisplayPath(filePath);
-                              return (
-                                <li key={filePath}>
-                                  <button
-                                    className="recent-item"
-                                    type="button"
-                                    onClick={() => void loadPath(filePath)}
-                                    title={filePath}
-                                  >
-                                    <span className="recent-item-left">
-                                      <KindBadge kind={fileBadgeFromPath(filePath)} compact />
-                                      <span className="recent-name">{name}</span>
-                                    </span>
-                                    {dir && <span className="recent-dir">{dir}</span>}
-                                  </button>
-                                </li>
-                              );
-                            })}
-                          </ul>
+                          {recentFiles.length > 0 ? (
+                            <ul className="recent-list">
+                              {recentFiles.slice(0, 6).map((filePath) => {
+                                const { name, dir } = splitDisplayPath(filePath);
+                                return (
+                                  <li key={filePath}>
+                                    <button
+                                      className="recent-item"
+                                      type="button"
+                                      onClick={() => void loadPath(filePath)}
+                                      title={filePath}
+                                    >
+                                      <span className="recent-item-left">
+                                        <KindBadge kind={fileBadgeFromPath(filePath)} compact />
+                                        <span className="recent-name">{name}</span>
+                                      </span>
+                                      {dir && <span className="recent-dir">{dir}</span>}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          ) : (
+                            <div className="welcome-empty-card">
+                              <p>No recent files yet. Open a document to see it listed here.</p>
+                            </div>
+                          )}
                         </div>
-                      )}
 
-                      {sampleFiles.length > 0 && (
                         <div className="welcome-section">
                           <div className="welcome-section-head">
-                            <span className="welcome-section-label">Sample Files</span>
-                            {sampleFiles.length > 8 && (
+                            <span className="welcome-section-label">Try a Sample</span>
+                            {sampleFiles.length > 6 && (
                               <button
                                 className="welcome-clear-btn"
                                 type="button"
                                 onClick={() => setShowAllSamples((v) => !v)}
                               >
-                                {showAllSamples ? "Show Fewer" : `Show All (${sampleFiles.length})`}
+                                {showAllSamples ? "Fewer" : `All (${sampleFiles.length})`}
                               </button>
                             )}
                           </div>
-                          <div className="sample-grid">
-                            {featuredSamples.map((sample) => (
-                              <button
-                                key={sample.path}
-                                className="sample-card"
-                                type="button"
-                                onClick={() => void loadPath(sample.path)}
-                                title={sample.name}
-                              >
-                                <div className="sample-card-top">
-                                  <KindBadge kind={fileBadgeFromDocKind(sample.kind, sample.name)} />
-                                  <span className="sample-size">{formatBytes(sample.sizeBytes)}</span>
-                                </div>
-                                <span className="sample-name">{sample.name}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="welcome-section">
-                        <span className="welcome-section-label">Supported Formats</span>
-                        <div className="format-pills">
-                          {FORMAT_GROUPS.map((group) => (
-                            <div key={group.label} className="format-pill">
-                              <div className="format-pill-head">
-                                <KindBadge kind={group.badge} compact />
-                                <span className="format-label">{group.label}</span>
-                              </div>
-                              <span className="format-exts">{group.exts}</span>
+                          {sampleFiles.length > 0 ? (
+                            <ul className="recent-list">
+                              {featuredSamples.slice(0, showAllSamples ? undefined : 6).map((sample) => (
+                                <li key={sample.path}>
+                                  <button
+                                    className="recent-item"
+                                    type="button"
+                                    onClick={() => void loadPath(sample.path)}
+                                    title={sample.name}
+                                  >
+                                    <span className="recent-item-left">
+                                      <KindBadge kind={fileBadgeFromDocKind(sample.kind, sample.name)} compact />
+                                      <span className="recent-name">{sample.name}</span>
+                                    </span>
+                                    <span className="sample-size">{formatBytes(sample.sizeBytes)}</span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <div className="welcome-empty-card">
+                              <p>Sample files are not available in this directory.</p>
                             </div>
-                          ))}
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1861,9 +2202,16 @@ export default function App() {
                   doc.initial.rawMarkdown.length === 0 ? (
                     <section className="state-stage">
                       <div className="empty-document">
+                        <div className="empty-doc-icon" aria-hidden="true">
+                          <FileEmptyIcon size={20} />
+                        </div>
                         <h2>This Markdown file is empty</h2>
-                        <button type="button" className="mac-btn primary" onClick={toggleEdit}>
-                          Start writing
+                        <p>Start typing to add content, headings, or notes.</p>
+                        <button type="button" className="ink-pill-btn" onClick={toggleEdit}>
+                          <span>Start Editing</span>
+                          <span className="lime-arrow-badge" aria-hidden="true">
+                            <ArrowRightIcon size={12} />
+                          </span>
                         </button>
                       </div>
                     </section>
@@ -1923,30 +2271,50 @@ export default function App() {
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "tabular" && (
-                  <TabularViewer
-                    ref={(instance) => {
-                      tabularRefs.current[tab.id] = instance;
-                    }}
-                    docId={doc.metadata.docId}
-                    docKind={doc.metadata.kind}
-                    sheets={doc.initial.sheets}
-                    zoomPercent={tab.zoomPercent}
-                    onMatchStateChange={getMatchHandler(tab.id)}
-                    activeSheetIndex={tab.activeSheetIndex}
-                    onSelectSheet={(index) =>
-                      updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
-                    }
-                    searchQuery={tab.searchQuery}
-                    editMode={tab.editMode}
-                    isActive={isActive}
-                    onDirtyChange={getDirtyHandler(tab.id)}
-                    onScrollTopChange={(top) => {
-                      const nextScrolled = top > 4;
-                      if (tab.scrolled !== nextScrolled) {
-                        updateTab(tab.id, (t) => ({ ...t, scrolled: nextScrolled }));
+                  (doc.metadata.kind === "csv" || doc.metadata.kind === "tsv") &&
+                  doc.metadata.sizeBytes === 0 &&
+                  !tab.editMode ? (
+                    <section className="state-stage">
+                      <div className="empty-document">
+                        <div className="empty-doc-icon" aria-hidden="true">
+                          <FileEmptyIcon size={20} />
+                        </div>
+                        <h2>This {doc.metadata.kind.toUpperCase()} file is empty</h2>
+                        <p>Switch to Edit mode to add columns and rows.</p>
+                        <button type="button" className="ink-pill-btn" onClick={toggleEdit}>
+                          <span>Start Editing</span>
+                          <span className="lime-arrow-badge" aria-hidden="true">
+                            <ArrowRightIcon size={12} />
+                          </span>
+                        </button>
+                      </div>
+                    </section>
+                  ) : (
+                    <TabularViewer
+                      ref={(instance) => {
+                        tabularRefs.current[tab.id] = instance;
+                      }}
+                      docId={doc.metadata.docId}
+                      docKind={doc.metadata.kind}
+                      sheets={doc.initial.sheets}
+                      zoomPercent={tab.zoomPercent}
+                      onMatchStateChange={getMatchHandler(tab.id)}
+                      activeSheetIndex={tab.activeSheetIndex}
+                      onSelectSheet={(index) =>
+                        updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
                       }
-                    }}
-                  />
+                      searchQuery={tab.searchQuery}
+                      editMode={tab.editMode}
+                      isActive={isActive}
+                      onDirtyChange={getDirtyHandler(tab.id)}
+                      onScrollTopChange={(top) => {
+                        const nextScrolled = top > 4;
+                        if (tab.scrolled !== nextScrolled) {
+                          updateTab(tab.id, (t) => ({ ...t, scrolled: nextScrolled }));
+                        }
+                      }}
+                    />
+                  )
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "pdf" && (
@@ -1961,6 +2329,7 @@ export default function App() {
                     searchQuery={tab.searchQuery}
                     onDirtyChange={getDirtyHandler(tab.id)}
                     onMatchStateChange={getMatchHandler(tab.id)}
+                    onMetaChange={getPdfMetaHandler(tab.id)}
                   />
                 )}
 
@@ -1977,6 +2346,7 @@ export default function App() {
                     searchQuery={tab.searchQuery}
                     onDirtyChange={getDirtyHandler(tab.id)}
                     onMatchStateChange={getMatchHandler(tab.id)}
+                    onMetaChange={getPptxMetaHandler(tab.id)}
                   />
                 )}
 
@@ -1994,6 +2364,7 @@ export default function App() {
                     sizeBytes={doc.metadata.sizeBytes}
                     editMode={tab.editMode}
                     onDirtyChange={getDirtyHandler(tab.id)}
+                    onMetaChange={getImageMetaHandler(tab.id)}
                   />
                 )}
               </div>
@@ -2007,6 +2378,11 @@ export default function App() {
           onChange={setThemeSettings}
           onClose={() => setSettingsOpen(false)}
           onCopyStyledHtml={handleCopyStyledHtml}
+          onOpenAi={() => {
+            setSettingsOpen(false);
+            setAiOpen(true);
+          }}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
           canExportHtml={canExportHtml}
         />
 

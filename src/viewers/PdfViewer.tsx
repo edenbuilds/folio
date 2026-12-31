@@ -49,6 +49,7 @@ interface Props {
   searchQuery: string;
   onDirtyChange: (dirty: boolean) => void;
   onMatchStateChange?: (state: SearchMatchState) => void;
+  onMetaChange?: (meta: { pageNum: number; pageCount: number; scale: number }) => void;
 }
 
 interface ThumbnailProps {
@@ -108,7 +109,7 @@ function PdfThumbnail({ doc, pageNum, active, onClick, revision }: ThumbnailProp
 const MAX_UNDO_SNAPSHOTS = 15;
 
 export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
-  { docId, streamUrl, editMode, isActive = true, searchQuery, onDirtyChange, onMatchStateChange },
+  { docId, streamUrl, editMode, isActive = true, searchQuery, onDirtyChange, onMatchStateChange, onMetaChange },
   ref
 ) {
   const [pageCount, setPageCount] = useState(0);
@@ -118,7 +119,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [thumbsOpen, setThumbsOpen] = useState(true);
+  const [thumbsOpen, setThumbsOpen] = useState(false);
   const [formsOpen, setFormsOpen] = useState(false);
   const [tool, setTool] = useState<PdfTool>("select");
   const [noteText, setNoteText] = useState("Note");
@@ -151,6 +152,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     },
     [onDirtyChange]
   );
+
+  useEffect(() => {
+    onMetaChange?.({ pageNum, pageCount, scale });
+  }, [pageNum, pageCount, scale, onMetaChange]);
 
   const loadPdfFromSource = useCallback(async (source: { url: string } | { data: Uint8Array }, keepPage?: number) => {
     setLoading(true);

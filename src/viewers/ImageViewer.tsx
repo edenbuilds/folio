@@ -37,6 +37,12 @@ interface Props {
   sizeBytes: number;
   editMode: boolean;
   onDirtyChange: (dirty: boolean) => void;
+  onMetaChange?: (meta: {
+    width: number;
+    height: number;
+    zoomPercent: number;
+    zoomMode: "fit" | "actual" | "custom";
+  }) => void;
 }
 
 export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageViewer(
@@ -50,6 +56,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
     sizeBytes,
     editMode,
     onDirtyChange,
+    onMetaChange,
   },
   ref
 ) {
@@ -109,6 +116,15 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
       setError(formatError(err));
     }
   }, [streamUrl, onDirtyChange]);
+
+  useEffect(() => {
+    onMetaChange?.({
+      width: naturalSize.w,
+      height: naturalSize.h,
+      zoomPercent: Math.round(zoom * 100),
+      zoomMode,
+    });
+  }, [naturalSize.w, naturalSize.h, zoom, zoomMode, onMetaChange]);
 
   useEffect(() => {
     if (!editMode) {

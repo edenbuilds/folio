@@ -133,8 +133,8 @@ export function AiDrawer({ open, onClose, getContextText }: Props) {
   return (
     <aside className="side-drawer" aria-label="BYOK Assistant">
       <div className="drawer-header">
-        <strong>AI (BYOK)</strong>
-        <button className="mac-btn" type="button" onClick={onClose}>
+        <strong>AI Assistant (BYOK)</strong>
+        <button className="mac-btn" type="button" onClick={onClose} aria-label="Close AI Assistant" title="Close (Esc)">
           Done
         </button>
       </div>
