@@ -9,7 +9,7 @@ import {
 } from "react";
 import { formatBytes, formatError, uint8ToBase64 } from "../lib/format";
 import { saveImageBytes } from "../lib/ipc";
-import type { EditorSaveHandle } from "../types/document";
+import type { ImageViewerHandle } from "../types/document";
 
 type ImageTool = "none" | "crop" | "pen" | "rect" | "arrow" | "text";
 
@@ -39,7 +39,7 @@ interface Props {
   onDirtyChange: (dirty: boolean) => void;
 }
 
-export const ImageViewer = forwardRef<EditorSaveHandle, Props>(function ImageViewer(
+export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageViewer(
   {
     docId,
     streamUrl,
@@ -413,6 +413,27 @@ export const ImageViewer = forwardRef<EditorSaveHandle, Props>(function ImageVie
         } finally {
           setSaving(false);
         }
+      },
+      zoomIn: () => {
+        setZoomMode("custom");
+        setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)));
+      },
+      zoomOut: () => {
+        setZoomMode("custom");
+        setZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)));
+      },
+      resetZoom: () => {
+        setZoomMode("actual");
+        setZoom(1);
+      },
+      toggleFitActual: () => {
+        setZoomMode((mode) => {
+          if (mode === "fit") {
+            setZoom(1);
+            return "actual";
+          }
+          return "fit";
+        });
       },
     }),
     [docId, mimeType, onDirtyChange]

@@ -183,3 +183,36 @@ export interface SearchNavigationHandle {
   nextMatch: () => void;
   prevMatch: () => void;
 }
+
+export interface TabularViewerHandle extends EditorSaveHandle {
+  jumpToRow: (rowNum1Based: number) => void;
+  getTotalRows: () => number;
+}
+
+export interface PptxViewerHandle extends EditorSaveHandle, SearchNavigationHandle {
+  nextSlide: () => void;
+  prevSlide: () => void;
+  jumpToSlide: (slideNum1Based: number) => void;
+  getSlideCount: () => number;
+  zoomIn: () => void;
+  zoomOut: () => void;
+  resetZoom: () => void;
+  toggleThumbs: () => void;
+}
+
+export interface ImageViewerHandle extends EditorSaveHandle {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  resetZoom: () => void;
+  toggleFitActual: () => void;
+}
+
+export interface PdfViewerHandle extends EditorSaveHandle, SearchNavigationHandle {
+  jumpToPage: (pageNum1Based: number) => void;
+  getPageCount: () => number;
+  zoomIn: () => void;
+  zoomOut: () => void;
+  resetZoom: () => void;
+  toggleThumbs: () => void;
+  scrollPage: (direction: 1 | -1) => void;
+}

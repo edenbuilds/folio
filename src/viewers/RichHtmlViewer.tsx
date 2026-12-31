@@ -42,6 +42,7 @@ interface Props {
   html: string;
   variant?: "markdown" | "docx";
   searchQuery?: string;
+  zoomPercent?: number;
   articleRefOut?: React.RefObject<HTMLElement | null>;
   onMatchStateChange?: (state: SearchMatchState) => void;
 }
@@ -135,7 +136,14 @@ function highlightCodeBlocks(root: HTMLElement): void {
 }
 
 export const RichHtmlViewer = forwardRef<SearchNavigationHandle, Props>(function RichHtmlViewer(
-  { html, variant = "markdown", searchQuery = "", articleRefOut, onMatchStateChange },
+  {
+    html,
+    variant = "markdown",
+    searchQuery = "",
+    zoomPercent = 100,
+    articleRefOut,
+    onMatchStateChange,
+  },
   forwardedRef
 ) {
   const safeHtml = useMemo(() => sanitizeHtml(html), [html]);
@@ -243,12 +251,15 @@ export const RichHtmlViewer = forwardRef<SearchNavigationHandle, Props>(function
     }
   }, [safeHtml, searchQuery, ref, focusMatch, onMatchStateChange]);
 
+  const zoomStyle = zoomPercent !== 100 ? { zoom: zoomPercent / 100 } : undefined;
+
   if (variant === "docx") {
     return (
       <div className="docx-stage">
         <article
           ref={ref}
           className="doc-prose docx-page"
+          style={zoomStyle}
           dangerouslySetInnerHTML={{ __html: safeHtml }}
         />
       </div>
@@ -259,6 +270,7 @@ export const RichHtmlViewer = forwardRef<SearchNavigationHandle, Props>(function
     <article
       ref={ref}
       className="doc-prose markdown-prose"
+      style={zoomStyle}
       dangerouslySetInnerHTML={{ __html: safeHtml }}
     />
   );

@@ -11,7 +11,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { columnIndexToLabel, formatError, isNumericString } from "../lib/format";
 import { readSheetPage, saveTabular } from "../lib/ipc";
-import type { CellEdit, DocKind, EditorSaveHandle, SheetInfo } from "../types/document";
+import type { CellEdit, DocKind, SheetInfo, TabularViewerHandle } from "../types/document";
 
 const PAGE_SIZE = 200;
 const ROW_HEIGHT = 30;
@@ -66,6 +66,7 @@ interface Props {
   onSelectSheet: (index: number) => void;
   searchQuery: string;
   editMode: boolean;
+  isActive?: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onScrollTopChange: (scrollTop: number) => void;
 }
@@ -86,7 +87,7 @@ function highlightMatch(text: string, query: string): React.ReactNode {
   );
 }
 
-export const TabularViewer = forwardRef<EditorSaveHandle, Props>(function TabularViewer(
+export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function TabularViewer(
   {
     docId,
     docKind,
@@ -95,6 +96,7 @@ export const TabularViewer = forwardRef<EditorSaveHandle, Props>(function Tabula
     onSelectSheet,
     searchQuery,
     editMode,
+    isActive = true,
     onDirtyChange,
     onScrollTopChange,
   },
@@ -378,7 +380,7 @@ export const TabularViewer = forwardRef<EditorSaveHandle, Props>(function Tabula
   };
 
   useEffect(() => {
-    if (!editMode) return;
+    if (!editMode || !isActive) return;
     const onKeyDown = (e: KeyboardEvent | globalThis.KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -393,7 +395,7 @@ export const TabularViewer = forwardRef<EditorSaveHandle, Props>(function Tabula
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editMode, selected, handleUndo, handleRedo, startEditing]);
+  }, [editMode, isActive, selected, handleUndo, handleRedo, startEditing]);
 
   useImperativeHandle(
     ref,
@@ -504,8 +506,19 @@ export const TabularViewer = forwardRef<EditorSaveHandle, Props>(function Tabula
           setSaving(false);
         }
       },
+      jumpToRow: (rowNum1Based: number) => {
+        if (totalVisibleRows <= 0) return;
+        const clamped = Math.min(totalVisibleRows - 1, Math.max(0, rowNum1Based - 1));
+        rowVirtualizer.scrollToIndex(clamped, { align: "start" });
+        const absRow =
+          clamped < visibleBaseRowIndices.length
+            ? visibleBaseRowIndices[clamped]
+            : totalRows + (clamped - visibleBaseRowIndices.length) + 1;
+        setSelected({ absRow, col: 0 });
+      },
+      getTotalRows: () => totalVisibleRows,
     }),
-    [docId, docKind, activeSheetIndex, snap, loadPage]
+    [docId, docKind, activeSheetIndex, snap, loadPage, totalVisibleRows, rowVirtualizer, visibleBaseRowIndices, totalRows]
   );
 
   const selectedAddress = selected

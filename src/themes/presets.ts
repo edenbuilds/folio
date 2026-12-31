@@ -1,3 +1,5 @@
+export type ThemeMode = "auto" | "light" | "dark";
+
 export type ThemePresetId =
   | "warm-editorial"
   | "swiss-grid"
@@ -11,8 +13,9 @@ export type TableDensity = "compact" | "comfortable" | "spacious";
 export interface ThemePreset {
   id: ThemePresetId;
   label: string;
-  mode: "light" | "dark" | "auto";
+  mode: ThemeMode;
   canvas: string;
+  cardBg: string;
   fg: string;
   fgMuted: string;
   sidebarBg: string;
@@ -23,6 +26,7 @@ export interface ThemePreset {
 }
 
 export interface UserThemeSettings {
+  themeMode: ThemeMode;
   presetId: ThemePresetId;
   fontBody: string;
   fontMono: string;
@@ -37,15 +41,17 @@ export interface UserThemeSettings {
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: "warm-editorial",
-    label: "folio Default",
+    label: "Folio Default",
     mode: "auto",
     canvas: "#ffffff",
+    cardBg: "#f1f2f6",
     fg: "#17161b",
     fgMuted: "#52515e",
-    sidebarBg: "rgba(241, 242, 246, 0.88)",
-    toolbarBg: "rgba(255, 255, 255, 0.82)",
+    sidebarBg: "#f1f2f6",
+    toolbarBg: "#ffffff",
     accent: "#3760f9",
-    fontBody: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif',
+    fontBody:
+      '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif',
     fontMono: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   },
   {
@@ -53,38 +59,42 @@ export const THEME_PRESETS: ThemePreset[] = [
     label: "Swiss Grid",
     mode: "light",
     canvas: "#ffffff",
+    cardBg: "#f1f2f6",
     fg: "#111111",
     fgMuted: "#4b5563",
-    sidebarBg: "rgba(245, 245, 245, 0.9)",
-    toolbarBg: "rgba(255, 255, 255, 0.82)",
+    sidebarBg: "#f5f5f5",
+    toolbarBg: "#ffffff",
     accent: "#e11d48",
     fontBody: '"Helvetica Neue", -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
-    fontMono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontMono: "ui-monospace, SFMono-Regular, Menlo, monospace",
   },
   {
     id: "paper-serif",
     label: "Paper Serif",
     mode: "light",
     canvas: "#f7f3eb",
+    cardBg: "#eee8dd",
     fg: "#231f1a",
     fgMuted: "#5e5548",
-    sidebarBg: "rgba(238, 232, 221, 0.88)",
-    toolbarBg: "rgba(247, 243, 235, 0.82)",
+    sidebarBg: "#eee8dd",
+    toolbarBg: "#f7f3eb",
     accent: "#8a4f1f",
     fontBody: '"New York", "Iowan Old Style", Georgia, serif',
-    fontMono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontMono: "ui-monospace, SFMono-Regular, Menlo, monospace",
   },
   {
     id: "graphite-dark",
     label: "Graphite Dark",
     mode: "dark",
-    canvas: "#161618",
-    fg: "#f4f4f5",
-    fgMuted: "#a1a1aa",
-    sidebarBg: "rgba(30, 30, 34, 0.84)",
-    toolbarBg: "rgba(22, 22, 24, 0.78)",
-    accent: "#0a84ff",
-    fontBody: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Geist", system-ui, sans-serif',
+    canvas: "#17161b",
+    cardBg: "#232229",
+    fg: "#f1f2f6",
+    fgMuted: "#a8a7b8",
+    sidebarBg: "#1f1e25",
+    toolbarBg: "#17161b",
+    accent: "#5c80ff",
+    fontBody:
+      '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
     fontMono: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   },
   {
@@ -92,10 +102,11 @@ export const THEME_PRESETS: ThemePreset[] = [
     label: "Terminal Mono",
     mode: "dark",
     canvas: "#0d1117",
+    cardBg: "#161b22",
     fg: "#e6edf3",
     fgMuted: "#8b949e",
-    sidebarBg: "rgba(18, 22, 28, 0.9)",
-    toolbarBg: "rgba(13, 17, 23, 0.86)",
+    sidebarBg: "#12161c",
+    toolbarBg: "#0d1117",
     accent: "#3fb950",
     fontBody: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
     fontMono: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
@@ -105,17 +116,20 @@ export const THEME_PRESETS: ThemePreset[] = [
     label: "Newsletter Clean",
     mode: "light",
     canvas: "#fdfdfd",
+    cardBg: "#f1f2f6",
     fg: "#1f2937",
     fgMuted: "#4b5563",
-    sidebarBg: "rgba(244, 246, 249, 0.88)",
-    toolbarBg: "rgba(253, 253, 253, 0.82)",
-    accent: "#2563eb",
-    fontBody: '-apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", system-ui, sans-serif',
-    fontMono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    sidebarBg: "#f4f6f9",
+    toolbarBg: "#fdfdfd",
+    accent: "#3760f9",
+    fontBody:
+      '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", system-ui, sans-serif',
+    fontMono: "ui-monospace, SFMono-Regular, Menlo, monospace",
   },
 ];
 
 export const DEFAULT_THEME_SETTINGS: UserThemeSettings = {
+  themeMode: "auto",
   presetId: "warm-editorial",
   fontBody: THEME_PRESETS[0].fontBody,
   fontMono: THEME_PRESETS[0].fontMono,
@@ -129,14 +143,44 @@ export const DEFAULT_THEME_SETTINGS: UserThemeSettings = {
 
 const STORAGE_KEY = "folio.themeSettings.v1";
 
+export function getSystemPrefersDark(): boolean {
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+}
+
+export function resolveEffectiveTheme(
+  mode: ThemeMode,
+  systemPrefersDark: boolean = getSystemPrefersDark()
+): "light" | "dark" {
+  if (mode === "light") return "light";
+  if (mode === "dark") return "dark";
+  return systemPrefersDark ? "dark" : "light";
+}
+
+export function cycleThemeMode(current: ThemeMode): ThemeMode {
+  if (current === "auto") return "light";
+  if (current === "light") return "dark";
+  return "auto";
+}
+
+export function themeModeLabel(mode: ThemeMode): string {
+  if (mode === "light") return "Light";
+  if (mode === "dark") return "Dark";
+  return "System";
+}
+
 export function loadThemeSettings(): UserThemeSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_THEME_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<UserThemeSettings>;
+    const themeMode: ThemeMode =
+      parsed.themeMode === "light" || parsed.themeMode === "dark" || parsed.themeMode === "auto"
+        ? parsed.themeMode
+        : "auto";
     return {
       ...DEFAULT_THEME_SETTINGS,
       ...parsed,
+      themeMode,
       fontSizePx: Math.min(24, Math.max(12, Number(parsed.fontSizePx ?? 15))),
       lineHeight: Math.min(2.2, Math.max(1.2, Number(parsed.lineHeight ?? 1.62))),
       measureCh: Math.min(110, Math.max(48, Number(parsed.measureCh ?? 72))),
@@ -167,17 +211,37 @@ export function sanitizeScopedCss(raw: string): string {
   return `@scope (.doc-prose, .tabular-viewport) {\n${cleaned}\n}`;
 }
 
-export function applyThemeSettings(settings: UserThemeSettings): void {
+export function applyThemeSettings(
+  settings: UserThemeSettings,
+  systemPrefersDark: boolean = getSystemPrefersDark()
+): "light" | "dark" {
   const preset = THEME_PRESETS.find((p) => p.id === settings.presetId) ?? THEME_PRESETS[0];
   const root = document.documentElement;
+  const effectiveMode = resolveEffectiveTheme(settings.themeMode, systemPrefersDark);
+
   root.dataset.themePreset = preset.id;
+  root.dataset.themePreference = settings.themeMode;
+  root.dataset.themeMode = effectiveMode;
+  root.style.colorScheme = effectiveMode;
+
   root.style.setProperty("--font-body", settings.fontBody);
   root.style.setProperty("--font-mono", settings.fontMono);
   root.style.setProperty("--prose-size", `${settings.fontSizePx}px`);
   root.style.setProperty("--prose-leading", String(settings.lineHeight));
   root.style.setProperty("--prose-width", `${settings.measureCh}ch`);
-  root.style.setProperty("--accent", settings.accentColor);
-  root.style.setProperty("--accent-soft", `${settings.accentColor}26`);
+
+  const effectiveAccent =
+    effectiveMode === "dark" &&
+    settings.presetId === "warm-editorial" &&
+    settings.accentColor.toLowerCase() === "#3760f9"
+      ? "#5c80ff"
+      : settings.accentColor;
+
+  root.style.setProperty("--accent", effectiveAccent);
+  root.style.setProperty(
+    "--accent-soft",
+    effectiveMode === "dark" ? "rgba(92, 128, 255, 0.22)" : "#dad9fb"
+  );
 
   const cellPad =
     settings.tableDensity === "compact"
@@ -187,14 +251,20 @@ export function applyThemeSettings(settings: UserThemeSettings): void {
         : "6px 8px";
   root.style.setProperty("--cell-pad", cellPad);
 
-  if (preset.mode !== "auto") {
+  const useCustomPresetSurface =
+    preset.id !== "warm-editorial" &&
+    (settings.themeMode === "auto" || preset.mode === effectiveMode);
+
+  if (useCustomPresetSurface) {
     root.style.setProperty("--canvas", preset.canvas);
+    root.style.setProperty("--card-bg", preset.cardBg);
     root.style.setProperty("--fg", preset.fg);
     root.style.setProperty("--fg-muted", preset.fgMuted);
     root.style.setProperty("--sidebar-bg", preset.sidebarBg);
     root.style.setProperty("--toolbar-bg", preset.toolbarBg);
   } else {
     root.style.removeProperty("--canvas");
+    root.style.removeProperty("--card-bg");
     root.style.removeProperty("--fg");
     root.style.removeProperty("--fg-muted");
     root.style.removeProperty("--sidebar-bg");
@@ -208,4 +278,5 @@ export function applyThemeSettings(settings: UserThemeSettings): void {
     document.head.appendChild(styleEl);
   }
   styleEl.textContent = sanitizeScopedCss(settings.customCss);
+  return effectiveMode;
 }

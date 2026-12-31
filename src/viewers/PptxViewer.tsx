@@ -3,14 +3,16 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useState,
 } from "react";
 import { formatError } from "../lib/format";
 import { savePptx } from "../lib/ipc";
 import type {
-  EditorSaveHandle,
   PptxSlide,
   PptxSlideEdit,
+  PptxViewerHandle,
+  SearchMatchState,
 } from "../types/document";
 
 interface SlideModel {
@@ -60,7 +62,42 @@ function normalizeColor(raw: string | null): string {
   return trimmed;
 }
 
-function renderSlideContent(model: SlideModel, isThumb: boolean) {
+function highlightText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q || !text) return text;
+  const lower = text.toLowerCase();
+  const qLower = q.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  let idx = lower.indexOf(qLower, cursor);
+  if (idx === -1) return text;
+  while (idx !== -1) {
+    if (idx > cursor) parts.push(text.slice(cursor, idx));
+    parts.push(
+      <mark key={`${idx}-${cursor}`} className="folio-find">
+        {text.slice(idx, idx + q.length)}
+      </mark>
+    );
+    cursor = idx + q.length;
+    idx = lower.indexOf(qLower, cursor);
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
+}
+
+function slideSearchText(model: SlideModel): string {
+  const chunks: string[] = [model.title, ...model.bodyParagraphs, model.notes];
+  if (model.original) {
+    for (const tbl of model.original.tables) {
+      for (const row of tbl.rows) {
+        chunks.push(row.join(" "));
+      }
+    }
+  }
+  return chunks.join("\n").toLowerCase();
+}
+
+function renderSlideContent(model: SlideModel, isThumb: boolean, query: string) {
   const orig = model.original;
   const showRichOriginal = orig && !model.modified;
 
@@ -119,7 +156,7 @@ function renderSlideContent(model: SlideModel, isThumb: boolean) {
                           color: run.color ? normalizeColor(run.color) : "#17161B",
                         }}
                       >
-                        {run.text}
+                        {isThumb ? run.text : highlightText(run.text, query)}
                       </span>
                     );
                   })}
@@ -145,9 +182,9 @@ function renderSlideContent(model: SlideModel, isThumb: boolean) {
                   <tr key={rIdx}>
                     {row.map((cell, cIdx) =>
                       rIdx === 0 ? (
-                        <th key={cIdx}>{cell}</th>
+                        <th key={cIdx}>{isThumb ? cell : highlightText(cell, query)}</th>
                       ) : (
-                        <td key={cIdx}>{cell}</td>
+                        <td key={cIdx}>{isThumb ? cell : highlightText(cell, query)}</td>
                       )
                     )}
                   </tr>
@@ -163,12 +200,14 @@ function renderSlideContent(model: SlideModel, isThumb: boolean) {
   // Edited or newly added slide preview.
   return (
     <div className={`pptx-simple-layout ${isThumb ? "is-thumb" : ""}`}>
-      <h2 className="pptx-simple-title">{model.title || "Untitled Slide"}</h2>
+      <h2 className="pptx-simple-title">
+        {isThumb ? model.title || "Untitled Slide" : highlightText(model.title || "Untitled Slide", query)}
+      </h2>
       <ul className="pptx-simple-body">
         {model.bodyParagraphs
           .filter((p) => p.trim().length > 0)
           .map((p, i) => (
-            <li key={i}>{p}</li>
+            <li key={i}>{isThumb ? p : highlightText(p, query)}</li>
           ))}
       </ul>
     </div>
@@ -182,16 +221,31 @@ interface Props {
   initialSlides: PptxSlide[];
   aspectRatio: number;
   editMode: boolean;
+  isActive?: boolean;
+  searchQuery?: string;
   onDirtyChange: (dirty: boolean) => void;
+  onMatchStateChange?: (state: SearchMatchState) => void;
 }
 
-export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewer(
-  { docId, initialSlides, aspectRatio, editMode, onDirtyChange },
+export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewer(
+  {
+    docId,
+    initialSlides,
+    aspectRatio,
+    editMode,
+    isActive = true,
+    searchQuery = "",
+    onDirtyChange,
+    onMatchStateChange,
+  },
   ref
 ) {
   const [slides, setSlides] = useState<SlideModel[]>(() => initialSlides.map(slideToModel));
   const [activeIdx, setActiveIdx] = useState(0);
   const [notesOpen, setNotesOpen] = useState(true);
+  const [thumbsOpen, setThumbsOpen] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const [activeHitIdx, setActiveHitIdx] = useState(0);
   const [undoStack, setUndoStack] = useState<SlideModel[][]>([]);
   const [redoStack, setRedoStack] = useState<SlideModel[][]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -247,7 +301,49 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
     });
   }, [slides, onDirtyChange]);
 
+  const matchingSlideIndices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [] as number[];
+    const matches: number[] = [];
+    slides.forEach((s, idx) => {
+      if (slideSearchText(s).includes(q)) matches.push(idx);
+    });
+    return matches;
+  }, [slides, searchQuery]);
+
   useEffect(() => {
+    if (!searchQuery.trim()) {
+      setActiveHitIdx(0);
+      onMatchStateChange?.({ currentMatch: 0, totalMatches: 0 });
+      return;
+    }
+    if (matchingSlideIndices.length === 0) {
+      setActiveHitIdx(0);
+      onMatchStateChange?.({ currentMatch: 0, totalMatches: 0 });
+      return;
+    }
+    setActiveHitIdx(0);
+    setActiveIdx(matchingSlideIndices[0]);
+    onMatchStateChange?.({ currentMatch: 1, totalMatches: matchingSlideIndices.length });
+  }, [searchQuery, matchingSlideIndices, onMatchStateChange]);
+
+  const jumpHit = useCallback(
+    (delta: number) => {
+      if (matchingSlideIndices.length === 0) return;
+      const next =
+        (activeHitIdx + delta + matchingSlideIndices.length) % matchingSlideIndices.length;
+      setActiveHitIdx(next);
+      setActiveIdx(matchingSlideIndices[next]);
+      onMatchStateChange?.({
+        currentMatch: next + 1,
+        totalMatches: matchingSlideIndices.length,
+      });
+    },
+    [matchingSlideIndices, activeHitIdx, onMatchStateChange]
+  );
+
+  useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
@@ -266,10 +362,7 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
         if (e.key === "ArrowLeft" && activeIdx > 0) {
           e.preventDefault();
           setActiveIdx((i) => i - 1);
-        } else if (
-          (e.key === "ArrowRight" || e.key === " ") &&
-          activeIdx < slides.length - 1
-        ) {
+        } else if (e.key === "ArrowRight" && activeIdx < slides.length - 1) {
           e.preventDefault();
           setActiveIdx((i) => i + 1);
         }
@@ -277,7 +370,7 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editMode, activeIdx, slides.length, handleUndo, handleRedo]);
+  }, [isActive, editMode, activeIdx, slides.length, handleUndo, handleRedo]);
 
   const updateCurrentSlide = (patch: Partial<SlideModel>) => {
     commitChange((next) => {
@@ -353,8 +446,21 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
           setSaving(false);
         }
       },
+      nextMatch: () => jumpHit(1),
+      prevMatch: () => jumpHit(-1),
+      nextSlide: () => setActiveIdx((i) => Math.min(slides.length - 1, i + 1)),
+      prevSlide: () => setActiveIdx((i) => Math.max(0, i - 1)),
+      jumpToSlide: (slideNum1Based: number) => {
+        if (slides.length <= 0) return;
+        setActiveIdx(Math.min(slides.length - 1, Math.max(0, slideNum1Based - 1)));
+      },
+      getSlideCount: () => slides.length,
+      zoomIn: () => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2))),
+      zoomOut: () => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2))),
+      resetZoom: () => setZoom(1),
+      toggleThumbs: () => setThumbsOpen((v) => !v),
     }),
-    [docId, slides, onDirtyChange]
+    [docId, slides, onDirtyChange, jumpHit]
   );
 
   if (!current) {
@@ -364,6 +470,14 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
   return (
     <div className="pptx-shell">
       <div className="editor-toolbar">
+        <button
+          className={`mac-btn pill-tool ${thumbsOpen ? "active" : ""}`}
+          type="button"
+          onClick={() => setThumbsOpen((v) => !v)}
+        >
+          Slides
+        </button>
+        <span className="toolbar-divider" />
         <button
           className="mac-btn pill-tool"
           type="button"
@@ -382,6 +496,25 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
           onClick={() => setActiveIdx((i) => i + 1)}
         >
           Next
+        </button>
+        <span className="toolbar-divider" />
+        <button
+          className="mac-btn pill-tool"
+          type="button"
+          onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}
+        >
+          -
+        </button>
+        <span className="pdf-status">{Math.round(zoom * 100)}%</span>
+        <button
+          className="mac-btn pill-tool"
+          type="button"
+          onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}
+        >
+          +
+        </button>
+        <button className="mac-btn pill-tool" type="button" onClick={() => setZoom(1)}>
+          100%
         </button>
         {editMode && (
           <>
@@ -446,27 +579,29 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
       {error && <div className="viewer-inline-error">{error}</div>}
 
       <div className="pptx-body">
-        <aside className="pptx-thumbs" aria-label="Slide thumbnails">
-          {slides.map((s, idx) => (
-            <button
-              key={s.key}
-              type="button"
-              className={`pptx-thumb-item ${idx === activeIdx ? "active" : ""}`}
-              onClick={() => setActiveIdx(idx)}
-            >
-              <div
-                className="pptx-thumb-frame"
-                style={{
-                  aspectRatio: String(safeRatio),
-                  background: normalizeColor(s.backgroundColor),
-                }}
+        {thumbsOpen && (
+          <aside className="pptx-thumbs" aria-label="Slide thumbnails">
+            {slides.map((s, idx) => (
+              <button
+                key={s.key}
+                type="button"
+                className={`pptx-thumb-item ${idx === activeIdx ? "active" : ""}`}
+                onClick={() => setActiveIdx(idx)}
               >
-                {renderSlideContent(s, true)}
-              </div>
-              <span className="pptx-thumb-num">{idx + 1}</span>
-            </button>
-          ))}
-        </aside>
+                <div
+                  className="pptx-thumb-frame"
+                  style={{
+                    aspectRatio: String(safeRatio),
+                    background: normalizeColor(s.backgroundColor),
+                  }}
+                >
+                  {renderSlideContent(s, true, "")}
+                </div>
+                <span className="pptx-thumb-num">{idx + 1}</span>
+              </button>
+            ))}
+          </aside>
+        )}
 
         <div className="pptx-main">
           <div className="pptx-stage">
@@ -475,9 +610,11 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
               style={{
                 aspectRatio: String(safeRatio),
                 background: normalizeColor(current.backgroundColor),
+                width: `${Math.round(960 * zoom)}px`,
+                maxWidth: zoom <= 1 ? "100%" : "none",
               }}
             >
-              {renderSlideContent(current, false)}
+              {renderSlideContent(current, false, searchQuery)}
             </div>
           </div>
 
@@ -548,7 +685,9 @@ export const PptxViewer = forwardRef<EditorSaveHandle, Props>(function PptxViewe
                 />
               ) : (
                 <p className="pptx-notes-text">
-                  {current.notes || "No speaker notes for this slide."}
+                  {current.notes
+                    ? highlightText(current.notes, searchQuery)
+                    : "No speaker notes for this slide."}
                 </p>
               )}
             </div>

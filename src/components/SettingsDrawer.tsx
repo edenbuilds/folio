@@ -3,6 +3,7 @@ import {
   DEFAULT_THEME_SETTINGS,
   THEME_PRESETS,
   type TableDensity,
+  type ThemeMode,
   type UserThemeSettings,
 } from "../themes/presets";
 
@@ -40,6 +41,27 @@ export function SettingsDrawer({
       </div>
 
       <div className="drawer-body">
+        <section className="drawer-section">
+          <div className="drawer-label">Appearance</div>
+          <div className="segmented-toggle full-width" role="radiogroup" aria-label="Appearance">
+            {(["auto", "light", "dark"] as ThemeMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={settings.themeMode === mode}
+                className={`mac-btn pill-tool flex-1 ${settings.themeMode === mode ? "active" : ""}`}
+                onClick={() => update("themeMode", mode)}
+              >
+                {mode === "auto" ? "System" : mode === "light" ? "Light" : "Dark"}
+              </button>
+            ))}
+          </div>
+          <p className="drawer-hint">
+            Follows macOS Light or Dark appearance automatically when set to System. Press Cmd+Shift+D to cycle.
+          </p>
+        </section>
+
         <section className="drawer-section">
           <div className="drawer-label">Theme Preset</div>
           <div className="preset-grid">

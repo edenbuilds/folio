@@ -53,8 +53,115 @@ export function isNumericString(value: string): boolean {
 }
 
 export function isDarkColorScheme(): boolean {
-  const preset = document.documentElement.dataset.themePreset;
-  if (preset === "graphite-dark" || preset === "terminal-mono") return true;
-  if (preset && preset !== "warm-editorial") return false;
+  const mode = document.documentElement.dataset.themeMode;
+  if (mode === "dark") return true;
+  if (mode === "light") return false;
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+}
+
+export interface FriendlyError {
+  title: string;
+  description: string;
+  detail: string | null;
+}
+
+export function describeOpenError(raw: unknown): FriendlyError {
+  const msg = formatError(raw).replace(/\s+/g, " ").trim();
+  const lower = msg.toLowerCase();
+  const shortDetail = msg.length > 0 ? msg.slice(0, 180) : null;
+
+  if (
+    lower.includes("password") ||
+    lower.includes("encrypted") ||
+    lower.includes("decryption")
+  ) {
+    return {
+      title: "This file is password-protected",
+      description:
+        "Folio cannot open encrypted or password-locked files directly. Unlock a copy in another app and try again.",
+      detail: shortDetail,
+    };
+  }
+  if (lower.includes("not found") || lower.includes("no such file") || lower.includes("enoent")) {
+    return {
+      title: "File not found",
+      description: "The file may have been moved, renamed, or deleted since you last opened it.",
+      detail: shortDetail,
+    };
+  }
+  if (lower.includes("permission") || lower.includes("access denied") || lower.includes("eacces")) {
+    return {
+      title: "Permission denied",
+      description:
+        "Folio does not have permission to read this file. Move it to a readable folder or grant access.",
+      detail: shortDetail,
+    };
+  }
+  if (
+    lower.includes("unsupported") ||
+    lower.includes("unknown format") ||
+    lower.includes("extension")
+  ) {
+    return {
+      title: "Unsupported file format",
+      description:
+        "Folio opens Markdown, Word (.docx), PDF, Spreadsheets (.csv, .tsv, .xlsx, .xls, .ods), PowerPoint (.pptx), and common images.",
+      detail: shortDetail,
+    };
+  }
+  if (
+    lower.includes("corrupt") ||
+    lower.includes("invalid") ||
+    lower.includes("malformed") ||
+    lower.includes("unexpected eof") ||
+    lower.includes("zip") ||
+    lower.includes("decode") ||
+    lower.includes("parse")
+  ) {
+    return {
+      title: "Unable to read this file",
+      description:
+        "The file appears to be damaged, incomplete, or uses an unexpected internal structure.",
+      detail: shortDetail,
+    };
+  }
+  return {
+    title: "Could not open file",
+    description: "Folio ran into a problem while opening this document. You can retry or pick another file.",
+    detail: shortDetail,
+  };
+}
+
+export type FileBadgeKind = "MD" | "DOCX" | "PDF" | "XLSX" | "CSV" | "TSV" | "PPTX" | "IMG" | "HOME";
+
+export function fileBadgeFromPath(filePath: string | null): FileBadgeKind {
+  if (!filePath) return "HOME";
+  const dot = filePath.lastIndexOf(".");
+  if (dot < 0) return "MD";
+  const ext = filePath.slice(dot + 1).toLowerCase();
+  if (ext === "md" || ext === "mdx" || ext === "markdown") return "MD";
+  if (ext === "docx") return "DOCX";
+  if (ext === "pdf") return "PDF";
+  if (ext === "csv") return "CSV";
+  if (ext === "tsv") return "TSV";
+  if (ext === "xlsx" || ext === "xls" || ext === "xlsm" || ext === "ods") return "XLSX";
+  if (ext === "pptx") return "PPTX";
+  if (
+    ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "tiff", "tif", "avif", "ico"].includes(ext)
+  ) {
+    return "IMG";
+  }
+  return "MD";
+}
+
+export function fileBadgeFromDocKind(kind: string, fileName?: string): FileBadgeKind {
+  if (kind === "markdown") return "MD";
+  if (kind === "docx") return "DOCX";
+  if (kind === "pdf") return "PDF";
+  if (kind === "csv") return "CSV";
+  if (kind === "tsv") return "TSV";
+  if (kind === "spreadsheet") return "XLSX";
+  if (kind === "pptx") return "PPTX";
+  if (kind === "image") return "IMG";
+  return fileBadgeFromPath(fileName ?? null);
 }

@@ -13,9 +13,8 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { base64ToUint8, formatError, uint8ToBase64 } from "../lib/format";
 import { readPdfBytes, savePdfBytes } from "../lib/ipc";
 import type {
-  EditorSaveHandle,
+  PdfViewerHandle,
   SearchMatchState,
-  SearchNavigationHandle,
 } from "../types/document";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -41,12 +40,11 @@ interface DragRect {
   endY: number;
 }
 
-export interface PdfViewerHandle extends EditorSaveHandle, SearchNavigationHandle {}
-
 interface Props {
   docId: string;
   streamUrl: string;
   editMode: boolean;
+  isActive?: boolean;
   searchQuery: string;
   onDirtyChange: (dirty: boolean) => void;
   onMatchStateChange?: (state: SearchMatchState) => void;
@@ -109,7 +107,7 @@ function PdfThumbnail({ doc, pageNum, active, onClick, revision }: ThumbnailProp
 const MAX_UNDO_SNAPSHOTS = 15;
 
 export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
-  { docId, streamUrl, editMode, searchQuery, onDirtyChange, onMatchStateChange },
+  { docId, streamUrl, editMode, isActive = true, searchQuery, onDirtyChange, onMatchStateChange },
   ref
 ) {
   const [pageCount, setPageCount] = useState(0);
@@ -542,8 +540,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     });
   }, [searchQuery, pageNum, scale, revision]);
 
-  // Keyboard navigation.
+  // Keyboard navigation (zoom/find/Quick Look Space are coordinated by App.tsx).
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
@@ -557,15 +556,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         setPageNum((p) => p - 1);
       } else if (e.key === "ArrowRight" && pageNum < pageCount) {
         setPageNum((p) => p + 1);
-      } else if (mod && (e.key === "=" || e.key === "+")) {
-        e.preventDefault();
-        setScale((s) => Math.min(3, +(s + 0.25).toFixed(2)));
-      } else if (mod && e.key === "-") {
-        e.preventDefault();
-        setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)));
-      } else if (mod && e.key === "0") {
-        e.preventDefault();
-        setScale(1);
       } else if (editMode && mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) void handleRedo();
@@ -574,7 +564,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pageNum, pageCount, editMode, handleUndo, handleRedo]);
+  }, [isActive, pageNum, pageCount, editMode, handleUndo, handleRedo]);
 
   const handleOverlayMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (!editMode || tool === "select") return;
@@ -668,8 +658,39 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       },
       nextMatch: () => jumpHit(1),
       prevMatch: () => jumpHit(-1),
+      jumpToPage: (target: number) => {
+        if (pageCount <= 0) return;
+        const clamped = Math.min(pageCount, Math.max(1, target));
+        setPageNum(clamped);
+        setPageInput(String(clamped));
+      },
+      getPageCount: () => pageCount,
+      zoomIn: () => setScale((s) => Math.min(3, +(s + 0.25).toFixed(2))),
+      zoomOut: () => setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2))),
+      resetZoom: () => setScale(1),
+      toggleThumbs: () => setThumbsOpen((v) => !v),
+      scrollPage: (direction: 1 | -1) => {
+        const el = stageRef.current;
+        if (!el) return;
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        if (direction === 1) {
+          if (el.scrollTop < maxScroll - 8) {
+            el.scrollBy({ top: Math.max(240, el.clientHeight * 0.85), behavior: "smooth" });
+          } else if (pageNum < pageCount) {
+            setPageNum((p) => p + 1);
+            el.scrollTo({ top: 0, behavior: "smooth" });
+          }
+        } else {
+          if (el.scrollTop > 8) {
+            el.scrollBy({ top: -Math.max(240, el.clientHeight * 0.85), behavior: "smooth" });
+          } else if (pageNum > 1) {
+            setPageNum((p) => p - 1);
+            el.scrollTo({ top: 0, behavior: "smooth" });
+          }
+        }
+      },
     }),
-    [docId, ensureBytesLoaded, markDirty, jumpHit]
+    [docId, ensureBytesLoaded, markDirty, jumpHit, pageCount, pageNum]
   );
 
   const commitPageJump = () => {
@@ -903,7 +924,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         )}
 
         <div className="pdf-canvas-wrap" ref={stageRef}>
-          {loading && !error && <div className="pdf-loading">Loading PDF...</div>}
+          {loading && !error && (
+            <div className="doc-loading-card inline-pdf-loading" role="status" aria-live="polite">
+              <div className="spinner-ring" aria-hidden="true" />
+              <div>
+                <strong>Rendering PDF pages...</strong>
+                <p>Preparing text layer and thumbnails.</p>
+              </div>
+            </div>
+          )}
           <div
             ref={pageContainerRef}
             className={`pdf-page-container ${editMode && tool !== "select" ? `tool-${tool}` : ""}`}
