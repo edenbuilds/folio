@@ -5,6 +5,8 @@ compile_error!("Enable either `oss` or `mas`, never both.");
 compile_error!("Enable one distribution feature: `oss` or `mas`.");
 
 mod byok;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod capture;
 mod commands;
 mod state;
 
@@ -15,7 +17,7 @@ use folio_core::security::MAX_IMAGE_BYTES;
 use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
-use tauri::http::{header, Response, StatusCode};
+use tauri::http::{header, Method, Response, StatusCode};
 use tauri::{Emitter, Manager, RunEvent};
 
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(1200);
@@ -156,7 +158,57 @@ fn empty_response(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder().status(status).body(Vec::new()).unwrap()
 }
 
+fn docstream_allow_origin(request: &tauri::http::Request<Vec<u8>>) -> &'static str {
+    #[cfg(debug_assertions)]
+    {
+        if let Some(origin) = request.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+            match origin {
+                "http://localhost:1420" => return "http://localhost:1420",
+                "http://127.0.0.1:1420" => return "http://127.0.0.1:1420",
+                "tauri://localhost" => return "tauri://localhost",
+                _ => {}
+            }
+        }
+    }
+    let _ = request;
+    "tauri://localhost"
+}
+
+fn apply_docstream_cors(
+    mut builder: tauri::http::response::Builder,
+    allow_origin: &'static str,
+    expose_range_headers: bool,
+) -> tauri::http::response::Builder {
+    builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin);
+    #[cfg(debug_assertions)]
+    {
+        builder = builder.header(header::VARY, "Origin");
+    }
+    if expose_range_headers {
+        builder = builder.header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Range, Accept-Ranges, Content-Length",
+        );
+    }
+    builder
+}
+
 fn handle_docstream_request(app_handle: &tauri::AppHandle, request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let allow_origin = docstream_allow_origin(request);
+
+    if request.method() == Method::OPTIONS {
+        return apply_docstream_cors(
+            Response::builder()
+                .status(StatusCode::NO_CONTENT)
+                .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, OPTIONS")
+                .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type"),
+            allow_origin,
+            true,
+        )
+        .body(Vec::new())
+        .unwrap();
+    }
+
     let uri_path = request.uri().path();
     let state = app_handle.state::<AppState>();
 
@@ -180,12 +232,15 @@ fn handle_docstream_request(app_handle: &tauri::AppHandle, request: &tauri::http
 
         return match read_pdf_range(&path, range_hdr) {
             Ok((status, _total, content_range, bytes)) => {
-                let mut resp = Response::builder()
-                    .status(status)
-                    .header(header::CONTENT_TYPE, "application/pdf")
-                    .header(header::ACCEPT_RANGES, "bytes")
-                    .header(header::CONTENT_LENGTH, bytes.len().to_string())
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost");
+                let mut resp = apply_docstream_cors(
+                    Response::builder()
+                        .status(status)
+                        .header(header::CONTENT_TYPE, "application/pdf")
+                        .header(header::ACCEPT_RANGES, "bytes")
+                        .header(header::CONTENT_LENGTH, bytes.len().to_string()),
+                    allow_origin,
+                    true,
+                );
                 if !content_range.is_empty() {
                     resp = resp.header(header::CONTENT_RANGE, content_range);
                 }
@@ -217,13 +272,16 @@ fn handle_docstream_request(app_handle: &tauri::AppHandle, request: &tauri::http
         let Ok(bytes) = std::fs::read(&path) else {
             return empty_response(StatusCode::INTERNAL_SERVER_ERROR);
         };
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::CONTENT_LENGTH, bytes.len().to_string())
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost")
-            .body(bytes)
-            .unwrap();
+        return apply_docstream_cors(
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CONTENT_LENGTH, bytes.len().to_string()),
+            allow_origin,
+            false,
+        )
+        .body(bytes)
+        .unwrap();
     }
 
     // 3. Relative document asset stream: docstream://localhost/asset/{doc_id}/{rel_path}
@@ -279,13 +337,16 @@ fn handle_docstream_request(app_handle: &tauri::AppHandle, request: &tauri::http
             return empty_response(StatusCode::INTERNAL_SERVER_ERROR);
         };
         let mime = mime_for_asset_path(&canonical_target);
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::CONTENT_LENGTH, bytes.len().to_string())
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost")
-            .body(bytes)
-            .unwrap();
+        return apply_docstream_cors(
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CONTENT_LENGTH, bytes.len().to_string()),
+            allow_origin,
+            false,
+        )
+        .body(bytes)
+        .unwrap();
     }
 
     empty_response(StatusCode::NOT_FOUND)
@@ -373,7 +434,7 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
 
-    let app = builder
+    let builder = builder
         .register_uri_scheme_protocol("docstream", |ctx, request| {
             handle_docstream_request(ctx.app_handle(), &request)
         })
@@ -386,9 +447,29 @@ pub fn run() {
 
             #[cfg(all(target_os = "macos", feature = "oss"))]
             {
-                use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
+                let in_capture = {
+                    #[cfg(debug_assertions)]
+                    {
+                        capture::is_capture_mode()
+                    }
+                    #[cfg(not(debug_assertions))]
+                    {
+                        false
+                    }
+                };
+                if !in_capture {
+                    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = apply_vibrancy(&win, NSVisualEffectMaterial::Sidebar, None, None);
+                    }
+                }
+            }
+
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            if capture::is_capture_mode() {
                 if let Some(win) = app.get_webview_window("main") {
-                    let _ = apply_vibrancy(&win, NSVisualEffectMaterial::Sidebar, None, None);
+                    let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(1440.0, 900.0)));
+                    let _ = win.center();
                 }
             }
 
@@ -411,30 +492,66 @@ pub fn run() {
                     let _ = app_handle.emit_to("main", "folio://menu", action);
                 }
             }
-        })
-        .invoke_handler(tauri::generate_handler![
-            commands::uses_native_vibrancy,
-            commands::get_samples_dir,
-            commands::list_sample_files,
-            commands::drain_pending_opens,
-            commands::open_document,
-            commands::get_metadata,
-            commands::read_sheet_page,
-            commands::close_document,
-            commands::export_html,
-            commands::save_markdown,
-            commands::save_docx,
-            commands::save_tabular,
-            commands::save_pptx,
-            commands::save_pdf_bytes,
-            commands::save_image_bytes,
-            commands::read_pdf_bytes,
-            byok::byok_available,
-            byok::byok_set_key,
-            byok::byok_has_key,
-            byok::byok_delete_key,
-            byok::byok_complete,
-        ])
+        });
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        commands::uses_native_vibrancy,
+        commands::get_samples_dir,
+        commands::list_sample_files,
+        commands::drain_pending_opens,
+        commands::open_document,
+        commands::get_metadata,
+        commands::read_sheet_page,
+        commands::close_document,
+        commands::export_html,
+        commands::save_markdown,
+        commands::save_docx,
+        commands::save_tabular,
+        commands::save_pptx,
+        commands::save_pdf_bytes,
+        commands::save_image_bytes,
+        commands::read_pdf_bytes,
+        byok::byok_available,
+        byok::byok_set_key,
+        byok::byok_has_key,
+        byok::byok_delete_key,
+        byok::byok_complete,
+        capture::is_capture_mode,
+        capture::capture_log,
+        capture::capture_sleep,
+        capture::resize_capture_window,
+        capture::capture_window_snapshot,
+        capture::capture_open_file,
+        capture::capture_home_dir,
+        capture::exit_capture_app,
+    ]);
+
+    #[cfg(not(all(debug_assertions, target_os = "macos")))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        commands::uses_native_vibrancy,
+        commands::get_samples_dir,
+        commands::list_sample_files,
+        commands::drain_pending_opens,
+        commands::open_document,
+        commands::get_metadata,
+        commands::read_sheet_page,
+        commands::close_document,
+        commands::export_html,
+        commands::save_markdown,
+        commands::save_docx,
+        commands::save_tabular,
+        commands::save_pptx,
+        commands::save_pdf_bytes,
+        commands::save_image_bytes,
+        commands::read_pdf_bytes,
+        byok::byok_available,
+        byok::byok_set_key,
+        byok::byok_has_key,
+        byok::byok_delete_key,
+        byok::byok_complete,
+    ]);
+
+    let app = builder
         .build(context)
         .expect("failed to build Folio Tauri application");
 

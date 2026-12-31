@@ -14,7 +14,33 @@ A tiny (`16.0 MiB` with full multi-format editing; `8.8 MB` viewer-only v0.1.0) 
 
 Open daily files on a Finder double-click without waiting on Microsoft Office, LibreOffice, or VS Code.
 
-> **Status:** Release candidate (`v0.2.0`) — full viewing & editing across Markdown, DOCX, XLSX/CSV, PPTX, PDF, and Images. See [docs/EDITING_STACK.md](docs/EDITING_STACK.md) and [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). Source builds cleanly on macOS `arm64`. Signed/notarized universal DMG, Homebrew cask, and Mac App Store builds are on the roadmap below.
+> **Status:** Release (`v0.2.1`): full viewing and editing across Markdown, DOCX, XLSX/CSV, PPTX, PDF, and Images with refreshed macOS HIG chrome and verified WKWebView screenshots. See [docs/EDITING_STACK.md](docs/EDITING_STACK.md) and [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). Source builds cleanly on macOS `arm64`. Signed/notarized universal DMG, Homebrew cask, and Mac App Store builds are on the roadmap below.
+
+---
+
+## Screenshots (`v0.2.1`)
+
+All screenshots below are real-app macOS WKWebView captures (`docs/screenshots/marketing-1440/` and `docs/screenshots/raw/`).
+
+![Folio welcome screen with supported formats and recent files](docs/screenshots/marketing-1440/01-welcome.png)
+
+| Markdown & Diagrams | Word (`.docx`) |
+|---|---|
+| ![Markdown showcase with table, KaTeX, and Mermaid](docs/screenshots/marketing-1440/02-markdown.png) | ![DOCX viewer with heading outline](docs/screenshots/marketing-1440/03-docx.png) |
+
+| PDF Streaming | Multi-Sheet Excel (`.xlsx`) |
+|---|---|
+| ![PDF viewer displaying Attention Is All You Need](docs/screenshots/marketing-1440/04-pdf.png) | ![XLSX workbook with clean sheet sidebar](docs/screenshots/marketing-1440/05-xlsx.png) |
+
+| Floating Find Bar | Multi-Tab & Dark Mode |
+|---|---|
+| ![Floating Find bar with match count and highlights](docs/screenshots/marketing-1440/10-find.png) | ![Multi-tab PDF, DOCX, XLSX, PPTX, and Markdown](docs/screenshots/marketing-1440/12-multi-tab.png) |
+
+| True Dark Mode | Settings & Themes |
+|---|---|
+| ![True dark mode Markdown view](docs/screenshots/marketing-1440/11-dark-mode.png) | ![Settings drawer with theme presets and typography controls](docs/screenshots/marketing-1440/13-settings.png) |
+
+More captures: [CSV](docs/screenshots/marketing-1440/06-csv.png) · [PPTX](docs/screenshots/marketing-1440/07-pptx.png) · [Image Inspector](docs/screenshots/marketing-1440/08-image.png) · [Split Markdown Editor](docs/screenshots/marketing-1440/09-edit-mode.png)
 
 ---
 
@@ -24,7 +50,7 @@ Opening a quick CSV, DOCX, or Markdown spec shouldn't spin up a 2 GB office suit
 
 | Application | Installed Size | Main Executable |
 |---|---:|---:|
-| **Folio** (`0.2.0`, `arm64` release, full viewer + editor) | **16.0 MiB** | 16.0 MiB |
+| **Folio** (`0.2.1`, `arm64` release, full viewer + editor) | **16.0 MiB** | 16.0 MiB |
 | **Folio** (`0.1.0`, `arm64` release, viewer-only) | **8.8 MB** | 8.6 MB |
 | Apple Preview (`11.0`) | 7.6 MiB | 6.3 MiB |
 | Microsoft Excel (`16.33`) | 1.74 GiB | 80.0 MiB |

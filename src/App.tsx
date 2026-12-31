@@ -1519,9 +1519,11 @@ export default function App() {
                   {s.name}
                   {s.hidden ? " (hidden)" : ""}
                 </span>
-                <span className="sidebar-item-meta">
-                  {s.rowCount.toLocaleString()}x{s.colCount}
-                </span>
+                {s.rowCount > 0 && s.colCount > 0 && (
+                  <span className="sidebar-item-meta">
+                    {s.rowCount.toLocaleString()}x{s.colCount}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -1611,12 +1613,13 @@ export default function App() {
               <div className="sidebar-recents-list">
                 {recentFiles.map((filePath) => {
                   const { name } = splitDisplayPath(filePath);
-                  const isOpenHere = effectiveActiveTab.path === filePath;
+                  const isOpenHere = Boolean(effectiveActiveTab.path) && effectiveActiveTab.path === filePath;
                   return (
                     <button
                       key={filePath}
                       type="button"
                       className={`sidebar-item sidebar-recent-item ${isOpenHere ? "active" : ""}`}
+                      aria-current={isOpenHere ? "page" : undefined}
                       onClick={() => void loadPath(filePath)}
                       title={filePath}
                     >

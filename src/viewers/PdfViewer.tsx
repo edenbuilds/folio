@@ -127,6 +127,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const [highlightColor, setHighlightColor] = useState("#D2FC59");
   const [dragRect, setDragRect] = useState<DragRect | null>(null);
   const [revision, setRevision] = useState(0);
+  const [renderedPage, setRenderedPage] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [undoStack, setUndoStack] = useState<Uint8Array[]>([]);
   const [redoStack, setRedoStack] = useState<Uint8Array[]>([]);
@@ -157,59 +158,86 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     onMetaChange?.({ pageNum, pageCount, scale });
   }, [pageNum, pageCount, scale, onMetaChange]);
 
-  const loadPdfFromSource = useCallback(async (source: { url: string } | { data: Uint8Array }, keepPage?: number) => {
-    setLoading(true);
-    setError(null);
-    const prevDoc = docRef.current;
-    const task =
-      "data" in source
-        ? pdfjsLib.getDocument({ data: source.data.slice() })
-        : pdfjsLib.getDocument({
-            url: source.url,
-            rangeChunkSize: 1024 * 1024,
-            disableAutoFetch: true,
-          });
-    void loadingTaskRef.current?.destroy();
-    loadingTaskRef.current = task;
-    try {
-      const nextDoc = await task.promise;
-      if (loadingTaskRef.current !== task) return;
-      loadingTaskRef.current = null;
-      if (prevDoc) {
-        void prevDoc.destroy();
+  const loadPdfFromSource = useCallback(
+    async (
+      source: { url: string } | { data: Uint8Array },
+      keepPage?: number,
+      opts?: { suppressError?: boolean }
+    ): Promise<boolean> => {
+      setLoading(true);
+      setError(null);
+      const prevDoc = docRef.current;
+      const task =
+        "data" in source
+          ? pdfjsLib.getDocument({ data: source.data.slice() })
+          : pdfjsLib.getDocument({
+              url: source.url,
+              rangeChunkSize: 1024 * 1024,
+              disableAutoFetch: true,
+            });
+      void loadingTaskRef.current?.destroy();
+      loadingTaskRef.current = task;
+      try {
+        const nextDoc = await task.promise;
+        if (loadingTaskRef.current !== task) return false;
+        loadingTaskRef.current = null;
+        if (prevDoc) {
+          void prevDoc.destroy();
+        }
+        docRef.current = nextDoc;
+        pageTextsRef.current = [];
+        setPageCount(nextDoc.numPages);
+        const targetPage = keepPage ? Math.min(Math.max(1, keepPage), nextDoc.numPages) : 1;
+        setPageNum(targetPage);
+        setPageInput(String(targetPage));
+        setRevision((r) => r + 1);
+        setLoading(false);
+        return true;
+      } catch (err) {
+        if (loadingTaskRef.current !== task) return false;
+        loadingTaskRef.current = null;
+        if (!opts?.suppressError) {
+          setError(formatError(err));
+          setLoading(false);
+        }
+        return false;
       }
-      docRef.current = nextDoc;
-      pageTextsRef.current = [];
-      setPageCount(nextDoc.numPages);
-      const targetPage = keepPage ? Math.min(Math.max(1, keepPage), nextDoc.numPages) : 1;
-      setPageNum(targetPage);
-      setPageInput(String(targetPage));
-      setRevision((r) => r + 1);
-      setLoading(false);
-    } catch (err) {
-      if (loadingTaskRef.current !== task) return;
-      loadingTaskRef.current = null;
-      setError(formatError(err));
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
-  // Load initial document stream.
+  // Load initial document stream, falling back to IPC bytes if stream loading fails.
   useEffect(() => {
+    let cancelled = false;
     currentBytesRef.current = null;
     setUndoStack([]);
     setRedoStack([]);
     setFormFields([]);
     setFormsOpen(false);
     markDirty(false);
-    void loadPdfFromSource({ url: streamUrl });
+    void (async () => {
+      const ok = await loadPdfFromSource({ url: streamUrl }, undefined, { suppressError: true });
+      if (ok || cancelled) return;
+      try {
+        const b64 = await readPdfBytes(docId);
+        if (cancelled) return;
+        const bytes = base64ToUint8(b64);
+        currentBytesRef.current = bytes;
+        await loadPdfFromSource({ data: bytes });
+      } catch (err) {
+        if (cancelled) return;
+        setError(formatError(err));
+        setLoading(false);
+      }
+    })();
     return () => {
+      cancelled = true;
       void loadingTaskRef.current?.destroy();
       loadingTaskRef.current = null;
       void docRef.current?.destroy();
       docRef.current = null;
     };
-  }, [streamUrl, loadPdfFromSource, markDirty]);
+  }, [docId, streamUrl, loadPdfFromSource, markDirty]);
 
   // Keep page input synchronized with pageNum.
   useEffect(() => {
@@ -453,6 +481,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         renderTask = page.render({ canvas, canvasContext: ctx, viewport, transform: [dpr, 0, 0, dpr, 0, 0] });
         await renderTask.promise;
         if (cancelled) return;
+        setRenderedPage(pageNum);
 
         try {
           textLayerInstance = new pdfjsLib.TextLayer({
@@ -965,6 +994,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           <div
             ref={pageContainerRef}
             className={`pdf-page-container ${editMode && tool !== "select" ? `tool-${tool}` : ""}`}
+            data-rendered-page={renderedPage ?? undefined}
             style={{ display: loading || !pageCount ? "none" : "inline-block" }}
             onMouseDown={handleOverlayMouseDown}
             onMouseMove={handleOverlayMouseMove}

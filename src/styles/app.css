@@ -291,7 +291,7 @@ html.vibrant .sidebar {
   text-decoration: none;
   cursor: default;
   user-select: none;
-  transition: background-color 100ms ease-out, color 100ms ease-out, transform 150ms var(--ease-press);
+  transition: transform 150ms var(--ease-press);
 }
 
 .sidebar-item:active {
@@ -923,21 +923,20 @@ html.vibrant .sidebar {
 
 .search-cluster {
   position: absolute;
-  z-index: 22;
+  z-index: 35;
   top: calc(var(--chrome-height) + 8px);
   right: 12px;
   padding: 4px 4px 4px 10px;
   border: 1px solid var(--hairline);
   border-radius: 12px;
   background: var(--elevated);
-  box-shadow: var(--shadow-popover);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, 0.14);
   max-width: calc(100% - 24px);
   display: flex;
   align-items: center;
   gap: 6px;
   color: var(--fg-muted);
-  transform-origin: top right;
-  animation: popover-in 140ms var(--ease-out);
+  opacity: 1;
 }
 
 .mac-search {
