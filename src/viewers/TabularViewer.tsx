@@ -74,6 +74,8 @@ interface Props {
   docKind: DocKind;
   sheets: SheetInfo[];
   activeSheetIndex: number;
+  sheetOrder?: number[];
+  onSheetOrderChange?: (order: number[]) => void;
   onSelectSheet: (index: number) => void;
   searchQuery: string;
   zoomPercent: number;
@@ -106,6 +108,8 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
     docKind,
     sheets,
     activeSheetIndex,
+    sheetOrder,
+    onSheetOrderChange,
     onSelectSheet,
     searchQuery,
     zoomPercent,
@@ -133,6 +137,11 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
   const [draftValue, setDraftValue] = useState("");
   const [newSheetName, setNewSheetName] = useState("");
   const [addingSheet, setAddingSheet] = useState(false);
+  const [sheetDrag, setSheetDrag] = useState<{
+    fromIdx: number;
+    overIdx: number;
+    side: "before" | "after";
+  } | null>(null);
 
   const [hits, setHits] = useState<SelectedCell[]>([]);
   const [hitIndex, setHitIndex] = useState(0);
@@ -159,8 +168,22 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
       hasHeader: true,
       frozenRows: 1,
     }));
-    return [...sheets, ...extras];
-  }, [sheets, snap.addedSheets, snap.addedRows, colCount]);
+    const combined = [...sheets, ...extras];
+    if (!sheetOrder || sheetOrder.length === 0) return combined;
+    const byIdx = new Map(combined.map((s) => [s.index, s]));
+    const ordered: SheetInfo[] = [];
+    for (const idx of sheetOrder) {
+      const sheet = byIdx.get(idx);
+      if (sheet) {
+        ordered.push(sheet);
+        byIdx.delete(idx);
+      }
+    }
+    for (const remaining of byIdx.values()) {
+      ordered.push(remaining);
+    }
+    return ordered;
+  }, [sheets, snap.addedSheets, snap.addedRows, colCount, sheetOrder]);
 
   useEffect(() => {
     onDirtyChange(isSnapshotDirty(snap) || editingCell !== null);
@@ -1189,9 +1212,47 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
             key={s.index}
             role="tab"
             type="button"
+            draggable={allSheets.length > 1}
             aria-selected={s.index === activeSheetIndex}
-            className={s.index === activeSheetIndex ? "mac-btn active" : "mac-btn"}
+            className={`${s.index === activeSheetIndex ? "mac-btn active" : "mac-btn"} sheet-tab-reorderable ${sheetDrag?.overIdx === s.index ? `drop-${sheetDrag.side}` : ""}`}
             onClick={() => onSelectSheet(s.index)}
+            onDragStart={(e) => {
+              e.stopPropagation();
+              e.dataTransfer.setData("application/x-folio-sheet", String(s.index));
+              e.dataTransfer.effectAllowed = "move";
+              setSheetDrag({ fromIdx: s.index, overIdx: s.index, side: "after" });
+            }}
+            onDragOver={(e) => {
+              if (!sheetDrag) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              const side = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+              if (sheetDrag.overIdx !== s.index || sheetDrag.side !== side) {
+                setSheetDrag({ ...sheetDrag, overIdx: s.index, side });
+              }
+            }}
+            onDrop={(e) => {
+              if (!sheetDrag) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const fromIdx = sheetDrag.fromIdx;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const side = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+              setSheetDrag(null);
+              if (fromIdx === s.index) return;
+              const currentOrder = allSheets.map((item) => item.index);
+              const fromPos = currentOrder.indexOf(fromIdx);
+              const toPos = currentOrder.indexOf(s.index);
+              if (fromPos < 0 || toPos < 0) return;
+              const nextOrder = currentOrder.slice();
+              const [moved] = nextOrder.splice(fromPos, 1);
+              let insertAt = side === "before" ? toPos : toPos + 1;
+              if (fromPos < insertAt) insertAt -= 1;
+              nextOrder.splice(insertAt, 0, moved);
+              onSheetOrderChange?.(nextOrder);
+            }}
+            onDragEnd={() => setSheetDrag(null)}
           >
             {s.name}
             {s.hidden ? " (hidden)" : ""}

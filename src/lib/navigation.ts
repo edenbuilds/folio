@@ -34,7 +34,7 @@ export function shortcutAction(
       {
         w: "close-window",
         s: "save-as",
-        g: "find-previous",
+        g: "toggle-canvas",
         d: "appearance",
         p: "print",
         f: "global-search",

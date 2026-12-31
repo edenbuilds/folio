@@ -210,6 +210,7 @@ export interface PptxViewerHandle extends EditorSaveHandle, SearchNavigationHand
   nextSlide: () => void;
   prevSlide: () => void;
   jumpToSlide: (slideNum1Based: number) => void;
+  reorderSlide: (fromIndex: number, toIndex: number) => void;
   getSlideCount: () => number;
   zoomIn: () => void;
   zoomOut: () => void;
@@ -226,6 +227,7 @@ export interface ImageViewerHandle extends EditorSaveHandle {
 
 export interface PdfViewerHandle extends EditorSaveHandle, SearchNavigationHandle {
   jumpToPage: (pageNum1Based: number) => void;
+  reorderPage: (fromPage1Based: number, toPage1Based: number) => Promise<void>;
   getPageCount: () => number;
   zoomIn: () => void;
   zoomOut: () => void;

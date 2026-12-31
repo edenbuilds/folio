@@ -252,6 +252,11 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
   const [redoStack, setRedoStack] = useState<SlideModel[][]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [slideDrag, setSlideDrag] = useState<{
+    fromIdx: number;
+    overIdx: number;
+    side: "above" | "below";
+  } | null>(null);
 
   const safeRatio = aspectRatio > 0.3 && aspectRatio < 4 ? aspectRatio : 16 / 9;
 
@@ -429,14 +434,30 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
     setActiveIdx((i) => Math.max(0, Math.min(i, slides.length - 2)));
   };
 
+  const reorderSlide = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      if (
+        fromIdx === toIdx ||
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= slides.length ||
+        toIdx >= slides.length
+      ) {
+        return;
+      }
+      commitChange((next) => {
+        const [item] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, item);
+      });
+      setActiveIdx(toIdx);
+    },
+    [commitChange, slides.length]
+  );
+
   const moveSlide = (delta: -1 | 1) => {
     const target = activeIdx + delta;
     if (target < 0 || target >= slides.length) return;
-    commitChange((next) => {
-      const [item] = next.splice(activeIdx, 1);
-      next.splice(target, 0, item);
-    });
-    setActiveIdx(target);
+    reorderSlide(activeIdx, target);
   };
 
   useImperativeHandle(
@@ -473,13 +494,14 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
         if (slides.length <= 0) return;
         setActiveIdx(Math.min(slides.length - 1, Math.max(0, slideNum1Based - 1)));
       },
+      reorderSlide,
       getSlideCount: () => slides.length,
       zoomIn: () => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2))),
       zoomOut: () => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2))),
       resetZoom: () => setZoom(1),
       toggleThumbs: () => setThumbsOpen((v) => !v),
     }),
-    [docId, slides, onDirtyChange, jumpHit]
+    [docId, slides, onDirtyChange, jumpHit, reorderSlide]
   );
 
   if (!current) {
@@ -604,8 +626,41 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
               <button
                 key={s.key}
                 type="button"
-                className={`pptx-thumb-item ${idx === activeIdx ? "active" : ""}`}
+                draggable
+                className={`pptx-thumb-item ${idx === activeIdx ? "active" : ""} ${slideDrag?.overIdx === idx && slideDrag.side === "above" ? "drop-above" : ""} ${slideDrag?.overIdx === idx && slideDrag.side === "below" ? "drop-below" : ""}`}
                 onClick={() => setActiveIdx(idx)}
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  e.dataTransfer.setData("application/x-folio-pptx-slide", String(idx));
+                  e.dataTransfer.effectAllowed = "move";
+                  setSlideDrag({ fromIdx: idx, overIdx: idx, side: "below" });
+                }}
+                onDragOver={(e) => {
+                  if (!slideDrag) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                  if (slideDrag.overIdx !== idx || slideDrag.side !== side) {
+                    setSlideDrag({ ...slideDrag, overIdx: idx, side });
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!slideDrag) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const fromIdx = slideDrag.fromIdx;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                  setSlideDrag(null);
+                  if (fromIdx === idx) return;
+                  let targetIdx = side === "above" ? idx : idx + 1;
+                  if (fromIdx < targetIdx) targetIdx -= 1;
+                  if (targetIdx !== fromIdx) {
+                    reorderSlide(fromIdx, targetIdx);
+                  }
+                }}
+                onDragEnd={() => setSlideDrag(null)}
               >
                 <div
                   className="pptx-thumb-frame"

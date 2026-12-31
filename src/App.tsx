@@ -21,6 +21,7 @@ import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import {
   AlertIcon,
   ArrowRightIcon,
+  CanvasGridIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -35,6 +36,7 @@ import {
   FocusModeIcon,
   FolderOpenIcon,
   FolioMark,
+  GripDotsIcon,
   HomeTabIcon,
   KeyboardIcon,
   KindBadge,
@@ -54,6 +56,11 @@ import { JumpPopover } from "./components/JumpPopover";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SplitSidebar } from "./components/SplitSidebar";
+import {
+  WorkspaceCanvas,
+  type CanvasCardItem,
+  type WorkspaceCanvasHandle,
+} from "./components/WorkspaceCanvas";
 import {
   buildInlineStyledHtml,
   buildPptxStandaloneHtml,
@@ -189,6 +196,7 @@ interface FolioTab {
   error: FriendlyError | null;
   errorPath: string | null;
   activeSheetIndex: number;
+  sheetOrder?: number[];
   editMode: boolean;
   isDirty: boolean;
   editVersion: number;
@@ -201,6 +209,49 @@ interface FolioTab {
   pdfMeta?: PdfMeta;
   pptxMeta?: PptxMeta;
   imageMeta?: ImageMeta;
+}
+
+type FileDropZone = "none" | "tabs" | "left" | "right" | "split-edge" | "canvas" | "default";
+type TabWorkspaceDropZone = "none" | "left" | "right" | "split";
+
+function buildCardExcerpt(tab: FolioTab): string[] {
+  const doc = tab.doc;
+  if (!doc) return [];
+  if (doc.initial.kind === "markdown") {
+    const rawLines = doc.initial.rawMarkdown
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^#+\s*/, "").replace(/^[>*\-]\s+/, "").replace(/[`*_~]/g, "").trim())
+      .filter((line) => line.length > 0 && !/^[-|:\s]+$/.test(line));
+    return rawLines.slice(0, 5);
+  }
+  if (doc.initial.kind === "docx") {
+    const textLines = stripHtmlTags(doc.initial.html)
+      .split(/\n+/)
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    if (textLines.length >= 2) return textLines.slice(0, 5);
+    const headings = doc.metadata.headings.map((h) => h.text).filter(Boolean);
+    if (headings.length > 0) return headings.slice(0, 5);
+    return textLines.slice(0, 5);
+  }
+  if (doc.initial.kind === "tabular") {
+    return doc.initial.sheets.slice(0, 4).map((s) =>
+      `${s.name}: ${s.rowCount.toLocaleString()} rows x ${s.colCount} cols`
+    );
+  }
+  if (doc.initial.kind === "pptx") {
+    return doc.initial.slides
+      .slice(0, 5)
+      .map((s, i) => `${i + 1}. ${s.title.trim() || `Slide ${i + 1}`}`);
+  }
+  if (doc.initial.kind === "pdf") {
+    const count = tab.pdfMeta?.pageCount ?? 0;
+    const lines = [doc.metadata.fileName];
+    if (count > 0) lines.push(`${count} ${count === 1 ? "page" : "pages"}`);
+    lines.push("Portable Document Format");
+    return lines;
+  }
+  return [];
 }
 
 const AUTOSAVE_DELAY_MS = 900;
@@ -523,6 +574,15 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getSystemPrefersDark());
   const [pendingCloseTabId, setPendingCloseTabId] = useState<string | null>(null);
   const [focusMode, setFocusMode] = useState(false);
+  const [canvasMode, setCanvasMode] = useState(false);
+  const [fileDropZone, setFileDropZone] = useState<FileDropZone>("none");
+  const [tabWorkspaceDropZone, setTabWorkspaceDropZone] = useState<TabWorkspaceDropZone>("none");
+  const [sidebarDragState, setSidebarDragState] = useState<{
+    kind: "pdf" | "pptx" | "sheet";
+    fromId: number;
+    overId: number;
+    side: "above" | "below";
+  } | null>(null);
   const [splitTabId, setSplitTabId] = useState<string | null>(null);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [draggingSplit, setDraggingSplit] = useState(false);
@@ -535,6 +595,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const tabPanelsRef = useRef<HTMLDivElement>(null);
+  const tabStripRef = useRef<HTMLElement>(null);
+  const workspaceCanvasRef = useRef<WorkspaceCanvasHandle>(null);
   const sidebarBeforeFocusRef = useRef(true);
   const editorRefs = useRef<Record<string, EditorSaveHandle | null>>({});
   const tabularRefs = useRef<Record<string, TabularViewerHandle | null>>({});
@@ -568,7 +630,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const mountedRef = useRef(true);
 
   const focusModeRef = useRef(focusMode);
+  const canvasModeRef = useRef(canvasMode);
   const splitTabIdRef = useRef<string | null>(splitTabId);
+  const fileDropZoneRef = useRef<FileDropZone>(fileDropZone);
+  const tabWorkspaceDropZoneRef = useRef<TabWorkspaceDropZone>(tabWorkspaceDropZone);
   const paletteOpenRef = useRef(paletteOpen);
   const settingsOpenRef = useRef(settingsOpen);
   const aiOpenRef = useRef(aiOpen);
@@ -582,8 +647,17 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     focusModeRef.current = focusMode;
   }, [focusMode]);
   useEffect(() => {
+    canvasModeRef.current = canvasMode;
+  }, [canvasMode]);
+  useEffect(() => {
     splitTabIdRef.current = splitTabId;
   }, [splitTabId]);
+  useEffect(() => {
+    fileDropZoneRef.current = fileDropZone;
+  }, [fileDropZone]);
+  useEffect(() => {
+    tabWorkspaceDropZoneRef.current = tabWorkspaceDropZone;
+  }, [tabWorkspaceDropZone]);
   useEffect(() => {
     paletteOpenRef.current = paletteOpen;
   }, [paletteOpen]);
@@ -874,17 +948,35 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const loadPath = useCallback(
     async (
       path: string,
-      opts?: { forceReload?: boolean; targetTabId?: string; initialSearchQuery?: string }
+      opts?: {
+        forceReload?: boolean;
+        targetTabId?: string;
+        initialSearchQuery?: string;
+        openIn?: "primary" | "secondary" | "split" | "canvas";
+      }
     ) => {
       const forceReload = Boolean(opts?.forceReload);
       const initialSearchQuery = opts?.initialSearchQuery;
+      const openIn = opts?.openIn;
       setBannerError(null);
 
       // Focus existing tab if this file is already open and we are not forcing reload.
       if (!forceReload && !opts?.targetTabId) {
         const existing = tabsRef.current.find((t) => t.path === path && (t.doc || t.loading));
         if (existing) {
-          setActiveTabId(existing.id);
+          if (openIn === "split" || openIn === "secondary") {
+            if (existing.id === activeTabIdRef.current) {
+              setActivePane("primary");
+            } else {
+              setSplitTabId(existing.id);
+              setActivePane("secondary");
+            }
+          } else if (openIn === "canvas") {
+            setActiveTabId(existing.id);
+          } else {
+            setActiveTabId(existing.id);
+            setActivePane("primary");
+          }
           if (initialSearchQuery) {
             updateTab(existing.id, (t) => ({ ...t, searchQuery: initialSearchQuery }));
             setShowSearch(true);
@@ -895,11 +987,20 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       }
 
       const active = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
-      const target = opts?.targetTabId
-        ? tabsRef.current.find((t) => t.id === opts.targetTabId)
-        : active && !active.path && !active.doc && !active.loading && !active.error
+      const reusableActive =
+        openIn !== "split" &&
+        openIn !== "secondary" &&
+        openIn !== "canvas" &&
+        active &&
+        !active.path &&
+        !active.doc &&
+        !active.loading &&
+        !active.error
           ? active
           : undefined;
+      const target = opts?.targetTabId
+        ? tabsRef.current.find((t) => t.id === opts.targetTabId)
+        : reusableActive;
       if (opts?.targetTabId && (!target || target.loading)) return;
       const loadingTab: FolioTab = {
         ...(target ?? createWelcomeTab()),
@@ -915,6 +1016,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         searchQuery: initialSearchQuery ?? "",
         matchState: { currentMatch: 0, totalMatches: 0 },
         activeSheetIndex: 0,
+        sheetOrder: undefined,
         scrolled: false,
         editMode: forceReload && Boolean(target?.editMode),
       };
@@ -922,8 +1024,18 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       const prevDocIdToClose = target?.doc?.metadata.docId;
       if (target) updateTab(targetId, () => loadingTab);
       else setTabs((prev) => [...prev, loadingTab]);
-      // Activate in request order. A slower open must not steal focus back.
-      if (!forceReload || active?.id === targetId) setActiveTabId(targetId);
+
+      // Route to split/secondary/primary/canvas appropriately.
+      if (openIn === "split" || openIn === "secondary") {
+        setSplitTabId(targetId);
+        setActivePane("secondary");
+        setCanvasMode(false);
+      } else if (openIn === "canvas") {
+        // Stay on Workspace Canvas so user sees the new card appear.
+      } else if (!forceReload || active?.id === targetId) {
+        setActiveTabId(targetId);
+        setActivePane("primary");
+      }
       setJumpOpen(false);
       if (initialSearchQuery) {
         setShowSearch(true);
@@ -1616,7 +1728,19 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       case "open-file": void pickFile(); break;
       case "command-palette": openPalette("commands"); break;
       case "quick-switcher": openPalette("switcher"); break;
-      case "toggle-split": toggleSplitView(); break;
+      case "toggle-split":
+        setCanvasMode(false);
+        toggleSplitView();
+        break;
+      case "toggle-canvas":
+        setPaletteOpen(false);
+        setExportModalOpen(false);
+        setShortcutsOpen(false);
+        setSettingsOpen(false);
+        setAiOpen(false);
+        setJumpOpen(false);
+        setCanvasMode((v) => !v);
+        break;
       case "toggle-focus": toggleFocusMode(); break;
       case "save": case "save-as": void handleSave(action === "save-as"); break;
       case "close-tab": requestCloseTab(id); break;
@@ -1746,25 +1870,80 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       })
     );
 
+    const resolveFileDropZone = (rawPos?: { x: number; y: number }): { zone: FileDropZone; clientX: number; clientY: number } => {
+      const dpr = window.devicePixelRatio || 1;
+      const clientX = rawPos ? rawPos.x / dpr : window.innerWidth / 2;
+      const clientY = rawPos ? rawPos.y / dpr : window.innerHeight / 2;
+
+      if (canvasModeRef.current) {
+        return { zone: "canvas", clientX, clientY };
+      }
+      const stripRect = tabStripRef.current?.getBoundingClientRect();
+      if (stripRect && clientY >= stripRect.top && clientY <= stripRect.bottom) {
+        return { zone: "tabs", clientX, clientY };
+      }
+      const panelsRect = tabPanelsRef.current?.getBoundingClientRect();
+      if (
+        panelsRect &&
+        clientX >= panelsRect.left &&
+        clientX <= panelsRect.right &&
+        clientY >= panelsRect.top &&
+        clientY <= panelsRect.bottom
+      ) {
+        const relX = (clientX - panelsRect.left) / Math.max(1, panelsRect.width);
+        if (splitTabIdRef.current) {
+          return { zone: relX < 0.5 ? "left" : "right", clientX, clientY };
+        }
+        if (relX >= 0.65) {
+          return { zone: "split-edge", clientX, clientY };
+        }
+      }
+      return { zone: "default", clientX, clientY };
+    };
+
     register(
       getCurrentWindow().onDragDropEvent((ev) => {
         if (cancelled || draggingTabIdRef.current) return;
         if (ev.payload.type === "enter" || ev.payload.type === "over") {
           setIsDragging(true);
+          const { zone } = resolveFileDropZone(ev.payload.position);
+          setFileDropZone(zone);
         } else if (ev.payload.type === "leave") {
           setIsDragging(false);
+          setFileDropZone("none");
         } else if (ev.payload.type === "drop") {
+          const { zone, clientX, clientY } = resolveFileDropZone(ev.payload.position);
           setIsDragging(false);
+          setFileDropZone("none");
           const dropped = ev.payload.paths;
           if (!dropped.length) return;
           const supported = dropped.filter(isSupportedFile);
-          if (supported.length > 0) {
-            openMany(supported);
-          } else {
+          if (supported.length === 0) {
             const { name } = splitDisplayPath(dropped[dropped.length - 1]);
             setBannerError(
               `Unsupported file type: ${name}. Supported formats: Markdown, Word (.docx), PDF, Spreadsheets, PPTX, and Images.`
             );
+            return;
+          }
+          if (zone === "canvas") {
+            supported.forEach((filePath, idx) => {
+              workspaceCanvasRef.current?.reserveSlotAtClientPoint(
+                filePath,
+                clientX + idx * 36,
+                clientY + idx * 36
+              );
+              void loadPath(filePath, { openIn: "canvas" });
+            });
+          } else if (zone === "split-edge" || zone === "right") {
+            const [first, ...rest] = supported;
+            void loadPath(first, { openIn: "split" });
+            for (const p of rest) void loadPath(p);
+          } else if (zone === "left") {
+            const [first, ...rest] = supported;
+            void loadPath(first, { openIn: "primary" });
+            for (const p of rest) void loadPath(p);
+          } else {
+            openMany(supported);
           }
         }
       })
@@ -2193,7 +2372,20 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         keywords: "side by side dual compare pane",
         shortcut: ["Cmd", "\\"],
         icon: <SplitViewIcon size={14} />,
-        onSelect: () => toggleSplitView(),
+        onSelect: () => {
+          setCanvasMode(false);
+          toggleSplitView();
+        },
+      },
+      {
+        id: "act:toggle-canvas",
+        group: "Actions",
+        category: "View",
+        label: canvasMode ? "Exit Workspace Canvas" : "Workspace Canvas",
+        keywords: "canvas grid cards spatial overview board map",
+        shortcut: ["Cmd", "Shift", "G"],
+        icon: <CanvasGridIcon size={14} />,
+        onSelect: () => setCanvasMode((v) => !v),
       },
       {
         id: "act:toggle-focus",
@@ -2421,11 +2613,55 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     return headings.filter((h) => h.text.toLowerCase().includes(q));
   }, [headings, outlineFilter]);
 
+  const orderedSheets = useMemo(() => {
+    const order = effectiveActiveTab.sheetOrder;
+    if (!order || order.length === 0) return sheets;
+    const byIdx = new Map(sheets.map((s) => [s.index, s]));
+    const result: typeof sheets = [];
+    for (const idx of order) {
+      const sheet = byIdx.get(idx);
+      if (sheet) {
+        result.push(sheet);
+        byIdx.delete(idx);
+      }
+    }
+    for (const remaining of byIdx.values()) {
+      result.push(remaining);
+    }
+    return result;
+  }, [sheets, effectiveActiveTab.sheetOrder]);
+
   const filteredSheets = useMemo(() => {
     const q = sidebarListFilter.trim().toLowerCase();
-    if (!q) return sheets;
-    return sheets.filter((s) => s.name.toLowerCase().includes(q));
-  }, [sheets, sidebarListFilter]);
+    if (!q) return orderedSheets;
+    return orderedSheets.filter((s) => s.name.toLowerCase().includes(q));
+  }, [orderedSheets, sidebarListFilter]);
+
+  const canvasCardItems = useMemo<CanvasCardItem[]>(() => {
+    return tabs.map((tab) => {
+      const doc = tab.doc;
+      const stats = doc ? computeDocStats(tab) : [];
+      const sizeLabel = doc ? formatBytes(doc.metadata.sizeBytes) : "Tab";
+      const summaryStats = doc ? stats.slice(0, -1) : ["Welcome"];
+      const imageUrl =
+        doc?.initial.kind === "image" ? doc.initial.streamUrl : undefined;
+      return {
+        tabId: tab.id,
+        storageKey: tab.path ?? tab.id,
+        title: tabDisplayTitle(tab),
+        path: tab.path,
+        badge: tabBadgeKind(tab),
+        sizeLabel,
+        summaryStats,
+        excerptLines: buildCardExcerpt(tab),
+        imageUrl,
+        isDirty: tab.isDirty,
+        isActive: tab.id === currentTabId,
+        isSecondary: isSplitActive && tab.id === effectiveSplitTab?.id,
+        isWelcome: !doc && !tab.loading && !tab.error,
+      };
+    });
+  }, [tabs, currentTabId, isSplitActive, effectiveSplitTab?.id]);
 
   const filteredPdfPages = useMemo(() => {
     const count = effectiveActiveTab.pdfMeta?.pageCount ?? 0;
@@ -2493,7 +2729,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
   return (
     <div
-      className={`window-frame ${effectiveSidebarOpen && !isCompactViewport ? "" : "sidebar-collapsed"} ${showTabStrip && !focusMode ? "has-tab-strip" : ""} ${isDragging ? "is-dragging" : ""} ${focusMode ? "is-focus-mode" : ""} ${themeSettings.compactToolbar ? "is-compact-toolbar" : ""} ${themeSettings.readingGuides ? "has-reading-guides" : ""} ${isCompactViewport ? "is-compact-viewport" : ""}`}
+      className={`window-frame ${effectiveSidebarOpen && !isCompactViewport ? "" : "sidebar-collapsed"} ${showTabStrip && !focusMode ? "has-tab-strip" : ""} ${isDragging ? "is-dragging" : ""} ${canvasMode ? "is-canvas-mode" : ""} ${focusMode ? "is-focus-mode" : ""} ${themeSettings.compactToolbar ? "is-compact-toolbar" : ""} ${themeSettings.readingGuides ? "has-reading-guides" : ""} ${isCompactViewport ? "is-compact-viewport" : ""}`}
       onDragEnter={handleHtmlDragEnter}
       onDragOver={handleHtmlDragOver}
       onDragLeave={handleHtmlDragLeave}
@@ -2613,18 +2849,62 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 <div className="sidebar-page-list" role="listbox" aria-label="PDF pages">
                   {filteredPdfPages.map((p) => {
                     const isCurrent = p === effectiveActiveTab.pdfMeta?.pageNum;
+                    const isDropAbove =
+                      sidebarDragState?.kind === "pdf" &&
+                      sidebarDragState.overId === p &&
+                      sidebarDragState.side === "above";
+                    const isDropBelow =
+                      sidebarDragState?.kind === "pdf" &&
+                      sidebarDragState.overId === p &&
+                      sidebarDragState.side === "below";
                     return (
                       <button
                         key={p}
                         type="button"
                         role="option"
+                        draggable={!sidebarListFilter.trim()}
                         aria-selected={isCurrent}
-                        className={`sidebar-item ${isCurrent ? "active" : ""}`}
+                        className={`sidebar-item sidebar-reorderable ${isCurrent ? "active" : ""} ${isDropAbove ? "drop-above" : ""} ${isDropBelow ? "drop-below" : ""}`}
                         onClick={() => {
                           pdfRefs.current[currentTabId]?.jumpToPage(p);
                           dismissOverlaySidebar();
                         }}
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          e.dataTransfer.setData("application/x-folio-pdf-page", String(p));
+                          e.dataTransfer.effectAllowed = "move";
+                          setSidebarDragState({ kind: "pdf", fromId: p, overId: p, side: "below" });
+                        }}
+                        onDragOver={(e) => {
+                          if (!sidebarDragState || sidebarDragState.kind !== "pdf") return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                          if (sidebarDragState.overId !== p || sidebarDragState.side !== side) {
+                            setSidebarDragState({ ...sidebarDragState, overId: p, side });
+                          }
+                        }}
+                        onDrop={(e) => {
+                          if (!sidebarDragState || sidebarDragState.kind !== "pdf") return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const fromPage = sidebarDragState.fromId;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                          setSidebarDragState(null);
+                          if (fromPage === p) return;
+                          let targetPage = side === "above" ? p : p + 1;
+                          if (fromPage < targetPage) targetPage -= 1;
+                          if (targetPage !== fromPage) {
+                            void pdfRefs.current[currentTabId]?.reorderPage(fromPage, targetPage);
+                          }
+                        }}
+                        onDragEnd={() => setSidebarDragState(null)}
                       >
+                        <span className="sidebar-grip-icon" aria-hidden="true">
+                          <GripDotsIcon size={10} />
+                        </span>
                         <span className="sidebar-num-badge">{p}</span>
                         <span className="sidebar-item-label">Page {p}</span>
                       </button>
@@ -2670,27 +2950,80 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               </div>
             )}
             {filteredSheets.length > 0 ? (
-              filteredSheets.map((s) => (
-                <button
-                  key={s.index}
-                  type="button"
-                  className={`sidebar-item ${s.index === effectiveActiveTab.activeSheetIndex ? "active" : ""}`}
-                  onClick={() => {
-                    updateTab(currentTabId, (t) => ({ ...t, activeSheetIndex: s.index }));
-                    dismissOverlaySidebar();
-                  }}
-                >
-                  <span className="sidebar-item-label">
-                    {s.name}
-                    {s.hidden ? " (hidden)" : ""}
-                  </span>
-                  {s.rowCount > 0 && s.colCount > 0 && (
-                    <span className="sidebar-item-meta">
-                      {s.rowCount.toLocaleString()}x{s.colCount}
+              filteredSheets.map((s) => {
+                const isDropAbove =
+                  sidebarDragState?.kind === "sheet" &&
+                  sidebarDragState.overId === s.index &&
+                  sidebarDragState.side === "above";
+                const isDropBelow =
+                  sidebarDragState?.kind === "sheet" &&
+                  sidebarDragState.overId === s.index &&
+                  sidebarDragState.side === "below";
+                return (
+                  <button
+                    key={s.index}
+                    type="button"
+                    draggable={!sidebarListFilter.trim() && orderedSheets.length > 1}
+                    className={`sidebar-item sidebar-reorderable ${s.index === effectiveActiveTab.activeSheetIndex ? "active" : ""} ${isDropAbove ? "drop-above" : ""} ${isDropBelow ? "drop-below" : ""}`}
+                    onClick={() => {
+                      updateTab(currentTabId, (t) => ({ ...t, activeSheetIndex: s.index }));
+                      dismissOverlaySidebar();
+                    }}
+                    onDragStart={(e) => {
+                      e.stopPropagation();
+                      e.dataTransfer.setData("application/x-folio-sheet", String(s.index));
+                      e.dataTransfer.effectAllowed = "move";
+                      setSidebarDragState({ kind: "sheet", fromId: s.index, overId: s.index, side: "below" });
+                    }}
+                    onDragOver={(e) => {
+                      if (!sidebarDragState || sidebarDragState.kind !== "sheet") return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                      if (sidebarDragState.overId !== s.index || sidebarDragState.side !== side) {
+                        setSidebarDragState({ ...sidebarDragState, overId: s.index, side });
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!sidebarDragState || sidebarDragState.kind !== "sheet") return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const fromSheetIdx = sidebarDragState.fromId;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                      setSidebarDragState(null);
+                      if (fromSheetIdx === s.index) return;
+                      const currentOrder = orderedSheets.map((item) => item.index);
+                      const fromPos = currentOrder.indexOf(fromSheetIdx);
+                      const toPos = currentOrder.indexOf(s.index);
+                      if (fromPos < 0 || toPos < 0) return;
+                      const nextOrder = currentOrder.slice();
+                      const [moved] = nextOrder.splice(fromPos, 1);
+                      let insertAt = side === "above" ? toPos : toPos + 1;
+                      if (fromPos < insertAt) insertAt -= 1;
+                      nextOrder.splice(insertAt, 0, moved);
+                      updateTab(currentTabId, (t) => ({ ...t, sheetOrder: nextOrder }));
+                    }}
+                    onDragEnd={() => setSidebarDragState(null)}
+                  >
+                    {orderedSheets.length > 1 && (
+                      <span className="sidebar-grip-icon" aria-hidden="true">
+                        <GripDotsIcon size={10} />
+                      </span>
+                    )}
+                    <span className="sidebar-item-label">
+                      {s.name}
+                      {s.hidden ? " (hidden)" : ""}
                     </span>
-                  )}
-                </button>
-              ))
+                    {s.rowCount > 0 && s.colCount > 0 && (
+                      <span className="sidebar-item-meta">
+                        {s.rowCount.toLocaleString()}x{s.colCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
             ) : (
               <p className="sidebar-hint">No sheets match.</p>
             )}
@@ -2735,18 +3068,62 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 <div className="sidebar-page-list" role="listbox" aria-label="Presentation slides">
                   {filteredPptxSlides.map(({ idx, title }) => {
                     const isCurrent = idx === effectiveActiveTab.pptxMeta?.slideIndex;
+                    const isDropAbove =
+                      sidebarDragState?.kind === "pptx" &&
+                      sidebarDragState.overId === idx &&
+                      sidebarDragState.side === "above";
+                    const isDropBelow =
+                      sidebarDragState?.kind === "pptx" &&
+                      sidebarDragState.overId === idx &&
+                      sidebarDragState.side === "below";
                     return (
                       <button
                         key={idx}
                         type="button"
                         role="option"
+                        draggable={!sidebarListFilter.trim()}
                         aria-selected={isCurrent}
-                        className={`sidebar-item ${isCurrent ? "active" : ""}`}
+                        className={`sidebar-item sidebar-reorderable ${isCurrent ? "active" : ""} ${isDropAbove ? "drop-above" : ""} ${isDropBelow ? "drop-below" : ""}`}
                         onClick={() => {
                           pptxRefs.current[currentTabId]?.jumpToSlide(idx + 1);
                           dismissOverlaySidebar();
                         }}
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          e.dataTransfer.setData("application/x-folio-pptx-slide", String(idx));
+                          e.dataTransfer.effectAllowed = "move";
+                          setSidebarDragState({ kind: "pptx", fromId: idx, overId: idx, side: "below" });
+                        }}
+                        onDragOver={(e) => {
+                          if (!sidebarDragState || sidebarDragState.kind !== "pptx") return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                          if (sidebarDragState.overId !== idx || sidebarDragState.side !== side) {
+                            setSidebarDragState({ ...sidebarDragState, overId: idx, side });
+                          }
+                        }}
+                        onDrop={(e) => {
+                          if (!sidebarDragState || sidebarDragState.kind !== "pptx") return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const fromIdx = sidebarDragState.fromId;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                          setSidebarDragState(null);
+                          if (fromIdx === idx) return;
+                          let targetIdx = side === "above" ? idx : idx + 1;
+                          if (fromIdx < targetIdx) targetIdx -= 1;
+                          if (targetIdx !== fromIdx) {
+                            pptxRefs.current[currentTabId]?.reorderSlide(fromIdx, targetIdx);
+                          }
+                        }}
+                        onDragEnd={() => setSidebarDragState(null)}
                       >
+                        <span className="sidebar-grip-icon" aria-hidden="true">
+                          <GripDotsIcon size={10} />
+                        </span>
                         <span className="sidebar-num-badge">{idx + 1}</span>
                         <span className="sidebar-item-label">{title}</span>
                       </button>
@@ -2966,11 +3343,24 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
             <div className="toolbar-zone toolbar-right" data-tauri-drag-region>
               <button
-                className={`toolbar-icon-btn ${isSplitActive ? "is-active" : ""}`}
+                className={`toolbar-icon-btn ${canvasMode ? "is-active" : ""}`}
                 type="button"
-                onClick={toggleSplitView}
+                onClick={() => setCanvasMode((v) => !v)}
+                aria-label="Workspace Canvas"
+                aria-pressed={canvasMode}
+                title="Workspace Canvas (Cmd+Shift+G)"
+              >
+                <CanvasGridIcon size={15} />
+              </button>
+              <button
+                className={`toolbar-icon-btn ${isSplitActive && !canvasMode ? "is-active" : ""}`}
+                type="button"
+                onClick={() => {
+                  setCanvasMode(false);
+                  toggleSplitView();
+                }}
                 aria-label="Toggle Split View"
-                aria-pressed={isSplitActive}
+                aria-pressed={isSplitActive && !canvasMode}
                 title="Toggle Split View (Cmd+\)"
               >
                 <SplitViewIcon size={15} />
@@ -3034,7 +3424,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           </header>
 
           {showTabStrip && (
-            <nav className="tab-strip" aria-label="Open documents">
+            <nav ref={tabStripRef} className="tab-strip" aria-label="Open documents">
               <div className="tab-strip-scroll" role="tablist">
                 {tabs.map((tab, idx) => {
                   const isActive = tab.id === currentTabId;
@@ -3100,6 +3490,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         draggingTabIdRef.current = null;
                         setDraggedTabId(null);
                         setDropTargetTab(null);
+                        setTabWorkspaceDropZone("none");
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
@@ -3269,9 +3660,38 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
         {toast && <div className="toast-banner" role="status">{toast}</div>}
 
+        {canvasMode && (
+          <WorkspaceCanvas
+            ref={workspaceCanvasRef}
+            items={canvasCardItems}
+            isFileDragging={isDragging && fileDropZone === "canvas"}
+            onOpenCard={(tabId) => {
+              setActiveTabId(tabId);
+              setActivePane("primary");
+              setCanvasMode(false);
+            }}
+            onSplitCard={(tabId) => {
+              if (tabId === currentTabId) {
+                const other = tabs.find((t) => t.id !== tabId);
+                if (other) {
+                  setSplitTabId(other.id);
+                  setActivePane("primary");
+                }
+              } else {
+                setSplitTabId(tabId);
+                setActivePane("secondary");
+              }
+              setCanvasMode(false);
+            }}
+            onCloseCard={(tabId) => requestCloseTab(tabId)}
+            onOpenFile={() => void pickFile()}
+            onExitCanvas={() => setCanvasMode(false)}
+          />
+        )}
+
         <div
           ref={tabPanelsRef}
-          className={`tab-panels ${isSplitActive ? "is-split" : ""} ${draggingSplit ? "is-dragging-split" : ""}`}
+          className={`tab-panels ${isSplitActive ? "is-split" : ""} ${draggingSplit ? "is-dragging-split" : ""} ${canvasMode ? "is-canvas-hidden" : ""}`}
           style={
             isSplitActive
               ? {
@@ -3280,7 +3700,89 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 }
               : undefined
           }
+          onDragOver={(e) => {
+            if (!draggedTabId || canvasMode) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+            if (isSplitActive) {
+              setTabWorkspaceDropZone(relX < 0.5 ? "left" : "right");
+            } else if (relX >= 0.65) {
+              setTabWorkspaceDropZone("split");
+            } else {
+              setTabWorkspaceDropZone("none");
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setTabWorkspaceDropZone("none");
+            }
+          }}
+          onDrop={(e) => {
+            if (!isInternalTabDrag(e) || canvasMode) return;
+            const fromId = e.dataTransfer.getData(TAB_DRAG_MIME) || draggingTabIdRef.current;
+            const zone = tabWorkspaceDropZoneRef.current;
+            draggingTabIdRef.current = null;
+            setDraggedTabId(null);
+            setDropTargetTab(null);
+            setTabWorkspaceDropZone("none");
+            if (!fromId || zone === "none") return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (zone === "split") {
+              if (fromId === currentTabId) {
+                const other = tabsRef.current.find((t) => t.id !== fromId);
+                if (other) {
+                  setActiveTabId(other.id);
+                  setSplitTabId(fromId);
+                  setActivePane("secondary");
+                }
+              } else {
+                setSplitTabId(fromId);
+                setActivePane("secondary");
+              }
+            } else if (zone === "left") {
+              if (fromId === splitTabIdRef.current) {
+                const prevPrimary = activeTabIdRef.current;
+                setActiveTabId(fromId);
+                setSplitTabId(prevPrimary);
+              } else {
+                setActiveTabId(fromId);
+              }
+              setActivePane("primary");
+            } else if (zone === "right") {
+              if (fromId === activeTabIdRef.current) {
+                const prevSecondary = splitTabIdRef.current;
+                if (prevSecondary) {
+                  setActiveTabId(prevSecondary);
+                  setSplitTabId(fromId);
+                }
+              } else {
+                setSplitTabId(fromId);
+              }
+              setActivePane("secondary");
+            }
+          }}
         >
+          {draggedTabId && !canvasMode && (
+            <div className="tab-split-drop-overlay" aria-hidden="true">
+              {isSplitActive ? (
+                <>
+                  <div className={`workspace-drop-zone is-left ${tabWorkspaceDropZone === "left" ? "is-over" : ""}`}>
+                    <span className="drop-overlay-badge">Assign to Left Pane</span>
+                  </div>
+                  <div className={`workspace-drop-zone is-right ${tabWorkspaceDropZone === "right" ? "is-over" : ""}`}>
+                    <span className="drop-overlay-badge">Assign to Right Pane</span>
+                  </div>
+                </>
+              ) : (
+                <div className={`workspace-drop-zone is-split-edge ${tabWorkspaceDropZone === "split" ? "is-over" : ""}`}>
+                  <span className="drop-overlay-badge">Drop here to Split View</span>
+                </div>
+              )}
+            </div>
+          )}
           {isSplitActive && (
             <div
               className={`pane-divider split-workspace-divider ${draggingSplit ? "is-dragging" : ""}`}
@@ -3797,6 +4299,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       zoomPercent={tab.zoomPercent}
                       onMatchStateChange={getMatchHandler(tab.id)}
                       activeSheetIndex={tab.activeSheetIndex}
+                      sheetOrder={tab.sheetOrder}
+                      onSheetOrderChange={(nextOrder) =>
+                        updateTab(tab.id, (t) => ({ ...t, sheetOrder: nextOrder }))
+                      }
                       onSelectSheet={(index) =>
                         updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
                       }
@@ -3978,9 +4484,32 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         }}
       />
 
-      {isDragging && activeDoc && (
-        <div className="drop-overlay" aria-hidden="true">
-          <div className="drop-overlay-badge">Drop to open in a new tab</div>
+      {isDragging && !canvasMode && (
+        <div className={`drop-overlay-layer zone-${fileDropZone}`} aria-hidden="true">
+          {fileDropZone === "left" || fileDropZone === "right" ? (
+            <>
+              <div className={`file-drop-pane is-left ${fileDropZone === "left" ? "is-over" : ""}`}>
+                <div className="drop-overlay-badge">Drop to open in Left Pane</div>
+              </div>
+              <div className={`file-drop-pane is-right ${fileDropZone === "right" ? "is-over" : ""}`}>
+                <div className="drop-overlay-badge">Drop to open in Right Pane</div>
+              </div>
+            </>
+          ) : fileDropZone === "split-edge" ? (
+            <div className="file-drop-pane is-split-edge is-over">
+              <div className="drop-overlay-badge">Drop to open in Split View</div>
+            </div>
+          ) : fileDropZone === "tabs" ? (
+            <div className="file-drop-tabs-banner">
+              <div className="drop-overlay-badge">Drop to open in new tabs</div>
+            </div>
+          ) : (
+            activeDoc && (
+              <div className="drop-overlay">
+                <div className="drop-overlay-badge">Drop to open in Folio</div>
+              </div>
+            )
+          )}
         </div>
       )}
     </div>

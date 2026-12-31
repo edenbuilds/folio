@@ -4,6 +4,24 @@ import { describeOpenError } from "../src/lib/format.ts";
 import { renderMarkdownPreviewHtml } from "../src/lib/markdownLite.ts";
 import { fuzzyScore, reorderTabs, shortcutAction } from "../src/lib/navigation.ts";
 import { compareCellValues, cycleMultiSort } from "../src/lib/sortFilter.ts";
+import {
+  autoArrangeCards,
+  CARD_GAP,
+  clampCardSize,
+  computeFitAllViewport,
+  GRID_SIZE,
+  hasAnyOverlap,
+  loadCanvasLayout,
+  MAX_CARD_HEIGHT,
+  MAX_CARD_WIDTH,
+  MIN_CARD_HEIGHT,
+  MIN_CARD_WIDTH,
+  placeNewCard,
+  rectsOverlap,
+  resolveCollisions,
+  saveCanvasLayout,
+  snapToGrid,
+} from "../src/lib/canvasLayout.ts";
 
 test("corruption takes priority over the word extension", () => {
   const message = "Parse failed: File has .pdf extension but invalid or corrupt PDF header.";
@@ -98,6 +116,8 @@ test("shortcutAction maps workspace commands and print cleanly", () => {
   assert.equal(shortcutAction({ key: "p", metaKey: true }), "quick-switcher");
   assert.equal(shortcutAction({ key: "p", metaKey: true, shiftKey: true }), "print");
   assert.equal(shortcutAction({ key: "\\", metaKey: true }), "toggle-split");
+  assert.equal(shortcutAction({ key: "g", metaKey: true, shiftKey: true }), "toggle-canvas");
+  assert.equal(shortcutAction({ key: "G", metaKey: true, shiftKey: true }), "toggle-canvas");
   assert.equal(shortcutAction({ key: "f", metaKey: true, altKey: true }), "toggle-focus");
   assert.equal(shortcutAction({ key: "f", metaKey: true }), "find");
 });
@@ -142,4 +162,120 @@ test("cycleMultiSort cycles asc -> desc -> none and supports Shift multi-sort", 
   // Plain click replaces multi-sort
   s = cycleMultiSort([{ col: 0, dir: "asc" }, { col: 2, dir: "desc" }], 1, false);
   assert.deepEqual(s, [{ col: 1, dir: "asc" }]);
+});
+
+test("canvasLayout snaps coordinates and clamps card sizes to grid", () => {
+  assert.equal(snapToGrid(0), 0);
+  assert.equal(snapToGrid(11), 0);
+  assert.equal(snapToGrid(12), 24);
+  assert.equal(snapToGrid(50), 48);
+  assert.equal(snapToGrid(-13), -24);
+
+  const tiny = clampCardSize(100, 80);
+  assert.ok(tiny.w >= MIN_CARD_WIDTH && tiny.w % GRID_SIZE === 0);
+  assert.ok(tiny.h >= MIN_CARD_HEIGHT && tiny.h % GRID_SIZE === 0);
+
+  const huge = clampCardSize(1500, 999);
+  assert.ok(huge.w <= MAX_CARD_WIDTH && huge.w % GRID_SIZE === 0);
+  assert.ok(huge.h <= MAX_CARD_HEIGHT && huge.h % GRID_SIZE === 0);
+});
+
+test("rectsOverlap respects the 24px minimum gap strictly", () => {
+  const a = { id: "a", x: 0, y: 0, w: 312, h: 240 };
+  const touchingWithGap = { id: "b", x: 312 + CARD_GAP, y: 0, w: 312, h: 240 };
+  const tooClose = { id: "c", x: 312 + CARD_GAP - 1, y: 0, w: 312, h: 240 };
+  assert.equal(rectsOverlap(a, touchingWithGap, CARD_GAP), false);
+  assert.equal(rectsOverlap(a, tooClose, CARD_GAP), true);
+});
+
+test("resolveCollisions eliminates all overlaps across tight and random placements", () => {
+  // All stacked on top of the exact same coordinate.
+  const stacked = Array.from({ length: 8 }, (_, i) => ({
+    id: `card-${i}`,
+    x: 48,
+    y: 48,
+    w: 312,
+    h: 240,
+  }));
+  const resolvedStacked = resolveCollisions(stacked, "card-0");
+  assert.equal(hasAnyOverlap(resolvedStacked, CARD_GAP), false);
+  assert.equal(resolvedStacked[0].x, 48);
+  assert.equal(resolvedStacked[0].y, 48);
+  for (const c of resolvedStacked) {
+    assert.equal((c.x % GRID_SIZE) || 0, 0);
+    assert.equal((c.y % GRID_SIZE) || 0, 0);
+  }
+
+  // Deterministic pseudo-random tight cluster.
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  for (let trial = 0; trial < 25; trial++) {
+    const cards = Array.from({ length: 12 }, (_, i) => ({
+      id: `r-${i}`,
+      x: Math.floor(rand() * 400),
+      y: Math.floor(rand() * 320),
+      w: 264 + Math.floor(rand() * 6) * 24,
+      h: 216 + Math.floor(rand() * 5) * 24,
+    }));
+    const anchor = `r-${trial % cards.length}`;
+    const resolved = resolveCollisions(cards, anchor);
+    assert.equal(hasAnyOverlap(resolved, CARD_GAP), false, `Trial ${trial} had overlap`);
+    for (const c of resolved) {
+      assert.equal((c.x % GRID_SIZE) || 0, 0);
+      assert.equal((c.y % GRID_SIZE) || 0, 0);
+    }
+  }
+});
+
+test("resolveCollisions keeps resized card anchored and nudges neighbors away", () => {
+  const layout = [
+    { id: "a", x: 48, y: 48, w: 312, h: 240 },
+    { id: "b", x: 384, y: 48, w: 312, h: 240 },
+    { id: "c", x: 48, y: 312, w: 312, h: 240 },
+  ];
+  // Grow card "a" dramatically so it intrudes on both "b" and "c".
+  const resized = layout.map((card) =>
+    card.id === "a" ? { ...card, w: 624, h: 480 } : card
+  );
+  const resolved = resolveCollisions(resized, "a");
+  const a = resolved.find((c) => c.id === "a");
+  assert.equal(a.x, 48);
+  assert.equal(a.y, 48);
+  assert.equal(a.w, 624);
+  assert.equal(a.h, 480);
+  assert.equal(hasAnyOverlap(resolved, CARD_GAP), false);
+});
+
+test("placeNewCard, autoArrangeCards, computeFitAllViewport, and layout storage work cleanly", () => {
+  const placed1 = placeNewCard([], { id: "d1", x: 50, y: 50 });
+  const placed2 = placeNewCard([placed1], { id: "d2", x: 50, y: 50 });
+  assert.equal(hasAnyOverlap([placed1, placed2], CARD_GAP), false);
+
+  const arranged = autoArrangeCards(["a", "b", "c", "d", "e"], undefined, 1100);
+  assert.equal(hasAnyOverlap(arranged, CARD_GAP), false);
+  assert.equal(arranged.length, 5);
+
+  const vp = computeFitAllViewport(arranged, 1280, 800, 64);
+  assert.ok(vp.zoom >= 0.4 && vp.zoom <= 1.6);
+
+  const mem = new Map();
+  const fakeStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v),
+  };
+  saveCanvasLayout(
+    {
+      cards: {
+        "/tmp/a.md": { x: 48, y: 72, w: 312, h: 240 },
+      },
+      viewport: { panX: 12, panY: -24, zoom: 0.85 },
+    },
+    fakeStorage
+  );
+  const loaded = loadCanvasLayout(fakeStorage);
+  assert.deepEqual(loaded.cards["/tmp/a.md"], { x: 48, y: 72, w: 312, h: 240 });
+  assert.deepEqual(loaded.viewport, { panX: 12, panY: -24, zoom: 0.85 });
 });

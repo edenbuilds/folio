@@ -56,11 +56,27 @@ interface ThumbnailProps {
   doc: pdfjsLib.PDFDocumentProxy | null;
   pageNum: number;
   active: boolean;
+  dropIndicator?: "above" | "below" | null;
   onClick: () => void;
+  onDragStart?: (e: React.DragEvent<HTMLButtonElement>) => void;
+  onDragOver?: (e: React.DragEvent<HTMLButtonElement>) => void;
+  onDrop?: (e: React.DragEvent<HTMLButtonElement>) => void;
+  onDragEnd?: () => void;
   revision: number;
 }
 
-function PdfThumbnail({ doc, pageNum, active, onClick, revision }: ThumbnailProps) {
+function PdfThumbnail({
+  doc,
+  pageNum,
+  active,
+  dropIndicator,
+  onClick,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+  revision,
+}: ThumbnailProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -97,8 +113,13 @@ function PdfThumbnail({ doc, pageNum, active, onClick, revision }: ThumbnailProp
   return (
     <button
       type="button"
-      className={`pdf-thumb-item ${active ? "active" : ""}`}
+      draggable
+      className={`pdf-thumb-item ${active ? "active" : ""} ${dropIndicator === "above" ? "drop-above" : ""} ${dropIndicator === "below" ? "drop-below" : ""}`}
       onClick={onClick}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
     >
       <canvas ref={canvasRef} className="pdf-thumb-canvas" />
       <span className="pdf-thumb-label">{pageNum}</span>
@@ -135,6 +156,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [textRevision, setTextRevision] = useState(0);
   const [activeHitIdx, setActiveHitIdx] = useState(0);
+  const [thumbDrag, setThumbDrag] = useState<{
+    fromPage: number;
+    overPage: number;
+    side: "above" | "below";
+  } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
@@ -426,14 +452,32 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     }, target);
   };
 
+  const reorderPage = useCallback(
+    async (fromPage1Based: number, toPage1Based: number) => {
+      if (
+        fromPage1Based === toPage1Based ||
+        fromPage1Based < 1 ||
+        toPage1Based < 1 ||
+        fromPage1Based > pageCount ||
+        toPage1Based > pageCount
+      ) {
+        return;
+      }
+      const fromIdx = fromPage1Based - 1;
+      const toIdx = toPage1Based - 1;
+      await applyPdfMutation(async (_pdfLib, pdfDoc) => {
+        const [copied] = await pdfDoc.copyPages(pdfDoc, [fromIdx]);
+        pdfDoc.removePage(fromIdx);
+        pdfDoc.insertPage(toIdx, copied);
+      }, toPage1Based);
+    },
+    [applyPdfMutation, pageCount]
+  );
+
   const moveCurrentPage = async (direction: -1 | 1) => {
     const targetIdx = pageNum - 1 + direction;
     if (targetIdx < 0 || targetIdx >= pageCount) return;
-    await applyPdfMutation(async (_pdfLib, pdfDoc) => {
-      const [copied] = await pdfDoc.copyPages(pdfDoc, [pageNum - 1]);
-      pdfDoc.removePage(pageNum - 1);
-      pdfDoc.insertPage(targetIdx, copied);
-    }, targetIdx + 1);
+    await reorderPage(pageNum, targetIdx + 1);
   };
 
   const handleMergePdf = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -802,6 +846,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         setPageNum(clamped);
         setPageInput(String(clamped));
       },
+      reorderPage,
       getPageCount: () => pageCount,
       zoomIn: () => updateScale((s) => Math.min(3, +(s + 0.25).toFixed(2))),
       zoomOut: () => updateScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2))),
@@ -809,7 +854,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       toggleThumbs: () => setThumbsOpen((v) => !v),
       scrollPage: scrollStagePage,
     }),
-    [docId, ensureBytesLoaded, markDirty, jumpHit, pageCount, updateScale, scrollStagePage]
+    [docId, ensureBytesLoaded, markDirty, jumpHit, pageCount, reorderPage, updateScale, scrollStagePage]
   );
 
   const commitPageJump = () => {
@@ -1035,8 +1080,41 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
                 doc={docRef.current}
                 pageNum={p}
                 active={p === pageNum}
+                dropIndicator={thumbDrag && thumbDrag.overPage === p ? thumbDrag.side : null}
                 revision={revision}
                 onClick={() => setPageNum(p)}
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  e.dataTransfer.setData("application/x-folio-pdf-page", String(p));
+                  e.dataTransfer.effectAllowed = "move";
+                  setThumbDrag({ fromPage: p, overPage: p, side: "below" });
+                }}
+                onDragOver={(e) => {
+                  if (!thumbDrag) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                  if (thumbDrag.overPage !== p || thumbDrag.side !== side) {
+                    setThumbDrag({ ...thumbDrag, overPage: p, side });
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!thumbDrag) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const fromPage = thumbDrag.fromPage;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const side = e.clientY < rect.top + rect.height / 2 ? "above" : "below";
+                  setThumbDrag(null);
+                  if (fromPage === p) return;
+                  let targetPage = side === "above" ? p : p + 1;
+                  if (fromPage < targetPage) targetPage -= 1;
+                  if (targetPage !== fromPage) {
+                    void reorderPage(fromPage, targetPage);
+                  }
+                }}
+                onDragEnd={() => setThumbDrag(null)}
               />
             ))}
           </aside>
