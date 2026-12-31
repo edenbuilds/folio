@@ -1,0 +1,20 @@
+{
+    "categories": [
+        "editors/markdown",
+        "productivity",
+        "utilities"
+    ],
+    "icon_url": "https://raw.githubusercontent.com/<GITHUB_OWNER>/folio/main/src-tauri/icons/128x128@2x.png",
+    "languages": [
+        "rust",
+        "typescript"
+    ],
+    "official_site": "https://github.com/<GITHUB_OWNER>/folio",
+    "repo_url": "https://github.com/<GITHUB_OWNER>/folio",
+    "screenshots": [
+        "https://raw.githubusercontent.com/<GITHUB_OWNER>/folio/main/docs/screenshots/markdown.png",
+        "https://raw.githubusercontent.com/<GITHUB_OWNER>/folio/main/docs/screenshots/spreadsheet.png"
+    ],
+    "short_description": "Lightweight read-only macOS viewer for Markdown, CSV/TSV, Excel, OpenDocument spreadsheets, Word (.docx) and PDF documents, built with Rust and Tauri v2.",
+    "title": "Folio"
+}

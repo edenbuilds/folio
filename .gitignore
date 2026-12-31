@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-release/
+src-tauri/target/
+target/
+*.p12
+*.pem
+*.key
+*.provisionprofile
+.env
+.env.*
+!.env.example
+.DS_Store
+folio-source.zip
+*.dmg
+*.pkg
+*.app/

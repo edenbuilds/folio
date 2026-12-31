@@ -1,0 +1,16 @@
+[package]
+name = "folio-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Local stdio Model Context Protocol (MCP) server and JSON CLI powered by folio-core"
+
+[[bin]]
+name = "folio-mcp"
+path = "src/main.rs"
+
+[dependencies]
+folio-core = { path = "../folio-core" }
+serde.workspace = true
+serde_json.workspace = true

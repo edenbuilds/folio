@@ -1,0 +1,207 @@
+name: Mac App Store Build & Upload
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_to_app_store:
+        description: "Upload validated .pkg to App Store Connect (requires mas-upload environment approval)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mas-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-validate-pkg:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    environment: mas-build
+    timeout-minutes: 45
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify committed lockfiles
+        run: |
+          set -euo pipefail
+          test -f package-lock.json
+          test -f Cargo.lock
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Setup Rust toolchain (universal macOS targets)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify MAS feature graph excludes updater, optional vibrancy, and private APIs
+        run: |
+          set -euo pipefail
+          DIRECT="$(cargo tree --locked -p folio --no-default-features --features mas --depth 1)"
+          FULL="$(cargo tree --locked -p folio --no-default-features --features mas -e features)"
+          for forbidden in tauri-plugin-updater window-vibrancy reqwest security-framework; do
+            if grep -q "$forbidden" <<<"$DIRECT"; then
+              echo "Forbidden direct dependency detected in MAS graph: $forbidden" >&2
+              exit 1
+            fi
+          done
+          for forbidden_feat in tauri-plugin-updater macos-private-api; do
+            if grep -q "$forbidden_feat" <<<"$FULL"; then
+              echo "Forbidden crate/feature detected in full MAS graph: $forbidden_feat" >&2
+              exit 1
+            fi
+          done
+          echo "MAS feature graph clean."
+
+      - name: Verify MAS signing secrets exist
+        env:
+          MAS_APP_CERT_P12_BASE64: ${{ secrets.MAS_APP_CERT_P12_BASE64 }}
+          MAS_APP_CERT_PASSWORD: ${{ secrets.MAS_APP_CERT_PASSWORD }}
+          MAS_APP_SIGN_IDENTITY: ${{ secrets.MAS_APP_SIGN_IDENTITY }}
+          MAS_INSTALLER_CERT_P12_BASE64: ${{ secrets.MAS_INSTALLER_CERT_P12_BASE64 }}
+          MAS_INSTALLER_CERT_PASSWORD: ${{ secrets.MAS_INSTALLER_CERT_PASSWORD }}
+          MAS_INSTALLER_SIGN_IDENTITY: ${{ secrets.MAS_INSTALLER_SIGN_IDENTITY }}
+          MAS_PROVISIONPROFILE_BASE64: ${{ secrets.MAS_PROVISIONPROFILE_BASE64 }}
+          MAS_ASC_KEY_P8_BASE64: ${{ secrets.MAS_ASC_KEY_P8_BASE64 }}
+          MAS_ASC_KEY_ID: ${{ secrets.MAS_ASC_KEY_ID }}
+          MAS_ASC_ISSUER_ID: ${{ secrets.MAS_ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          for v in MAS_APP_CERT_P12_BASE64 MAS_APP_CERT_PASSWORD MAS_APP_SIGN_IDENTITY MAS_INSTALLER_CERT_P12_BASE64 MAS_INSTALLER_CERT_PASSWORD MAS_INSTALLER_SIGN_IDENTITY MAS_PROVISIONPROFILE_BASE64 MAS_ASC_KEY_P8_BASE64 MAS_ASC_KEY_ID MAS_ASC_ISSUER_ID; do
+            if [ -z "${!v}" ]; then
+              echo "Missing required MAS secret: $v" >&2
+              exit 1
+            fi
+          done
+
+      - name: Install frontend dependencies and build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Sign inside-out, build universal .pkg, and validate
+        env:
+          MAS_APP_CERT_P12_BASE64: ${{ secrets.MAS_APP_CERT_P12_BASE64 }}
+          MAS_APP_CERT_PASSWORD: ${{ secrets.MAS_APP_CERT_PASSWORD }}
+          MAS_APP_SIGN_IDENTITY: ${{ secrets.MAS_APP_SIGN_IDENTITY }}
+          MAS_INSTALLER_CERT_P12_BASE64: ${{ secrets.MAS_INSTALLER_CERT_P12_BASE64 }}
+          MAS_INSTALLER_CERT_PASSWORD: ${{ secrets.MAS_INSTALLER_CERT_PASSWORD }}
+          MAS_INSTALLER_SIGN_IDENTITY: ${{ secrets.MAS_INSTALLER_SIGN_IDENTITY }}
+          MAS_PROVISIONPROFILE_BASE64: ${{ secrets.MAS_PROVISIONPROFILE_BASE64 }}
+          MAS_ASC_KEY_P8_BASE64: ${{ secrets.MAS_ASC_KEY_P8_BASE64 }}
+          MAS_ASC_KEY_ID: ${{ secrets.MAS_ASC_KEY_ID }}
+          MAS_ASC_ISSUER_ID: ${{ secrets.MAS_ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          TMPDIR_SEC="$(mktemp -d)"
+          KEYCHAIN="$TMPDIR_SEC/folio-mas.keychain-db"
+          KEYCHAIN_PW="$(openssl rand -hex 24)"
+          APP_P12="$TMPDIR_SEC/app.p12"
+          INST_P12="$TMPDIR_SEC/installer.p12"
+          PROFILE_PATH="src-tauri/embedded.provisionprofile"
+          API_KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          API_KEY_FILE="$API_KEY_DIR/AuthKey_${MAS_ASC_KEY_ID}.p8"
+          cleanup() {
+            security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
+            rm -rf "$TMPDIR_SEC" "$API_KEY_FILE" "$PROFILE_PATH"
+          }
+          trap cleanup EXIT
+
+          mkdir -p "$API_KEY_DIR" dist-mas
+          printf '%s' "$MAS_APP_CERT_P12_BASE64" | base64 --decode > "$APP_P12"
+          printf '%s' "$MAS_INSTALLER_CERT_P12_BASE64" | base64 --decode > "$INST_P12"
+          printf '%s' "$MAS_PROVISIONPROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
+          printf '%s' "$MAS_ASC_KEY_P8_BASE64" | base64 --decode > "$API_KEY_FILE"
+          chmod 600 "$APP_P12" "$INST_P12" "$API_KEY_FILE"
+
+          security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+          security import "$APP_P12" -P "$MAS_APP_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security import "$INST_P12" -P "$MAS_INSTALLER_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PW" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN"
+
+          npm run tauri build -- \
+            --target universal-apple-darwin \
+            --bundles app \
+            --config src-tauri/tauri.mas.conf.json \
+            -- --locked --no-default-features --features mas
+
+          APP="target/universal-apple-darwin/release/bundle/macos/Folio.app"
+          test -f "$APP/Contents/embedded.provisionprofile"
+          mkdir -p "$APP/Contents/Resources/licenses"
+          cp LICENSE LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/licenses/"
+
+          if [ -d "$APP/Contents/Frameworks" ]; then
+            find "$APP/Contents/Frameworks" -type f \( -name "*.dylib" -o -perm +111 \) \
+              -exec codesign --force --sign "$MAS_APP_SIGN_IDENTITY" --entitlements src-tauri/Entitlements.plist {} \;
+          fi
+          codesign --force --sign "$MAS_APP_SIGN_IDENTITY" --entitlements src-tauri/Entitlements.plist "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+
+          ENTS="$(codesign -d --entitlements - --xml "$APP")"
+          for req in com.apple.security.app-sandbox com.apple.security.files.user-selected.read-only; do
+            grep -q "$req" <<<"$ENTS" || { echo "Missing entitlement: $req" >&2; exit 1; }
+          done
+          if grep -q "com.apple.security.network.server" <<<"$ENTS"; then
+            echo "Forbidden entitlement network.server present in MAS build" >&2
+            exit 1
+          fi
+
+          OUT_PKG="dist-mas/Folio-mas.pkg"
+          xcrun productbuild --component "$APP" /Applications --sign "$MAS_INSTALLER_SIGN_IDENTITY" "$OUT_PKG"
+          xcrun altool --validate-package "$OUT_PKG" --type macos --apiKey "$MAS_ASC_KEY_ID" --apiIssuer "$MAS_ASC_ISSUER_ID"
+
+      - name: Upload private MAS artifact for approved submission job
+        if: inputs.upload_to_app_store == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: folio-mas-pkg-private
+          path: dist-mas/Folio-mas.pkg
+          if-no-files-found: error
+          retention-days: 3
+
+  upload-app-store:
+    needs: build-and-validate-pkg
+    if: inputs.upload_to_app_store == true
+    runs-on: macos-latest
+    environment: mas-upload
+    timeout-minutes: 20
+    steps:
+      - name: Download private MAS package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: folio-mas-pkg-private
+          path: dist-mas
+
+      - name: Upload to App Store Connect
+        env:
+          MAS_ASC_KEY_P8_BASE64: ${{ secrets.MAS_ASC_KEY_P8_BASE64 }}
+          MAS_ASC_KEY_ID: ${{ secrets.MAS_ASC_KEY_ID }}
+          MAS_ASC_ISSUER_ID: ${{ secrets.MAS_ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          API_KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          API_KEY_FILE="$API_KEY_DIR/AuthKey_${MAS_ASC_KEY_ID}.p8"
+          trap 'rm -f "$API_KEY_FILE"' EXIT
+          mkdir -p "$API_KEY_DIR"
+          printf '%s' "$MAS_ASC_KEY_P8_BASE64" | base64 --decode > "$API_KEY_FILE"
+          chmod 600 "$API_KEY_FILE"
+          xcrun altool --upload-package dist-mas/Folio-mas.pkg \
+            --type macos \
+            --apiKey "$MAS_ASC_KEY_ID" \
+            --apiIssuer "$MAS_ASC_ISSUER_ID"

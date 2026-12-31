@@ -1,0 +1,1 @@
+- [Folio](https://github.com/<GITHUB_OWNER>/folio) - Read-only viewer for Markdown, spreadsheets, Word and PDF documents on macOS.

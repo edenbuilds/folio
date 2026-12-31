@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a parsing error, crash, rendering glitch, or sandbox issue.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the problem and expected behavior.
+    validations:
+      required: true
+  - type: dropdown
+    id: distribution
+    attributes:
+      label: Distribution
+      options:
+        - Direct DMG (OSS)
+        - Mac App Store (MAS)
+        - Local source build
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Folio & macOS Version
+      placeholder: "Folio 0.1.0, macOS 26.6.2 (arm64)"
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Document Format
+      options:
+        - Markdown (.md / .mdx / .markdown)
+        - CSV / TSV
+        - Excel / ODS (.xls / .xlsx / .xlsm / .ods)
+        - Word (.docx)
+        - PDF (.pdf)
+        - Window / Finder integration
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps
+      description: Attach only synthetic files with no personal or confidential data.
+    validations:
+      required: true

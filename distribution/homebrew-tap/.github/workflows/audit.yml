@@ -1,0 +1,58 @@
+name: Audit Cask
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New Folio version (without leading v)"
+        required: true
+        type: string
+      sha256:
+        description: "Verified SHA-256 checksum of Folio-<version>-universal.dmg"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update-cask:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Update version and sha256
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          python3 - <<PY
+          import re
+          from pathlib import Path
+          p = Path("Casks/folio.rb")
+          text = p.read_text()
+          text = re.sub(r'version "[^"]+"', f'version "${VERSION}"', text, count=1)
+          text = re.sub(r'sha256 (?::no_check|"[0-9a-f]{64}")[^\n]*', f'sha256 "${SHA256}"', text, count=1)
+          p.write_text(text)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "folio ${VERSION}"
+          git push
+
+  audit:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Style and audit cask
+        run: |
+          brew style Casks/folio.rb
+          brew audit --cask Casks/folio.rb

@@ -1,0 +1,28 @@
+{
+  "repository": "<GITHUB_OWNER>/folio",
+  "description": "Lightweight, read-only universal document viewer for macOS built with Rust and Tauri v2.",
+  "homepage": "https://github.com/<GITHUB_OWNER>/folio",
+  "topics": [
+    "macos",
+    "macos-app",
+    "rust",
+    "tauri",
+    "tauri-v2",
+    "document-viewer",
+    "pdf-viewer",
+    "markdown-viewer",
+    "csv-viewer",
+    "excel-viewer",
+    "docx-viewer",
+    "spreadsheet-viewer",
+    "xlsx",
+    "ods",
+    "desktop-app",
+    "react",
+    "typescript",
+    "apple-silicon",
+    "universal-binary",
+    "offline"
+  ],
+  "notes": "20 topics max on GitHub. All 20 terms map directly to verified repository scope. Do not apply until repo exists and owner authorizes."
+}
