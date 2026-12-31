@@ -111,6 +111,22 @@ export interface FileChangedPayload {
   path: string;
 }
 
+export interface GlobalSearchHit {
+  docId?: string | null;
+  path: string;
+  fileName: string;
+  kind: string;
+  snippet: string;
+  location: string;
+  matchCount: number;
+}
+
+export interface FolderSearchResponse {
+  hits: GlobalSearchHit[];
+  scannedFiles: number;
+  truncated: boolean;
+}
+
 export interface DocumentMetadata {
   docId: string;
   fileName: string;

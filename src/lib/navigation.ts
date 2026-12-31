@@ -37,6 +37,8 @@ export function shortcutAction(
         g: "find-previous",
         d: "appearance",
         p: "print",
+        f: "global-search",
+        e: "export",
         "[": "previous-tab",
         "{": "previous-tab",
         "]": "next-tab",

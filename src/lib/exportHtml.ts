@@ -45,6 +45,77 @@ export function buildInlineStyledHtml(source: HTMLElement): string {
   return clone.outerHTML;
 }
 
+import type { PptxSlide } from "../types/document";
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Generates clean standalone HTML for a PowerPoint deck so PPTX exports
+ * support the Standalone Styled HTML option without requiring a prose DOM node.
+ */
+export function buildPptxStandaloneHtml(title: string, slides: PptxSlide[]): string {
+  const sections = slides
+    .map((slide, idx) => {
+      const heading = escapeHtml(slide.title || `Slide ${idx + 1}`);
+      const bodyBlocks = slide.textBoxes
+        .filter((tb) => !tb.isTitle)
+        .flatMap((tb) => tb.paragraphs)
+        .map((p) => {
+          const text = p.runs.map((r) => r.text).join("").trim();
+          if (!text) return "";
+          const escaped = escapeHtml(text);
+          return p.bulletLevel !== null ? `<li>${escaped}</li>` : `<p>${escaped}</p>`;
+        })
+        .filter(Boolean)
+        .join("\n");
+      const tables = slide.tables
+        .map((tbl) => {
+          const rows = tbl.rows
+            .map((row, rIdx) => {
+              const tag = rIdx === 0 ? "th" : "td";
+              return `<tr>${row.map((cell) => `<${tag}>${escapeHtml(cell)}</${tag}>`).join("")}</tr>`;
+            })
+            .join("");
+          return `<table>${rows}</table>`;
+        })
+        .join("\n");
+      const notes = slide.notes.trim()
+        ? `<aside class="notes"><strong>Notes:</strong> ${escapeHtml(slide.notes.trim())}</aside>`
+        : "";
+      const bg = slide.backgroundColor ? ` style="background:${escapeHtml(slide.backgroundColor)}"` : "";
+      return `<section class="slide"${bg}><div class="slide-num">Slide ${idx + 1}</div><h2>${heading}</h2>${bodyBlocks}${tables}${notes}</section>`;
+    })
+    .join("\n");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<style>
+  body { margin: 0; padding: 32px 24px; background: #f1f2f6; color: #17161b; font-family: -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", sans-serif; line-height: 1.5; }
+  .deck { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+  .slide { background: #ffffff; border: 1px solid #e4e6ee; border-radius: 12px; padding: 28px 32px; }
+  .slide-num { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #686776; margin-bottom: 6px; }
+  h2 { margin: 0 0 12px; font-size: 22px; letter-spacing: -0.02em; }
+  p, li { margin: 0 0 8px; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13px; }
+  th, td { border: 1px solid #e4e6ee; padding: 6px 10px; text-align: left; }
+  th { background: #f1f2f6; font-weight: 600; }
+  .notes { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e4e6ee; font-size: 12.5px; color: #52515e; }
+</style>
+</head>
+<body><main class="deck">${sections}</main></body>
+</html>`;
+}
+
 export async function copyStyledHtml(source: HTMLElement): Promise<void> {
   const styled = buildInlineStyledHtml(source);
   const plain = source.innerText;

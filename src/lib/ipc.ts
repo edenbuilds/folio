@@ -3,6 +3,8 @@ import { save } from "@tauri-apps/plugin-dialog";
 import type {
   CellEdit,
   DocumentMetadata,
+  FolderSearchResponse,
+  GlobalSearchHit,
   OpenDocumentResponse,
   PptxSlideEdit,
   SampleFileInfo,
@@ -37,6 +39,33 @@ export const closeDocument = (docId: string) =>
 
 export const exportHtml = (html: string) =>
   invoke<SaveResponse | null>("export_html", { html });
+
+export const searchOpenDocuments = (query: string) =>
+  invoke<GlobalSearchHit[]>("search_open_documents", { query });
+
+export const searchFolder = (
+  folderPath: string,
+  query: string,
+  maxResults?: number
+) =>
+  invoke<FolderSearchResponse>("search_folder", {
+    folderPath,
+    query,
+    maxResults: maxResults ?? null,
+  });
+
+export const exportDocumentAs = (args: {
+  docId: string;
+  format: "markdown" | "text" | "csv" | "json";
+  savePath: string;
+  csvDelimiter?: string;
+}) =>
+  invoke<SaveResponse>("export_document_as", {
+    docId: args.docId,
+    format: args.format,
+    savePath: args.savePath,
+    csvDelimiter: args.csvDelimiter ?? null,
+  });
 
 export const saveMarkdown = (args: {
   docId: string;
