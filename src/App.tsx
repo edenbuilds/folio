@@ -16,6 +16,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { AiDrawer } from "./components/AiDrawer";
 import { CommandPalette, type PaletteItem, type PaletteMode } from "./components/CommandPalette";
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
+import { ExportModal } from "./components/ExportModal";
+import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import {
   AlertIcon,
   ArrowRightIcon,
@@ -24,8 +26,11 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   CloseIcon,
+  CommandIcon,
   EditIcon,
+  ExportIcon,
   FileEmptyIcon,
+  FileTextIcon,
   FocusModeIcon,
   FolderOpenIcon,
   FolioMark,
@@ -48,7 +53,11 @@ import { JumpPopover } from "./components/JumpPopover";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SplitSidebar } from "./components/SplitSidebar";
-import { buildInlineStyledHtml, copyStyledHtml } from "./lib/exportHtml";
+import {
+  buildInlineStyledHtml,
+  buildPptxStandaloneHtml,
+  copyStyledHtml,
+} from "./lib/exportHtml";
 import {
   describeOpenError,
   fileBadgeFromDocKind,
@@ -81,6 +90,7 @@ import type {
   DocKind,
   EditorSaveHandle,
   FileChangedPayload,
+  GlobalSearchHit,
   ImageViewerHandle,
   OpenDocumentResponse,
   PdfViewerHandle,
@@ -278,6 +288,74 @@ function splitDisplayPath(fullPath: string): { name: string; dir: string } {
   return { name, dir };
 }
 
+function parentDirPath(fullPath: string | null): string | null {
+  if (!fullPath) return null;
+  const sepIdx = Math.max(fullPath.lastIndexOf("/"), fullPath.lastIndexOf("\\"));
+  if (sepIdx < 0) return null;
+  if (sepIdx === 0) return "/";
+  return fullPath.slice(0, sepIdx);
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function stripHtmlTags(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ");
+}
+
+function formatReadingTime(words: number): string {
+  if (words === 0) return "0 min read";
+  const mins = Math.max(1, Math.round(words / 200));
+  return words < 100 ? "< 1 min read" : `${mins} min read`;
+}
+
+function computeDocStats(tab: FolioTab): string[] {
+  const doc = tab.doc;
+  if (!doc) return [];
+  const items: string[] = [];
+  if (doc.initial.kind === "markdown") {
+    const words = countWords(doc.initial.rawMarkdown);
+    items.push(`${words.toLocaleString()} ${words === 1 ? "word" : "words"}`);
+    items.push(formatReadingTime(words));
+  } else if (doc.initial.kind === "docx") {
+    const words = countWords(stripHtmlTags(doc.initial.html));
+    items.push(`${words.toLocaleString()} ${words === 1 ? "word" : "words"}`);
+    items.push(formatReadingTime(words));
+  } else if (doc.initial.kind === "tabular") {
+    const sheetCount = doc.initial.sheets.length;
+    items.push(`${sheetCount} ${sheetCount === 1 ? "sheet" : "sheets"}`);
+    const activeSheet =
+      doc.initial.sheets.find((s) => s.index === tab.activeSheetIndex) ??
+      doc.initial.sheets[0];
+    if (activeSheet) {
+      const r = activeSheet.rowCount;
+      items.push(`${r.toLocaleString()} ${r === 1 ? "row" : "rows"}`);
+    }
+  } else if (doc.initial.kind === "pptx") {
+    const slideCount = tab.pptxMeta?.slideCount ?? doc.initial.slides.length;
+    items.push(`${slideCount} ${slideCount === 1 ? "slide" : "slides"}`);
+  } else if (doc.initial.kind === "pdf") {
+    if (tab.pdfMeta && tab.pdfMeta.pageCount > 0) {
+      items.push(`Page ${tab.pdfMeta.pageNum} / ${tab.pdfMeta.pageCount}`);
+    }
+  } else if (doc.initial.kind === "image") {
+    const w = tab.imageMeta?.width || doc.initial.width || 0;
+    const h = tab.imageMeta?.height || doc.initial.height || 0;
+    if (w > 0 && h > 0) {
+      items.push(`${w.toLocaleString()} x ${h.toLocaleString()} px`);
+    }
+  }
+  items.push(formatBytes(doc.metadata.sizeBytes));
+  return items;
+}
+
 function shortBackupLabel(backupPath: string): string {
   const idx = backupPath.indexOf(".folio-backups");
   if (idx >= 0) return backupPath.slice(idx);
@@ -390,6 +468,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -754,8 +834,12 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   }, [setTabs, setActiveTabId]);
 
   const loadPath = useCallback(
-    async (path: string, opts?: { forceReload?: boolean; targetTabId?: string }) => {
+    async (
+      path: string,
+      opts?: { forceReload?: boolean; targetTabId?: string; initialSearchQuery?: string }
+    ) => {
       const forceReload = Boolean(opts?.forceReload);
+      const initialSearchQuery = opts?.initialSearchQuery;
       setBannerError(null);
 
       // Focus existing tab if this file is already open and we are not forcing reload.
@@ -763,6 +847,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         const existing = tabsRef.current.find((t) => t.path === path && (t.doc || t.loading));
         if (existing) {
           setActiveTabId(existing.id);
+          if (initialSearchQuery) {
+            updateTab(existing.id, (t) => ({ ...t, searchQuery: initialSearchQuery }));
+            setShowSearch(true);
+            requestAnimationFrame(() => searchInputRef.current?.focus());
+          }
           return;
         }
       }
@@ -785,7 +874,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         isDirty: false,
         editVersion: 0,
         saveStatus: "idle",
-        searchQuery: "",
+        searchQuery: initialSearchQuery ?? "",
         matchState: { currentMatch: 0, totalMatches: 0 },
         activeSheetIndex: 0,
         scrolled: false,
@@ -798,6 +887,9 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       // Activate in request order. A slower open must not steal focus back.
       if (!forceReload || active?.id === targetId) setActiveTabId(targetId);
       setJumpOpen(false);
+      if (initialSearchQuery) {
+        setShowSearch(true);
+      }
 
       try {
         const next = await openDocument(path);
@@ -830,6 +922,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               : t
           )
         );
+        if (initialSearchQuery) {
+          setShowSearch(true);
+          requestAnimationFrame(() => searchInputRef.current?.focus());
+        }
         setRecentFiles((prev) => {
           const updated = [path, ...prev.filter((p) => p !== path)].slice(0, MAX_RECENT_FILES);
           saveRecentFiles(updated);
@@ -1356,6 +1452,9 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   }, [sidebarOpen]);
 
   const openPalette = useCallback((mode: PaletteMode) => {
+    setGlobalSearchOpen(false);
+    setExportModalOpen(false);
+    setShortcutsOpen(false);
     setSettingsOpen(false);
     setAiOpen(false);
     setJumpOpen(false);
@@ -1383,12 +1482,84 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     setDraggingSplit(false);
   };
 
+  const exportActiveDocumentHtml = useCallback(async (): Promise<SaveResponse | null> => {
+    const id = activeTabIdRef.current;
+    const tab = tabsRef.current.find((t) => t.id === id);
+    if (!tab?.doc) return null;
+
+    if (tab.doc.initial.kind === "pptx") {
+      const html = buildPptxStandaloneHtml(tab.doc.metadata.fileName, tab.doc.initial.slides);
+      return exportHtml(html);
+    }
+
+    const prose =
+      proseRefs.current[id] ??
+      scrollRefs.current[id]?.querySelector<HTMLElement>(".md-preview-col article, .ProseMirror");
+    if (!prose) {
+      throw new Error("Open a Markdown, Word, or PowerPoint document to export HTML.");
+    }
+    const html = '<!doctype html><meta charset="utf-8">' + buildInlineStyledHtml(prose);
+    return exportHtml(html);
+  }, []);
+
+  const handleSelectSearchHit = useCallback(
+    (hit: GlobalSearchHit, query: string) => {
+      const trimmed = query.trim();
+      const existing = tabsRef.current.find(
+        (t) =>
+          (hit.docId && t.doc?.metadata.docId === hit.docId) ||
+          (hit.path && t.path === hit.path)
+      );
+      if (existing) {
+        setActiveTabId(existing.id);
+        updateTab(existing.id, (t) => ({ ...t, searchQuery: trimmed }));
+        setShowSearch(true);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+        return;
+      }
+      void loadPath(hit.path, { initialSearchQuery: trimmed });
+    },
+    [setActiveTabId, updateTab, loadPath]
+  );
+
   // Keep the native listeners installed while React state changes.
   const runAction = useEffectEvent((action: string) => {
-    if (pendingCloseTabId || (shortcutsOpen && !action.endsWith("shortcuts"))) return;
+    if (pendingCloseTabId) return;
+    if (
+      shortcutsOpen &&
+      !action.endsWith("shortcuts") &&
+      action !== "command-palette" &&
+      action !== "global-search" &&
+      action !== "export"
+    ) {
+      return;
+    }
     const id = activeTabIdRef.current;
     const list = tabsRef.current;
     switch (action) {
+      case "global-search":
+        setPaletteOpen(false);
+        setExportModalOpen(false);
+        setShortcutsOpen(false);
+        setSettingsOpen(false);
+        setAiOpen(false);
+        setJumpOpen(false);
+        setGlobalSearchOpen(true);
+        break;
+      case "export":
+        if (!activeDoc) {
+          setToast("Open a document first to export.");
+          break;
+        }
+        setPaletteOpen(false);
+        setGlobalSearchOpen(false);
+        setShortcutsOpen(false);
+        setSettingsOpen(false);
+        setAiOpen(false);
+        setJumpOpen(false);
+        setExportModalOpen(true);
+        break;
+      case "copy-styled-html": handleCopyStyledHtml(); break;
       case "new-tab": openWelcomeTab(); break;
       case "open-file": void pickFile(); break;
       case "command-palette": openPalette("commands"); break;
@@ -1402,17 +1573,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         if (activeDoc) void Promise.resolve(window.print()).catch((err) => setBannerError(formatError(err)));
         break;
       case "export-html": {
-        const prose = proseRefs.current[id] ?? scrollRefs.current[id]?.querySelector<HTMLElement>(
-          ".md-preview-col article, .ProseMirror"
-        );
-        if (!prose) {
-          setToast("Open a Markdown or Word document to export HTML.");
-          break;
-        }
-        const html = '<!doctype html><meta charset="utf-8">' + buildInlineStyledHtml(prose);
-        void exportHtml(html).then((res) => {
-          if (res) announceSave(res);
-        }).catch((err) => setBannerError(formatError(err)));
+        void exportActiveDocumentHtml()
+          .then((res) => {
+            if (res) announceSave(res);
+          })
+          .catch((err) => setBannerError(formatError(err)));
         break;
       }
       case "settings": setPaletteOpen(false); setAiOpen(false); setSettingsOpen(true); break;
@@ -1489,6 +1654,15 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
     register(listen<string>("folio://menu", ({ payload }) => {
       if (!cancelled) runAction(payload);
+    }));
+    register(listen("menu:command-palette", () => {
+      if (!cancelled) runAction("command-palette");
+    }));
+    register(listen("menu:global-search", () => {
+      if (!cancelled) runAction("global-search");
+    }));
+    register(listen("menu:export", () => {
+      if (!cancelled) runAction("export");
     }));
     register(listen("close-tab", () => {
       if (!cancelled) runAction("close-tab");
@@ -1621,7 +1795,15 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? tabsRef.current[0];
 
       // Allow modals/palettes to handle Escape themselves via capture listeners.
-      if (pendingCloseTabId || shortcutsOpen || paletteOpenRef.current) return;
+      if (
+        pendingCloseTabId ||
+        shortcutsOpen ||
+        paletteOpenRef.current ||
+        globalSearchOpen ||
+        exportModalOpen
+      ) {
+        return;
+      }
 
       if (mod) {
         const action = shortcutAction(e, { editable });
@@ -1720,6 +1902,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   }, [
     pendingCloseTabId,
     shortcutsOpen,
+    globalSearchOpen,
+    exportModalOpen,
     dismissFind,
     setActiveTabId,
     toggleFocusMode,
@@ -1845,6 +2029,19 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           : activeSaveStatus === "saved" && (effectiveActiveTab.editMode || effectiveActiveTab.editVersion > 0)
             ? "Saved"
             : null;
+  const showStatsBar =
+    Boolean(activeDoc) &&
+    !effectiveActiveTab.loading &&
+    !effectiveActiveTab.error &&
+    !focusMode;
+  const docStatsItems = useMemo(
+    () => (showStatsBar ? computeDocStats(effectiveActiveTab) : []),
+    [showStatsBar, effectiveActiveTab]
+  );
+  const defaultSearchFolder = useMemo(
+    () => parentDirPath(effectiveActiveTab.path),
+    [effectiveActiveTab.path]
+  );
 
   const dismissOverlaySidebar = () => {
     if (isCompactViewport) setSidebarOpen(false);
@@ -1986,6 +2183,24 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         onSelect: () => showFind(),
       },
       {
+        id: "act:global-search",
+        group: "Actions",
+        label: "Search Across Files",
+        keywords: "global search multi file folder open tabs find",
+        shortcut: ["Cmd", "Shift", "F"],
+        icon: <SearchIcon size={14} />,
+        onSelect: () => runAction("global-search"),
+      },
+      {
+        id: "act:export",
+        group: "Actions",
+        label: "Export Document...",
+        keywords: "export convert markdown txt csv json html pdf",
+        shortcut: ["Cmd", "Shift", "E"],
+        icon: <ExportIcon size={14} />,
+        onSelect: () => runAction("export"),
+      },
+      {
         id: "act:zoom-in",
         group: "Actions",
         label: "Zoom In",
@@ -2058,6 +2273,28 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       },
     ];
 
+    if (docKind === "markdown" || docKind === "docx") {
+      actions.push({
+        id: "act:copy-styled-html",
+        group: "Actions",
+        label: "Copy Styled HTML",
+        keywords: "copy html inline styles clipboard mail notion substack",
+        icon: <FileTextIcon size={14} />,
+        onSelect: () => handleCopyStyledHtml(),
+      });
+    }
+
+    if (docKind === "markdown" || docKind === "docx" || docKind === "pptx") {
+      actions.push({
+        id: "act:export-html",
+        group: "Actions",
+        label: "Export Styled HTML...",
+        keywords: "save html standalone webpage export",
+        icon: <ExportIcon size={14} />,
+        onSelect: () => runAction("export-html"),
+      });
+    }
+
     if (docKind === "pdf" || docKind === "pptx") {
       actions.push({
         id: "act:toggle-thumbs",
@@ -2090,6 +2327,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     toggleSplitView,
     toggleFocusMode,
     cycleTheme,
+    handleCopyStyledHtml,
     handleZoom,
     toggleFormatSidebar,
   ]);
@@ -2319,7 +2557,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         </div>
       </SplitSidebar>
 
-      <section className={`content-column ${isDocScrolled ? "scrolled" : ""}`}>
+      <section className={`content-column ${isDocScrolled ? "scrolled" : ""} ${showStatsBar ? "has-stats-bar" : ""}`}>
         {focusMode && (
           <div className="focus-exit-wrap">
             <button
@@ -2421,6 +2659,17 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   title="Find (Cmd+F)"
                 >
                   <SearchIcon size={15} />
+                </button>
+              )}
+              {activeDoc && (
+                <button
+                  className={`toolbar-icon-btn ${exportModalOpen ? "is-active" : ""}`}
+                  type="button"
+                  onClick={() => runAction("export")}
+                  aria-label="Export document"
+                  title="Export As (Cmd+Shift+E)"
+                >
+                  <ExportIcon size={15} />
                 </button>
               )}
               {activeDoc && (
@@ -3272,6 +3521,44 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           onClose={() => setAiOpen(false)}
           getContextText={getContextText}
         />
+
+        {showStatsBar && (
+          <footer className="doc-stats-bar" aria-label="Document status and statistics">
+            <div className="doc-stats-left">
+              <button
+                type="button"
+                className="stats-action-btn"
+                onClick={() => runAction("command-palette")}
+                title="Open Command Palette (Cmd+K)"
+              >
+                <CommandIcon size={11} />
+                <span>Commands</span>
+                <kbd className="stats-kbd">Cmd+K</kbd>
+              </button>
+              <button
+                type="button"
+                className="stats-action-btn"
+                onClick={() => runAction("global-search")}
+                title="Search across open tabs or folder (Cmd+Shift+F)"
+              >
+                <SearchIcon size={11} />
+                <span>Search Files</span>
+              </button>
+            </div>
+            <div className="doc-stats-right" role="status">
+              {docStatsItems.map((item, idx) => (
+                <span key={idx} className="doc-stats-item">
+                  {idx > 0 && (
+                    <span className="doc-stats-sep" aria-hidden="true">
+                      ·
+                    </span>
+                  )}
+                  <span>{item}</span>
+                </span>
+              ))}
+            </div>
+          </footer>
+        )}
       </section>
 
       <CommandPalette
@@ -3280,6 +3567,25 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         items={paletteItems}
         onClose={() => setPaletteOpen(false)}
         onSwitchMode={setPaletteMode}
+      />
+
+      <GlobalSearchModal
+        open={globalSearchOpen}
+        onClose={() => setGlobalSearchOpen(false)}
+        defaultFolderPath={defaultSearchFolder}
+        onSelectHit={handleSelectSearchHit}
+      />
+
+      <ExportModal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        docId={activeDoc?.metadata.docId ?? null}
+        docKind={activeDoc?.metadata.kind ?? null}
+        fileName={activeDoc?.metadata.fileName ?? null}
+        filePath={effectiveActiveTab.path}
+        onExportHtml={exportActiveDocumentHtml}
+        onPrintPdf={() => runAction("print")}
+        onSuccess={announceSave}
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

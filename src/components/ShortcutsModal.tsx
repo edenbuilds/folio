@@ -17,6 +17,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ["Cmd", "O"], label: "Open file" },
       { keys: ["Cmd", "P"], label: "Quick Switcher" },
+      { keys: ["Cmd", "Shift", "E"], label: "Export document as..." },
       { keys: ["Cmd", "T"], label: "New Welcome tab" },
       { keys: ["Cmd", "W"], label: "Close active tab" },
       { keys: ["Cmd", "1-9"], label: "Switch to tab 1 to 9" },
@@ -43,6 +44,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Cmd", "\\"], label: "Toggle Split View" },
       { keys: ["Cmd", "Option", "F"], label: "Toggle Focus / Zen Mode" },
       { keys: ["Cmd", "F"], label: "Find in document" },
+      { keys: ["Cmd", "Shift", "F"], label: "Search open tabs or folder" },
       { keys: ["Enter"], label: "Next match" },
       { keys: ["Shift", "Enter"], label: "Previous match" },
       { keys: ["Cmd", "G"], label: "Next match" },

@@ -65,6 +65,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .separator()
         .item(&action("save", "Save", "Cmd+S")?)
         .item(&action("save-as", "Save As...", "Cmd+Shift+S")?)
+        .item(&action("export-as", "Export As...", "CmdOrCtrl+Shift+E")?)
         .item(&action("export-html", "Export HTML...", "")?)
         .separator()
         .item(&action("close-tab", "Close Tab", "Cmd+W")?)
@@ -85,6 +86,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&action("find", "Find...", "Cmd+F")?)
         .item(&action("find-next", "Find Next", "Cmd+G")?)
         .item(&action("find-previous", "Find Previous", "Cmd+Shift+G")?)
+        .item(&action("global-search", "Search in Folder...", "CmdOrCtrl+Shift+F")?)
         .separator()
         .item(&action("toggle-edit", "Toggle Edit Mode", "Cmd+E")?)
         .build()?;
@@ -491,10 +493,22 @@ pub fn run() {
         })
         .on_menu_event(|app_handle, event| {
             if let Some(action) = event.id().as_ref().strip_prefix("folio-") {
-                if action == "close-tab" {
-                    let _ = app_handle.emit_to("main", "close-tab", ());
-                } else {
-                    let _ = app_handle.emit_to("main", "folio://menu", action);
+                match action {
+                    "close-tab" => {
+                        let _ = app_handle.emit_to("main", "close-tab", ());
+                    }
+                    "export-as" => {
+                        let _ = app_handle.emit_to("main", "menu:export", ());
+                    }
+                    "global-search" => {
+                        let _ = app_handle.emit_to("main", "menu:global-search", ());
+                    }
+                    "command-palette" => {
+                        let _ = app_handle.emit_to("main", "menu:command-palette", ());
+                    }
+                    _ => {
+                        let _ = app_handle.emit_to("main", "folio://menu", action);
+                    }
                 }
             }
         });
@@ -509,6 +523,9 @@ pub fn run() {
         commands::read_sheet_page,
         commands::close_document,
         commands::export_html,
+        commands::export_document_as,
+        commands::search_open_documents,
+        commands::search_folder,
         commands::save_markdown,
         commands::save_docx,
         commands::save_tabular,
@@ -542,6 +559,9 @@ pub fn run() {
         commands::read_sheet_page,
         commands::close_document,
         commands::export_html,
+        commands::export_document_as,
+        commands::search_open_documents,
+        commands::search_folder,
         commands::save_markdown,
         commands::save_docx,
         commands::save_tabular,
