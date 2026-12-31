@@ -358,7 +358,9 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
       ) {
         return;
       }
@@ -369,13 +371,19 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
         else handleUndo();
         return;
       }
-      if (!editMode) {
-        if (e.key === "ArrowLeft" && activeIdx > 0) {
+      if (!editMode && !mod && !e.altKey) {
+        if (e.key === "ArrowLeft" || e.key === "ArrowUp" || e.key === "PageUp") {
           e.preventDefault();
-          setActiveIdx((i) => i - 1);
-        } else if (e.key === "ArrowRight" && activeIdx < slides.length - 1) {
+          if (activeIdx > 0) setActiveIdx((i) => i - 1);
+        } else if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "PageDown") {
           e.preventDefault();
-          setActiveIdx((i) => i + 1);
+          if (activeIdx < slides.length - 1) setActiveIdx((i) => i + 1);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          setActiveIdx(0);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          if (slides.length > 0) setActiveIdx(slides.length - 1);
         }
       }
     };

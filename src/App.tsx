@@ -59,6 +59,7 @@ import {
   promptSaveAs,
   usesNativeVibrancy,
 } from "./lib/ipc";
+import { reorderTabs, shortcutAction, TAB_DRAG_MIME } from "./lib/navigation";
 import {
   applyThemeSettings,
   cycleThemeMode,
@@ -366,24 +367,6 @@ function buildDocMetaSubtitle(tab: FolioTab): string | null {
   return parts.join(" · ");
 }
 
-function shortcutAction(e: KeyboardEvent): string | undefined {
-  const key = e.key.toLowerCase();
-  if (key === "tab" && e.ctrlKey) return e.shiftKey ? "previous-tab" : "next-tab";
-  if (e.shiftKey) {
-    return ({
-      w: "close-window", s: "save-as", g: "find-previous", d: "appearance",
-      "[": "previous-tab", "{": "previous-tab", "]": "next-tab", "}": "next-tab",
-      "+": "zoom-in", "=": "zoom-in",
-    } as Record<string, string>)[key];
-  }
-  return ({
-    t: "new-tab", w: "close-tab", o: "open-file", s: "save", p: "print",
-    f: "find", g: "find-next", e: "toggle-edit", b: "toggle-sidebar",
-    "=": "zoom-in", "+": "zoom-in", "-": "zoom-out", "0": "actual-size",
-    ",": "settings", "/": "shortcuts",
-  } as Record<string, string>)[key];
-}
-
 export default function App() {
   const [tabs, renderTabs] = useState<FolioTab[]>(() => [createWelcomeTab()]);
   const [activeTabId, renderActiveTabId] = useState(tabs[0].id);
@@ -399,6 +382,8 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
+  const [dropTargetTab, setDropTargetTab] = useState<{ id: string; side: "before" | "after" } | null>(null);
   const [recentFiles, setRecentFiles] = useState<string[]>(() => loadRecentFiles());
   const [sampleFiles, setSampleFiles] = useState<SampleFileInfo[]>([]);
   const [showAllSamples, setShowAllSamples] = useState(false);
@@ -429,7 +414,16 @@ export default function App() {
   const savingRef = useRef(false);
   const pickingRef = useRef(false);
   const htmlDragDepth = useRef(0);
+  const draggingTabIdRef = useRef<string | null>(null);
+  const showSearchRef = useRef(false);
+  const editScrollPositionsRef = useRef<Record<string, { scrollTop: number; ratio: number }>>({});
+  const pendingEditRestoreRef = useRef<string | null>(null);
+  const pendingZoomScrollRef = useRef<{ tabId: string; ratio: number } | null>(null);
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    showSearchRef.current = showSearch;
+  }, [showSearch]);
 
   // Finder can deliver a whole batch before the next React commit. Publish
   // reservations, removals and activation synchronously, including Welcome.
@@ -543,6 +537,7 @@ export default function App() {
     delete pptxMetaHandlers.current[tabId];
     delete imageMetaHandlers.current[tabId];
     delete scrollRefs.current[tabId];
+    delete editScrollPositionsRef.current[tabId];
   }, []);
 
   const getProseRef = useCallback((tabId: string): React.RefObject<HTMLElement | null> => {
@@ -963,12 +958,21 @@ export default function App() {
     searchInputRef.current?.select();
   };
 
-  const dismissFind = useCallback(() => {
-    setShowSearch(false);
-    updateTab(activeTabIdRef.current, (tab) => ({
-      ...tab, searchQuery: "", matchState: { currentMatch: 0, totalMatches: 0 },
-    }));
-  }, [updateTab]);
+  const dismissFind = useCallback(
+    (restoreFocus = false) => {
+      const id = activeTabIdRef.current;
+      setShowSearch(false);
+      updateTab(id, (tab) => ({
+        ...tab, searchQuery: "", matchState: { currentMatch: 0, totalMatches: 0 },
+      }));
+      if (restoreFocus) {
+        requestAnimationFrame(() => {
+          scrollRefs.current[id]?.focus({ preventScroll: true });
+        });
+      }
+    },
+    [updateTab]
+  );
 
   const navigateMatch = (previous: boolean) => {
     const id = activeTabIdRef.current;
@@ -987,8 +991,54 @@ export default function App() {
       setToast("Save your changes before switching to Read mode.");
       return;
     }
+    if (!tab.editMode) {
+      const scroller = scrollRefs.current[tab.id];
+      if (scroller) {
+        const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+        editScrollPositionsRef.current[tab.id] = {
+          scrollTop: scroller.scrollTop,
+          ratio: scroller.scrollTop / maxScroll,
+        };
+      }
+    } else {
+      pendingEditRestoreRef.current = tab.id;
+    }
     updateTab(tab.id, (t) => ({ ...t, editMode: !t.editMode }));
   };
+
+  useEffect(() => {
+    if (effectiveActiveTab.editMode) return;
+    const pendingId = pendingEditRestoreRef.current;
+    if (!pendingId || pendingId !== currentTabId) return;
+    pendingEditRestoreRef.current = null;
+    const saved = editScrollPositionsRef.current[pendingId];
+    if (!saved) return;
+    const raf = requestAnimationFrame(() => {
+      const el = scrollRefs.current[pendingId];
+      if (!el) return;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (maxScroll <= 0) return;
+      const targetTop =
+        Number.isFinite(saved.ratio) && saved.scrollTop > 0
+          ? saved.ratio * maxScroll
+          : Math.min(saved.scrollTop, maxScroll);
+      el.scrollTop = Math.min(maxScroll, Math.max(0, targetTop));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [currentTabId, effectiveActiveTab.editMode]);
+
+  useEffect(() => {
+    const pending = pendingZoomScrollRef.current;
+    if (!pending || pending.tabId !== currentTabId) return;
+    pendingZoomScrollRef.current = null;
+    const raf = requestAnimationFrame(() => {
+      const el = scrollRefs.current[pending.tabId];
+      if (!el) return;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      el.scrollTop = pending.ratio * maxScroll;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [currentTabId, effectiveActiveTab.zoomPercent]);
 
   const handleZoom = useCallback(
     (action: "in" | "out" | "reset") => {
@@ -1011,6 +1061,14 @@ export default function App() {
         else if (action === "out") handle?.zoomOut();
         else handle?.resetZoom();
       } else {
+        const scroller = scrollRefs.current[tab.id];
+        if (scroller && (kind === "markdown" || kind === "docx")) {
+          const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+          pendingZoomScrollRef.current = {
+            tabId: tab.id,
+            ratio: scroller.scrollTop / maxScroll,
+          };
+        }
         updateTab(tab.id, (t) => {
           const next =
             action === "reset"
@@ -1165,7 +1223,7 @@ export default function App() {
 
     register(
       getCurrentWindow().onDragDropEvent((ev) => {
-        if (cancelled) return;
+        if (cancelled || draggingTabIdRef.current) return;
         if (ev.payload.type === "enter" || ev.payload.type === "over") {
           setIsDragging(true);
         } else if (ev.payload.type === "leave") {
@@ -1198,33 +1256,61 @@ export default function App() {
     };
   }, [loadPath, requestCloseTab, updateTab]);
 
-  const handleHtmlDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types?.includes("Files")) return;
-    e.preventDefault();
-    htmlDragDepth.current += 1;
-    setIsDragging(true);
+  const isInternalTabDrag = useCallback((e: DragEvent<HTMLElement>) => {
+    const types = e.dataTransfer?.types;
+    return Boolean(
+      draggingTabIdRef.current || (types && Array.from(types).includes(TAB_DRAG_MIME))
+    );
   }, []);
 
-  const handleHtmlDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types?.includes("Files")) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-    setIsDragging(true);
-  }, []);
+  const handleHtmlDragEnter = useCallback(
+    (e: DragEvent<HTMLDivElement>) => {
+      if (isInternalTabDrag(e)) return;
+      if (!e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      htmlDragDepth.current += 1;
+      setIsDragging(true);
+    },
+    [isInternalTabDrag]
+  );
 
-  const handleHtmlDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types?.includes("Files")) return;
-    htmlDragDepth.current = Math.max(0, htmlDragDepth.current - 1);
-    if (htmlDragDepth.current === 0) {
+  const handleHtmlDragOver = useCallback(
+    (e: DragEvent<HTMLDivElement>) => {
+      if (isInternalTabDrag(e)) return;
+      if (!e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      setIsDragging(true);
+    },
+    [isInternalTabDrag]
+  );
+
+  const handleHtmlDragLeave = useCallback(
+    (e: DragEvent<HTMLDivElement>) => {
+      if (isInternalTabDrag(e)) return;
+      if (!e.dataTransfer?.types?.includes("Files")) return;
+      htmlDragDepth.current = Math.max(0, htmlDragDepth.current - 1);
+      if (htmlDragDepth.current === 0) {
+        setIsDragging(false);
+      }
+    },
+    [isInternalTabDrag]
+  );
+
+  const handleHtmlDrop = useCallback(
+    (e: DragEvent<HTMLDivElement>) => {
+      if (isInternalTabDrag(e)) {
+        draggingTabIdRef.current = null;
+        setDraggedTabId(null);
+        setDropTargetTab(null);
+        return;
+      }
+      e.preventDefault();
+      htmlDragDepth.current = 0;
       setIsDragging(false);
-    }
-  }, []);
-
-  const handleHtmlDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    htmlDragDepth.current = 0;
-    setIsDragging(false);
-  }, []);
+    },
+    [isInternalTabDrag]
+  );
 
   // Complete keyboard navigation & Quick Look Space-bar.
   useEffect(() => {
@@ -1239,7 +1325,7 @@ export default function App() {
       if (pendingCloseTabId || shortcutsOpen) return;
 
       if (mod && !e.altKey) {
-        const action = shortcutAction(e);
+        const action = shortcutAction(e, { editable });
         if (action) {
           e.preventDefault();
           runAction(action);
@@ -1270,10 +1356,28 @@ export default function App() {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
       } else if (e.key === "Escape") {
-        dismissFind();
+        const wasSearchOpen = showSearchRef.current;
+        dismissFind(wasSearchOpen);
         setJumpOpen(false);
         setSettingsOpen(false);
         setAiOpen(false);
+      } else if (
+        (e.key === "Home" || e.key === "End") &&
+        !mod &&
+        !e.altKey &&
+        active?.doc &&
+        !active.editMode &&
+        !editable &&
+        (active.doc.initial.kind === "markdown" || active.doc.initial.kind === "docx")
+      ) {
+        const scroller = scrollRefs.current[active.id];
+        if (scroller) {
+          e.preventDefault();
+          scroller.scrollTo({
+            top: e.key === "Home" ? 0 : scroller.scrollHeight,
+            behavior: "smooth",
+          });
+        }
       } else if (
         e.key === " " &&
         !mod &&
@@ -1645,7 +1749,7 @@ export default function App() {
                 type="button"
                 onClick={() => setSidebarOpen((v) => !v)}
                 aria-label="Toggle Sidebar"
-                title="Toggle Sidebar (Cmd+B)"
+                title="Toggle Sidebar (Cmd+Ctrl+S or Cmd+B)"
               >
                 <SidebarIcon size={16} />
               </button>
@@ -1700,7 +1804,7 @@ export default function App() {
                 <button
                   className={`toolbar-icon-btn ${showSearch ? "is-active" : ""}`}
                   type="button"
-                  onClick={() => (showSearch ? dismissFind() : showFind())}
+                  onClick={() => (showSearch ? dismissFind(true) : showFind())}
                   aria-label="Find in document"
                   title="Find (Cmd+F)"
                 >
@@ -1767,8 +1871,53 @@ export default function App() {
                       role="tab"
                       aria-selected={isActive}
                       tabIndex={isActive ? 0 : -1}
-                      className={`doc-tab ${isActive ? "is-active" : ""}`}
+                      draggable
+                      className={`doc-tab ${isActive ? "is-active" : ""} ${draggedTabId === tab.id ? "is-dragging" : ""} ${dropTargetTab?.id === tab.id ? `drop-${dropTargetTab.side}` : ""}`}
                       onClick={() => setActiveTabId(tab.id)}
+                      onDragStart={(e) => {
+                        draggingTabIdRef.current = tab.id;
+                        setDraggedTabId(tab.id);
+                        e.dataTransfer.setData(TAB_DRAG_MIME, tab.id);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragOver={(e) => {
+                        if (!isInternalTabDrag(e)) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = "move";
+                        const fromId = draggingTabIdRef.current;
+                        if (!fromId || fromId === tab.id) {
+                          setDropTargetTab(null);
+                          return;
+                        }
+                        const fromIdx = tabsRef.current.findIndex((t) => t.id === fromId);
+                        const side = fromIdx < idx ? "after" : "before";
+                        setDropTargetTab((prev) =>
+                          prev?.id === tab.id && prev.side === side ? prev : { id: tab.id, side }
+                        );
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setDropTargetTab((prev) => (prev?.id === tab.id ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!isInternalTabDrag(e)) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const fromId = e.dataTransfer.getData(TAB_DRAG_MIME) || draggingTabIdRef.current;
+                        if (fromId && fromId !== tab.id) {
+                          setTabs((prev) => reorderTabs(prev, fromId, tab.id));
+                        }
+                        draggingTabIdRef.current = null;
+                        setDraggedTabId(null);
+                        setDropTargetTab(null);
+                      }}
+                      onDragEnd={() => {
+                        draggingTabIdRef.current = null;
+                        setDraggedTabId(null);
+                        setDropTargetTab(null);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
@@ -1872,7 +2021,7 @@ export default function App() {
             <button
               type="button"
               className="icon-btn find-nav-btn"
-              onClick={dismissFind}
+              onClick={() => dismissFind(true)}
               aria-label="Close Find"
               title="Close Find (Esc)"
             >
@@ -1954,6 +2103,7 @@ export default function App() {
                 ref={(el) => {
                   scrollRefs.current[tab.id] = el;
                 }}
+                tabIndex={-1}
                 className={`content-scroll tab-panel ${isLockedPane ? "is-locked-pane" : ""} ${isActive ? "is-active" : "is-hidden"}`}
                 aria-hidden={!isActive}
                 inert={saving}
@@ -2366,6 +2516,7 @@ export default function App() {
                     formatLabel={doc.initial.formatLabel}
                     sizeBytes={doc.metadata.sizeBytes}
                     editMode={tab.editMode}
+                    isActive={isActive}
                     onDirtyChange={getDirtyHandler(tab.id)}
                     onMetaChange={getImageMetaHandler(tab.id)}
                   />

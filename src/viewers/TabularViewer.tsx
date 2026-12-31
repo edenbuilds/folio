@@ -435,23 +435,158 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
     onSelectSheet(newIndex);
   };
 
+  const scrollCellIntoView = useCallback(
+    (visIdx: number, col: number) => {
+      const viewport = scrollRef.current;
+      if (visIdx < 0) {
+        if (viewport) viewport.scrollTop = 0;
+      } else {
+        rowVirtualizer.scrollToIndex(visIdx, { align: "auto" });
+      }
+      const header = viewport?.querySelector(".tabular-header");
+      const cellEl = header?.children[col + 1] as HTMLElement | undefined;
+      if (viewport && cellEl) {
+        const stickyRowNumWidth = 60;
+        const cellLeft = cellEl.offsetLeft;
+        const cellRight = cellLeft + cellEl.offsetWidth;
+        const visLeft = viewport.scrollLeft + stickyRowNumWidth;
+        const visRight = viewport.scrollLeft + viewport.clientWidth;
+        if (cellLeft < visLeft) {
+          viewport.scrollLeft = Math.max(0, cellLeft - stickyRowNumWidth);
+        } else if (cellRight > visRight) {
+          viewport.scrollLeft = cellRight - viewport.clientWidth;
+        }
+      }
+    },
+    [rowVirtualizer]
+  );
+
   useEffect(() => {
-    if (!editMode || !isActive) return;
-    const onKeyDown = (e: KeyboardEvent | globalThis.KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (!isActive || editingCell) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "z") {
+      if (editMode && mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
-      } else if (selected && (e.key === "Enter" || e.key === "F2")) {
+        return;
+      }
+      if (editMode && selected && (e.key === "Enter" || e.key === "F2")) {
         e.preventDefault();
         startEditing(selected);
+        return;
       }
+
+      const key = e.key;
+      const isNavKey =
+        key === "ArrowUp" ||
+        key === "ArrowDown" ||
+        key === "ArrowLeft" ||
+        key === "ArrowRight" ||
+        key === "Tab" ||
+        key === "Home" ||
+        key === "End" ||
+        key === "PageUp" ||
+        key === "PageDown";
+      if (!isNavKey) return;
+      if (e.altKey) return;
+      if (key === "Tab" && mod) return;
+      if (
+        mod &&
+        key !== "Home" &&
+        key !== "End"
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      if (!selected) {
+        setSelected({ absRow: 0, col: 0 });
+        scrollCellIntoView(-1, 0);
+        return;
+      }
+
+      const baseMax = isVirtualAddedSheet ? 0 : matchedRows;
+      const maxVis = totalVisibleRows - 1;
+      const maxCol = Math.max(0, displayCols - 1);
+      const curVis =
+        selected.absRow === 0
+          ? -1
+          : selected.absRow > baseMax
+            ? visibleBaseRowIndices.length + (selected.absRow - baseMax - 1)
+            : visibleBaseRowIndices.indexOf(selected.absRow - 1);
+      let nextVis = Math.max(-1, Math.min(maxVis, curVis));
+      let nextCol = Math.max(0, Math.min(maxCol, selected.col));
+
+      if (key === "ArrowUp") {
+        nextVis = Math.max(-1, nextVis - 1);
+      } else if (key === "ArrowDown") {
+        nextVis = Math.min(maxVis, nextVis + 1);
+      } else if (key === "ArrowLeft") {
+        nextCol = Math.max(0, nextCol - 1);
+      } else if (key === "ArrowRight") {
+        nextCol = Math.min(maxCol, nextCol + 1);
+      } else if (key === "Tab") {
+        if (e.shiftKey) {
+          if (nextCol > 0) nextCol -= 1;
+          else if (nextVis > -1) {
+            nextVis -= 1;
+            nextCol = maxCol;
+          }
+        } else {
+          if (nextCol < maxCol) nextCol += 1;
+          else if (nextVis < maxVis) {
+            nextVis += 1;
+            nextCol = 0;
+          }
+        }
+      } else if (key === "Home") {
+        nextCol = 0;
+        if (mod) nextVis = -1;
+      } else if (key === "End") {
+        nextCol = maxCol;
+        if (mod) nextVis = maxVis;
+      } else if (key === "PageDown") {
+        nextVis = Math.min(maxVis, nextVis + 20);
+      } else if (key === "PageUp") {
+        nextVis = Math.max(-1, nextVis - 20);
+      }
+
+      const nextAbsRow =
+        nextVis < 0
+          ? 0
+          : nextVis >= visibleBaseRowIndices.length
+            ? baseMax + (nextVis - visibleBaseRowIndices.length) + 1
+            : visibleBaseRowIndices[nextVis] + 1;
+
+      setSelected({ absRow: nextAbsRow, col: nextCol });
+      scrollCellIntoView(nextVis, nextCol);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editMode, isActive, selected, handleUndo, handleRedo, startEditing]);
+  }, [
+    isActive,
+    editMode,
+    editingCell,
+    selected,
+    displayCols,
+    totalVisibleRows,
+    visibleBaseRowIndices,
+    isVirtualAddedSheet,
+    matchedRows,
+    handleUndo,
+    handleRedo,
+    startEditing,
+    scrollCellIntoView,
+  ]);
 
   useImperativeHandle(
     ref,

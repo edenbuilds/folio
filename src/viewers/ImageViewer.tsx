@@ -36,6 +36,7 @@ interface Props {
   formatLabel: string;
   sizeBytes: number;
   editMode: boolean;
+  isActive?: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onMetaChange?: (meta: {
     width: number;
@@ -55,6 +56,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
     formatLabel,
     sizeBytes,
     editMode,
+    isActive = true,
     onDirtyChange,
     onMetaChange,
   },
@@ -76,14 +78,112 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const pendingCenterRef = useRef<{ x: number; y: number } | null>(null);
+  const panRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
   const drawingRef = useRef<{
     startX: number;
     startY: number;
     baseDataUrl: string | null;
   } | null>(null);
   const loadedUrlRef = useRef<string | null>(null);
+
+  const captureZoomCenter = useCallback(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    pendingCenterRef.current = {
+      x: el.scrollWidth > 0 ? (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth : 0.5,
+      y: el.scrollHeight > 0 ? (el.scrollTop + el.clientHeight / 2) / el.scrollHeight : 0.5,
+    };
+  }, []);
+
+  useEffect(() => {
+    const center = pendingCenterRef.current;
+    if (!center || zoomMode === "fit") return;
+    pendingCenterRef.current = null;
+    const raf = requestAnimationFrame(() => {
+      const el = stageRef.current;
+      if (!el) return;
+      el.scrollLeft = Math.max(0, center.x * el.scrollWidth - el.clientWidth / 2);
+      el.scrollTop = Math.max(0, center.y * el.scrollHeight - el.clientHeight / 2);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [zoom, zoomMode]);
+
+  useEffect(() => {
+    if (!isPanning) return;
+    const onMove = (e: MouseEvent) => {
+      const pan = panRef.current;
+      const el = stageRef.current;
+      if (!pan || !el) return;
+      el.scrollLeft = pan.scrollLeft - (e.clientX - pan.startX);
+      el.scrollTop = pan.scrollTop - (e.clientY - pan.startY);
+    };
+    const onUp = () => {
+      panRef.current = null;
+      setIsPanning(false);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [isPanning]);
+
+  useEffect(() => {
+    if (!isActive || editMode || zoomMode === "fit") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = stageRef.current;
+      if (!el) return;
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        el.scrollBy({ top: -80, behavior: "smooth" });
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        el.scrollBy({ top: 80, behavior: "smooth" });
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        el.scrollBy({ left: -80, behavior: "smooth" });
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        el.scrollBy({ left: 80, behavior: "smooth" });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isActive, editMode, zoomMode]);
+
+  const handleStageMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (editMode || zoomMode === "fit" || e.button !== 0) return;
+    const el = stageRef.current;
+    if (!el) return;
+    e.preventDefault();
+    panRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: el.scrollLeft,
+      scrollTop: el.scrollTop,
+    };
+    setIsPanning(true);
+  };
 
   const loadImageToCanvas = useCallback(async () => {
     setError(null);
@@ -431,20 +531,24 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
         }
       },
       zoomIn: () => {
+        captureZoomCenter();
         setZoomMode("custom");
         setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)));
       },
       zoomOut: () => {
+        captureZoomCenter();
         setZoomMode("custom");
         setZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)));
       },
       resetZoom: () => {
+        captureZoomCenter();
         setZoomMode("actual");
         setZoom(1);
       },
       toggleFitActual: () => {
         setZoomMode((mode) => {
           if (mode === "fit") {
+            captureZoomCenter();
             setZoom(1);
             return "actual";
           }
@@ -452,7 +556,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
         });
       },
     }),
-    [docId, mimeType, onDirtyChange]
+    [docId, mimeType, onDirtyChange, captureZoomCenter]
   );
 
   const displayStyle: React.CSSProperties =
@@ -480,6 +584,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
           className={`mac-btn pill-tool ${zoomMode === "actual" ? "active" : ""}`}
           type="button"
           onClick={() => {
+            captureZoomCenter();
             setZoomMode("actual");
             setZoom(1);
           }}
@@ -490,6 +595,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
           className="mac-btn pill-tool"
           type="button"
           onClick={() => {
+            captureZoomCenter();
             setZoomMode("custom");
             setZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)));
           }}
@@ -503,6 +609,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
           className="mac-btn pill-tool"
           type="button"
           onClick={() => {
+            captureZoomCenter();
             setZoomMode("custom");
             setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)));
           }}
@@ -616,7 +723,11 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
 
       {error && <div className="viewer-inline-error">{error}</div>}
 
-      <div className={`image-stage ${checkerboard ? "is-checkerboard" : ""}`}>
+      <div
+        ref={stageRef}
+        className={`image-stage ${checkerboard ? "is-checkerboard" : ""} ${!editMode && zoomMode !== "fit" ? "is-pannable" : ""} ${isPanning ? "is-panning" : ""}`}
+        onMouseDown={handleStageMouseDown}
+      >
         {editMode ? (
           <div className="image-canvas-wrap">
             <canvas
@@ -644,6 +755,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
             src={streamUrl}
             alt="Document preview"
             className="image-preview-img"
+            draggable={false}
             style={displayStyle}
             onLoad={(e) =>
               setNaturalSize({

@@ -145,6 +145,44 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const docRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const currentBytesRef = useRef<Uint8Array | null>(null);
   const pageTextsRef = useRef<string[]>([]);
+  const pendingScrollRatioRef = useRef<{ x: number; y: number } | null>(null);
+
+  const updateScale = useCallback((next: number | ((prev: number) => number)) => {
+    const el = stageRef.current;
+    if (el) {
+      const maxX = Math.max(1, el.scrollWidth - el.clientWidth);
+      const maxY = Math.max(1, el.scrollHeight - el.clientHeight);
+      pendingScrollRatioRef.current = {
+        x: el.scrollWidth > el.clientWidth ? el.scrollLeft / maxX : 0.5,
+        y: el.scrollHeight > el.clientHeight ? el.scrollTop / maxY : 0,
+      };
+    }
+    setScale(next);
+  }, []);
+
+  const scrollStagePage = useCallback(
+    (direction: 1 | -1) => {
+      const el = stageRef.current;
+      if (!el) return;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (direction === 1) {
+        if (el.scrollTop < maxScroll - 8) {
+          el.scrollBy({ top: Math.max(240, el.clientHeight * 0.85), behavior: "smooth" });
+        } else if (pageNum < pageCount) {
+          setPageNum((p) => p + 1);
+          el.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      } else {
+        if (el.scrollTop > 8) {
+          el.scrollBy({ top: -Math.max(240, el.clientHeight * 0.85), behavior: "smooth" });
+        } else if (pageNum > 1) {
+          setPageNum((p) => p - 1);
+          el.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      }
+    },
+    [pageNum, pageCount]
+  );
 
   const markDirty = useCallback(
     (next: boolean) => {
@@ -450,8 +488,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     const vp = page.getViewport({ scale: 1 });
     const avail = Math.max(240, stage.clientWidth - 48);
     const nextScale = Math.min(3, Math.max(0.5, +(avail / vp.width).toFixed(2)));
-    setScale(nextScale);
-  }, [pageNum, pageCount]);
+    updateScale(nextScale);
+  }, [pageNum, pageCount, updateScale]);
 
   // Render active page HiDPI canvas + real selectable text layer.
   useEffect(() => {
@@ -473,6 +511,18 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         canvas.height = Math.floor(viewport.height * dpr);
         canvas.style.width = `${viewport.width}px`;
         canvas.style.height = `${viewport.height}px`;
+        if (pendingScrollRatioRef.current) {
+          const anchor = pendingScrollRatioRef.current;
+          pendingScrollRatioRef.current = null;
+          requestAnimationFrame(() => {
+            const el = stageRef.current;
+            if (!el) return;
+            const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
+            const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
+            el.scrollLeft = anchor.x * maxX;
+            el.scrollTop = anchor.y * maxY;
+          });
+        }
         textLayerEl.replaceChildren();
         textLayerEl.style.setProperty("--total-scale-factor", String(viewport.scale * viewport.userUnit));
 
@@ -610,19 +660,49 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
-      if (e.key === "ArrowLeft" && pageNum > 1) {
-        setPageNum((p) => p - 1);
-      } else if (e.key === "ArrowRight" && pageNum < pageCount) {
-        setPageNum((p) => p + 1);
-      } else if (editMode && mod && e.key.toLowerCase() === "z") {
+      if (editMode && mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) void handleRedo();
         else void handleUndo();
+        return;
+      }
+      if (mod || e.altKey) return;
+      if (e.key === "ArrowLeft") {
+        if (pageNum > 1) {
+          e.preventDefault();
+          setPageNum((p) => p - 1);
+        }
+      } else if (e.key === "ArrowRight") {
+        if (pageNum < pageCount) {
+          e.preventDefault();
+          setPageNum((p) => p + 1);
+        }
+      } else if (e.key === "PageDown") {
+        e.preventDefault();
+        scrollStagePage(1);
+      } else if (e.key === "PageUp") {
+        e.preventDefault();
+        scrollStagePage(-1);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        setPageNum(1);
+        stageRef.current?.scrollTo({ top: 0 });
+      } else if (e.key === "End") {
+        if (pageCount > 0) {
+          e.preventDefault();
+          setPageNum(pageCount);
+        }
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        stageRef.current?.scrollBy({ top: 80, behavior: "smooth" });
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        stageRef.current?.scrollBy({ top: -80, behavior: "smooth" });
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isActive, pageNum, pageCount, editMode, handleUndo, handleRedo]);
+  }, [isActive, pageNum, pageCount, editMode, handleUndo, handleRedo, scrollStagePage]);
 
   const handleOverlayMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (!editMode || tool === "select") return;
@@ -723,32 +803,13 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         setPageInput(String(clamped));
       },
       getPageCount: () => pageCount,
-      zoomIn: () => setScale((s) => Math.min(3, +(s + 0.25).toFixed(2))),
-      zoomOut: () => setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2))),
-      resetZoom: () => setScale(1),
+      zoomIn: () => updateScale((s) => Math.min(3, +(s + 0.25).toFixed(2))),
+      zoomOut: () => updateScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2))),
+      resetZoom: () => updateScale(1),
       toggleThumbs: () => setThumbsOpen((v) => !v),
-      scrollPage: (direction: 1 | -1) => {
-        const el = stageRef.current;
-        if (!el) return;
-        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-        if (direction === 1) {
-          if (el.scrollTop < maxScroll - 8) {
-            el.scrollBy({ top: Math.max(240, el.clientHeight * 0.85), behavior: "smooth" });
-          } else if (pageNum < pageCount) {
-            setPageNum((p) => p + 1);
-            el.scrollTo({ top: 0, behavior: "smooth" });
-          }
-        } else {
-          if (el.scrollTop > 8) {
-            el.scrollBy({ top: -Math.max(240, el.clientHeight * 0.85), behavior: "smooth" });
-          } else if (pageNum > 1) {
-            setPageNum((p) => p - 1);
-            el.scrollTo({ top: 0, behavior: "smooth" });
-          }
-        }
-      },
+      scrollPage: scrollStagePage,
     }),
-    [docId, ensureBytesLoaded, markDirty, jumpHit, pageCount, pageNum]
+    [docId, ensureBytesLoaded, markDirty, jumpHit, pageCount, updateScale, scrollStagePage]
   );
 
   const commitPageJump = () => {
@@ -804,7 +865,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         <button
           className="mac-btn pill-tool"
           type="button"
-          onClick={() => setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)))}
+          onClick={() => updateScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)))}
         >
           -
         </button>
@@ -812,11 +873,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         <button
           className="mac-btn pill-tool"
           type="button"
-          onClick={() => setScale((s) => Math.min(3, +(s + 0.25).toFixed(2)))}
+          onClick={() => updateScale((s) => Math.min(3, +(s + 0.25).toFixed(2)))}
         >
           +
         </button>
-        <button className="mac-btn pill-tool" type="button" onClick={() => setScale(1)}>
+        <button className="mac-btn pill-tool" type="button" onClick={() => updateScale(1)}>
           100%
         </button>
         <button className="mac-btn pill-tool" type="button" onClick={() => void fitWidth()}>

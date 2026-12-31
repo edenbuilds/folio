@@ -44,7 +44,8 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Cmd", "Shift", "G"], label: "Previous match" },
       { keys: ["Cmd", "Option", "G"], label: "Jump to page, slide, row, or heading" },
       { keys: ["Cmd", "\\"], label: "Toggle outline, thumbnails, or sheets" },
-      { keys: ["Cmd", "B"], label: "Toggle document sidebar" },
+      { keys: ["Cmd", "Ctrl", "S"], label: "Toggle document sidebar" },
+      { keys: ["Cmd", "B"], label: "Toggle sidebar (outside edit mode)" },
     ],
   },
   {

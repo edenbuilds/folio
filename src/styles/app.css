@@ -768,6 +768,7 @@ html.vibrant .sidebar {
 }
 
 .doc-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -784,7 +785,31 @@ html.vibrant .sidebar {
   cursor: default;
   user-select: none;
   flex-shrink: 0;
-  transition: background-color 100ms ease-out, color 100ms ease-out, border-color 100ms ease-out;
+  transition: background-color 100ms ease-out, color 100ms ease-out, border-color 100ms ease-out, opacity 100ms ease-out;
+}
+
+.doc-tab.is-dragging {
+  opacity: 0.45;
+}
+
+.doc-tab.drop-before::before,
+.doc-tab.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--folio-blue);
+  pointer-events: none;
+}
+
+.doc-tab.drop-before::before {
+  left: -3px;
+}
+
+.doc-tab.drop-after::after {
+  right: -3px;
 }
 
 .doc-tab.is-active {
@@ -3067,11 +3092,24 @@ mark.folio-find.folio-find-active {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: safe center;
+  justify-content: safe center;
   overflow: auto;
   padding: 24px;
   background: var(--card-bg);
+}
+
+.image-stage.is-pannable {
+  cursor: grab;
+}
+
+.image-stage.is-pannable.is-panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.tab-panel:focus {
+  outline: none;
 }
 
 :root[data-theme-mode="dark"] .image-stage {

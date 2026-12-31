@@ -89,7 +89,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .build()?;
 
     let view_menu = SubmenuBuilder::new(app, "View")
-        .item(&action("toggle-sidebar", "Toggle Sidebar", "Cmd+B")?)
+        .item(&action("toggle-sidebar", "Toggle Sidebar", "Cmd+Ctrl+S")?)
         .separator()
         .item(&action("zoom-in", "Zoom In", "Cmd+=")?)
         .item(&action("zoom-out", "Zoom Out", "Cmd+-")?)
