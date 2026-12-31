@@ -56,8 +56,10 @@ pub fn parse_markdown_str(text: &str) -> Result<ParsedMarkdown> {
         if let NodeValue::Heading(ref h) = node.data.borrow().value {
             let mut label = String::new();
             for child in node.descendants() {
-                if let NodeValue::Text(ref t) = child.data.borrow().value {
-                    label.push_str(t);
+                match child.data.borrow().value {
+                    NodeValue::Text(ref t) => label.push_str(t),
+                    NodeValue::Code(ref c) => label.push_str(&c.literal),
+                    _ => {}
                 }
             }
             let slug = slugify(&label);
@@ -204,6 +206,32 @@ mod tests {
         assert!(rewritten.contains("docstream://localhost/asset/doc-123/logo.svg"), "{rewritten}");
         assert!(rewritten.contains("https://example.com/a.png"), "{rewritten}");
         assert!(rewritten.contains("data:image/png;base64,AAAA"), "{rewritten}");
+    }
+
+    #[test]
+    fn preserves_inline_code_in_headings_and_slugs() {
+        let md = "## Connected MCP Servers (`~/.codex/config.toml`)\n";
+        let parsed = parse_markdown_str(md).unwrap();
+        assert_eq!(parsed.headings.len(), 1);
+        assert_eq!(
+            parsed.headings[0].text,
+            "Connected MCP Servers (~/.codex/config.toml)"
+        );
+        assert!(
+            parsed.headings[0].id.contains("connected-mcp-servers"),
+            "unexpected heading id: {}",
+            parsed.headings[0].id
+        );
+        assert!(
+            parsed.headings[0].id.contains("codexconfigtoml"),
+            "inline code missing from heading slug: {}",
+            parsed.headings[0].id
+        );
+        assert!(
+            parsed.html.contains("<code>~/.codex/config.toml</code>"),
+            "inline code missing from rendered HTML: {}",
+            parsed.html
+        );
     }
 
     #[test]

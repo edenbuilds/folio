@@ -28,7 +28,7 @@ export async function seedCaptureLocalStorage(): Promise<void> {
       presetId: "warm-editorial",
       fontSizePx: 15,
       lineHeight: 1.62,
-      measureCh: 72,
+      measureCh: 68,
       accentColor: "#3760f9",
       tableDensity: "comfortable",
       customCss: "",
@@ -392,7 +392,7 @@ export async function runCaptureShots(): Promise<void> {
     await sleep(350);
     await snap("08-image.png");
 
-    // 09: Edit mode on folio-markdown-showcase.md (do NOT save or modify)
+    // 09: Edit mode (Rich WYSIWYG) on folio-markdown-showcase.md (do NOT save or modify)
     clickTabByTitle("folio-markdown-showcase.md");
     await waitFor(
       "markdown tab active",
@@ -404,14 +404,19 @@ export async function runCaptureShots(): Promise<void> {
     const editBtn = document.querySelector<HTMLButtonElement>('button[title*="Edit Document"]');
     editBtn?.click();
     await waitFor(
-      "markdown editor active",
-      () => Boolean(getActivePane()?.querySelector(".md-editor-shell")),
+      "markdown rich editor active",
+      () => Boolean(getActivePane()?.querySelector(".tiptap-shell .ProseMirror")),
       10_000
+    );
+    await waitFor(
+      "markdown rich editor table rendered",
+      () => Boolean(getActivePane()?.querySelector(".ProseMirror table")),
+      5_000
     );
     await sleep(500);
     await snap("09-edit-mode.png");
     // Exit Edit mode cleanly (never modified, so not dirty)
-    document.querySelector<HTMLButtonElement>('button[title*="Done Editing"]')?.click();
+    document.querySelector<HTMLButtonElement>('button[title="Done (Cmd+E)"]')?.click();
     await waitFor(
       "markdown read mode restored",
       () => !getActivePane()?.querySelector(".md-editor-shell"),
@@ -515,8 +520,46 @@ export async function runCaptureShots(): Promise<void> {
     await waitFor("settings drawer visible", () => Boolean(document.querySelector(".side-drawer")), 5_000);
     await sleep(350);
     await snap("13-settings.png");
+    document.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')?.click();
+    await waitFor("settings drawer closed", () => !document.querySelector(".side-drawer"), 5_000);
 
-    await log("All 13 screenshots captured successfully.");
+    // 14: Rich WYSIWYG edit mode on CODEX_TOOLS.md (read-only capture, never save/modify!)
+    const codexPath = `${home}/Documents/Documents - M5/CODEX_TOOLS.md`;
+    await openSample(codexPath, "CODEX_TOOLS.md");
+    await waitFor(
+      "codex outline preserves inline code",
+      () => {
+        const items = Array.from(document.querySelectorAll(".sidebar-outline-item"));
+        return items.some((el) =>
+          (el.textContent ?? "").includes("Connected MCP Servers (~/.codex/config.toml)")
+        );
+      },
+      10_000
+    );
+    const codexEditBtn = document.querySelector<HTMLButtonElement>('button[title*="Edit Document"]');
+    codexEditBtn?.click();
+    await waitFor(
+      "codex rich editor active with real table",
+      () => {
+        const pane = getActivePane();
+        const tableRows = pane?.querySelectorAll(".ProseMirror table tr").length ?? 0;
+        const hasHeadingCode = Array.from(pane?.querySelectorAll(".ProseMirror h2") ?? []).some(
+          (h) => (h.textContent ?? "").includes("~/.codex/config.toml")
+        );
+        return tableRows >= 4 && hasHeadingCode;
+      },
+      10_000
+    );
+    await sleep(450);
+    await snap("14-edit-codex-tools.png");
+    document.querySelector<HTMLButtonElement>('button[title="Done (Cmd+E)"]')?.click();
+    await waitFor(
+      "codex read mode restored",
+      () => !getActivePane()?.querySelector(".md-editor-shell"),
+      5_000
+    );
+
+    await log("All 14 screenshots captured successfully.");
   } catch (err) {
     exitCode = 1;
     await log(`FATAL error: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);

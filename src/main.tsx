@@ -17,7 +17,7 @@ async function bootstrap() {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <ErrorBoundary>
-        <App />
+        <App captureMode={Boolean(captureModule)} />
       </ErrorBoundary>
     </StrictMode>
   );

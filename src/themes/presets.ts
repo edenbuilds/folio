@@ -135,7 +135,7 @@ export const DEFAULT_THEME_SETTINGS: UserThemeSettings = {
   fontMono: THEME_PRESETS[0].fontMono,
   fontSizePx: 15,
   lineHeight: 1.62,
-  measureCh: 72,
+  measureCh: 68,
   accentColor: "#3760f9",
   tableDensity: "comfortable",
   customCss: "",
@@ -183,7 +183,7 @@ export function loadThemeSettings(): UserThemeSettings {
       themeMode,
       fontSizePx: Math.min(24, Math.max(12, Number(parsed.fontSizePx ?? 15))),
       lineHeight: Math.min(2.2, Math.max(1.2, Number(parsed.lineHeight ?? 1.62))),
-      measureCh: Math.min(110, Math.max(48, Number(parsed.measureCh ?? 72))),
+      measureCh: Math.min(110, Math.max(48, Number(parsed.measureCh ?? 68))),
       customCss: typeof parsed.customCss === "string" ? parsed.customCss.slice(0, 12_000) : "",
     };
   } catch {

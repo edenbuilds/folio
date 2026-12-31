@@ -36,6 +36,39 @@ function renderInline(text: string): string {
   return out;
 }
 
+function isTableSeparatorLine(line: string | undefined): boolean {
+  if (!line) return false;
+  return /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/.test(line);
+}
+
+function splitTableRow(row: string): string[] {
+  const trimmed = row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+  const cells: string[] = [];
+  let current = "";
+  let inCode = false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === "\\" && i + 1 < trimmed.length && trimmed[i + 1] === "|") {
+      current += "|";
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      current += ch;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
 /** Lightweight preview renderer for live split-pane Markdown editing. */
 export function renderMarkdownPreviewHtml(markdown: string): string {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
@@ -90,23 +123,15 @@ export function renderMarkdownPreviewHtml(markdown: string): string {
     }
 
     // GFM table.
-    if (
-      line.includes("|") &&
-      i + 1 < lines.length &&
-      /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[i + 1])
-    ) {
-      const splitRow = (row: string) =>
-        row
-          .trim()
-          .replace(/^\|/, "")
-          .replace(/\|$/, "")
-          .split("|")
-          .map((c) => c.trim());
-      const headCells = splitRow(line);
+    if (line.includes("|") && isTableSeparatorLine(lines[i + 1])) {
+      const headCells = splitTableRow(line);
+      const colCount = headCells.length;
       i += 2;
       const bodyRows: string[][] = [];
       while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
-        bodyRows.push(splitRow(lines[i]));
+        const parsed = splitTableRow(lines[i]);
+        while (parsed.length < colCount) parsed.push("");
+        bodyRows.push(parsed.slice(0, colCount));
         i++;
       }
       const thead = `<thead><tr>${headCells.map((c) => `<th>${renderInline(c)}</th>`).join("")}</tr></thead>`;
@@ -182,7 +207,8 @@ export function renderMarkdownPreviewHtml(markdown: string): string {
       !lines[i].trimStart().startsWith(">") &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i]) &&
-      !/^(?:---+|\*\*\*+|___+)\s*$/.test(lines[i].trim())
+      !/^(?:---+|\*\*\*+|___+)\s*$/.test(lines[i].trim()) &&
+      !(lines[i].includes("|") && isTableSeparatorLine(lines[i + 1]))
     ) {
       paraLines.push(lines[i]);
       i++;
@@ -276,15 +302,32 @@ function serializeNode(node: Node): string {
     return `${lines.join("\n")}\n\n`;
   }
   if (tag === "table") {
-    const rows = Array.from(node.querySelectorAll("tr")).map((tr) =>
-      Array.from(tr.querySelectorAll("th, td")).map((cell) =>
-        serializeNodeChildren(cell).trim().replace(/\n+/g, " ").replace(/\|/g, "\\|")
-      )
+    const rawRows = Array.from(node.querySelectorAll("tr")).map((tr) =>
+      Array.from(tr.children)
+        .filter((el) => {
+          const t = el.tagName.toLowerCase();
+          return t === "th" || t === "td";
+        })
+        .map((cell) =>
+          serializeNodeChildren(cell)
+            .replace(/\r?\n+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .replace(/(?<!\\)\|/g, "\\|")
+        )
     );
+    const rows = rawRows.filter((r) => r.length > 0);
     if (rows.length === 0) return "";
-    const header = `| ${rows[0].join(" | ")} |`;
-    const sep = `| ${rows[0].map(() => "---").join(" | ")} |`;
-    const body = rows.slice(1).map((r) => `| ${r.join(" | ")} |`);
+    const colCount = rows.reduce((max, r) => Math.max(max, r.length), 0);
+    const normalizeRow = (r: string[]) => {
+      const copy = r.slice();
+      while (copy.length < colCount) copy.push("");
+      return copy;
+    };
+    const head = normalizeRow(rows[0]);
+    const header = `| ${head.join(" | ")} |`;
+    const sep = `| ${head.map(() => "---").join(" | ")} |`;
+    const body = rows.slice(1).map((r) => `| ${normalizeRow(r).join(" | ")} |`);
     return `${[header, sep, ...body].join("\n")}\n\n`;
   }
 

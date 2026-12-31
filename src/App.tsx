@@ -30,7 +30,6 @@ import {
   HomeTabIcon,
   KindBadge,
   PlusIcon,
-  SaveIcon,
   SearchIcon,
   SettingsIcon,
   SidebarIcon,
@@ -163,6 +162,8 @@ interface FolioTab {
   activeSheetIndex: number;
   editMode: boolean;
   isDirty: boolean;
+  editVersion: number;
+  saveStatus: "idle" | "unsaved" | "saving" | "saved" | "error";
   diskChanged: boolean;
   searchQuery: string;
   matchState: SearchMatchState;
@@ -172,6 +173,8 @@ interface FolioTab {
   pptxMeta?: PptxMeta;
   imageMeta?: ImageMeta;
 }
+
+const AUTOSAVE_DELAY_MS = 900;
 
 let tabCounter = 1;
 function createWelcomeTab(): FolioTab {
@@ -186,6 +189,8 @@ function createWelcomeTab(): FolioTab {
     activeSheetIndex: 0,
     editMode: false,
     isDirty: false,
+    editVersion: 0,
+    saveStatus: "idle",
     diskChanged: false,
     searchQuery: "",
     matchState: { currentMatch: 0, totalMatches: 0 },
@@ -367,7 +372,7 @@ function buildDocMetaSubtitle(tab: FolioTab): string | null {
   return parts.join(" · ");
 }
 
-export default function App() {
+export default function App({ captureMode = false }: { captureMode?: boolean } = {}) {
   const [tabs, renderTabs] = useState<FolioTab[]>(() => [createWelcomeTab()]);
   const [activeTabId, renderActiveTabId] = useState(tabs[0].id);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -419,6 +424,8 @@ export default function App() {
   const editScrollPositionsRef = useRef<Record<string, { scrollTop: number; ratio: number }>>({});
   const pendingEditRestoreRef = useRef<string | null>(null);
   const pendingZoomScrollRef = useRef<{ tabId: string; ratio: number } | null>(null);
+  const autosaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const autoSavingTabsRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -538,6 +545,12 @@ export default function App() {
     delete imageMetaHandlers.current[tabId];
     delete scrollRefs.current[tabId];
     delete editScrollPositionsRef.current[tabId];
+    const timer = autosaveTimersRef.current[tabId];
+    if (timer) {
+      clearTimeout(timer);
+      delete autosaveTimersRef.current[tabId];
+    }
+    autoSavingTabsRef.current.delete(tabId);
   }, []);
 
   const getProseRef = useCallback((tabId: string): React.RefObject<HTMLElement | null> => {
@@ -560,8 +573,19 @@ export default function App() {
     (tabId: string) => {
       let fn = dirtyHandlers.current[tabId];
       if (!fn) {
-        fn = (dirty: boolean) =>
-          updateTab(tabId, (t) => (t.isDirty === dirty ? t : { ...t, isDirty: dirty }));
+        fn = (dirty: boolean) => {
+          updateTab(tabId, (t) => {
+            if (!dirty) {
+              return t.isDirty ? { ...t, isDirty: false } : t;
+            }
+            return {
+              ...t,
+              isDirty: true,
+              editVersion: t.editVersion + 1,
+              saveStatus: "unsaved",
+            };
+          });
+        };
         dirtyHandlers.current[tabId] = fn;
       }
       return fn;
@@ -688,6 +712,8 @@ export default function App() {
         errorPath: null,
         diskChanged: false,
         isDirty: false,
+        editVersion: 0,
+        saveStatus: "idle",
         searchQuery: "",
         matchState: { currentMatch: 0, totalMatches: 0 },
         activeSheetIndex: 0,
@@ -725,6 +751,8 @@ export default function App() {
                   errorPath: null,
                   activeSheetIndex: 0,
                   isDirty: false,
+                  editVersion: 0,
+                  saveStatus: "idle",
                   diskChanged: false,
                   zoomPercent: forceReload ? t.zoomPercent : 100,
                 }
@@ -829,53 +857,149 @@ export default function App() {
     }
   }, []);
 
+  const clearAutosaveTimer = useCallback((tabId: string) => {
+    const timer = autosaveTimersRef.current[tabId];
+    if (timer) {
+      clearTimeout(timer);
+      delete autosaveTimersRef.current[tabId];
+    }
+  }, []);
+
   const handleSave = useCallback(
-    async (saveAs = false, tabIdOverride?: string): Promise<boolean> => {
+    async (
+      saveAs = false,
+      tabIdOverride?: string,
+      opts?: { silent?: boolean }
+    ): Promise<boolean> => {
+      const silent = Boolean(opts?.silent) && !saveAs;
       const targetId = tabIdOverride ?? activeTabIdRef.current;
       const tab = tabsRef.current.find((t) => t.id === targetId);
-      if (!tab?.doc || tab.loading || savingRef.current) return false;
+      if (!tab?.doc || tab.loading) return false;
+      if (silent && (captureMode || !tab.isDirty || tab.editVersion === 0)) return false;
+      if (savingRef.current || autoSavingTabsRef.current.has(targetId)) return false;
 
       const handle = getSaveHandle(tab);
       if (!handle) {
-        if (!tab.editMode) {
+        if (!silent && !tab.editMode) {
           setToast("Switch to Edit mode (Cmd+E) to save edits.");
         }
         return false;
       }
 
-      savingRef.current = true;
-      setSaving(true);
-      setBannerError(null);
+      clearAutosaveTimer(targetId);
+      const versionAtStart = tab.editVersion;
+
+      if (silent) {
+        autoSavingTabsRef.current.add(targetId);
+        updateTab(targetId, (t) => ({ ...t, saveStatus: "saving" }));
+      } else {
+        savingRef.current = true;
+        setSaving(true);
+        setBannerError(null);
+        updateTab(targetId, (t) => ({ ...t, saveStatus: "saving" }));
+      }
+
       try {
         let saveAsPath: string | undefined;
         if (saveAs) {
           const cfg = saveDialogConfig(tab.doc.metadata.kind, tab.path);
           const chosen = await promptSaveAs(cfg);
-          if (!chosen) return false;
+          if (!chosen) {
+            updateTab(targetId, (t) => ({
+              ...t,
+              saveStatus: t.isDirty ? "unsaved" : "idle",
+            }));
+            return false;
+          }
           saveAsPath = chosen;
         }
         const res = await handle.save(saveAsPath);
         if (res) {
-          updateTab(tab.id, (t) => ({ ...t, isDirty: false, diskChanged: false }));
-          // A rewrite invalidates CSV offsets, workbook caches and DOCX HTML.
-          // Save As also needs a fresh session rooted at the chosen destination.
-          if (saveAsPath || tab.doc.initial.kind === "tabular" || tab.doc.initial.kind === "docx") {
+          updateTab(targetId, (t) => {
+            const editedDuringSave = t.editVersion > versionAtStart;
+            return {
+              ...t,
+              isDirty: editedDuringSave,
+              saveStatus: editedDuringSave ? "unsaved" : "saved",
+              diskChanged: false,
+            };
+          });
+          // Reload when Save As changes path, or for tabular/docx manual saves.
+          // Silent autosave keeps the rich editor mounted so cursor and undo stay intact.
+          if (
+            saveAsPath ||
+            (!silent && (tab.doc.initial.kind === "tabular" || tab.doc.initial.kind === "docx"))
+          ) {
             await loadPath(res.savedPath, { targetTabId: tab.id, forceReload: true });
           }
-          announceSave(res);
+          if (!silent) {
+            announceSave(res);
+          }
           return true;
         }
+        updateTab(targetId, (t) => ({
+          ...t,
+          saveStatus: t.isDirty ? "unsaved" : "idle",
+        }));
         return false;
       } catch (err) {
-        setBannerError(formatError(err));
+        updateTab(targetId, (t) => ({ ...t, saveStatus: "error" }));
+        if (!silent) {
+          setBannerError(formatError(err));
+        }
         return false;
       } finally {
-        savingRef.current = false;
-        setSaving(false);
+        if (silent) {
+          autoSavingTabsRef.current.delete(targetId);
+        } else {
+          savingRef.current = false;
+          setSaving(false);
+        }
       }
     },
-    [getSaveHandle, updateTab, announceSave, loadPath]
+    [captureMode, clearAutosaveTimer, getSaveHandle, updateTab, announceSave, loadPath]
   );
+
+  // Debounced autosave (~900ms) for editable text documents (Markdown & DOCX).
+  // Never runs in capture mode and never touches files when no edit occurred.
+  useEffect(() => {
+    if (captureMode) return;
+    const timers = autosaveTimersRef.current;
+
+    for (const tab of tabs) {
+      const supportsAutosave =
+        tab.doc?.initial.kind === "markdown" || tab.doc?.initial.kind === "docx";
+      const shouldSchedule =
+        supportsAutosave && tab.editMode && tab.isDirty && tab.editVersion > 0;
+
+      if (!shouldSchedule) {
+        if (timers[tab.id]) {
+          clearTimeout(timers[tab.id]);
+          delete timers[tab.id];
+        }
+        continue;
+      }
+
+      if (timers[tab.id]) {
+        clearTimeout(timers[tab.id]);
+      }
+      const tabId = tab.id;
+      timers[tabId] = setTimeout(() => {
+        delete timers[tabId];
+        void handleSave(false, tabId, { silent: true });
+      }, AUTOSAVE_DELAY_MS);
+    }
+  }, [tabs, captureMode, handleSave]);
+
+  useEffect(() => {
+    const timers = autosaveTimersRef.current;
+    return () => {
+      for (const id of Object.keys(timers)) {
+        clearTimeout(timers[id]);
+        delete timers[id];
+      }
+    };
+  }, []);
 
   const pickFile = useCallback(
     async (defaultPath?: string, targetTabId?: string) => {
@@ -988,6 +1112,19 @@ export default function App() {
     const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
     if (!tab?.doc || savingRef.current) return;
     if (tab.editMode && tab.isDirty) {
+      const supportsAutosave =
+        tab.doc.initial.kind === "markdown" || tab.doc.initial.kind === "docx";
+      if (supportsAutosave && !captureMode) {
+        void handleSave(false, tab.id, { silent: true }).then((ok) => {
+          if (ok) {
+            pendingEditRestoreRef.current = tab.id;
+            updateTab(tab.id, (t) => ({ ...t, editMode: false }));
+          } else {
+            setToast("Unable to save changes before exiting Edit mode.");
+          }
+        });
+        return;
+      }
       setToast("Save your changes before switching to Read mode.");
       return;
     }
@@ -1530,8 +1667,17 @@ export default function App() {
     ? fileBadgeFromDocKind(activeDoc.metadata.kind, activeDoc.metadata.fileName)
     : null;
   const docKind = activeDoc?.initial.kind ?? null;
-  const showSavePill =
-    Boolean(activeDoc) && (effectiveActiveTab.editMode || effectiveActiveTab.isDirty);
+  const activeSaveStatus = effectiveActiveTab.saveStatus;
+  const saveStatusText =
+    activeSaveStatus === "saving"
+      ? "Saving..."
+      : activeSaveStatus === "unsaved"
+        ? "Unsaved"
+        : activeSaveStatus === "error"
+          ? "Save failed"
+          : activeSaveStatus === "saved" && (effectiveActiveTab.editMode || effectiveActiveTab.editVersion > 0)
+            ? "Saved"
+            : null;
 
   return (
     <div
@@ -1551,6 +1697,7 @@ export default function App() {
                   key={h.id}
                   className={`sidebar-item sidebar-outline-item ${activeHeadingId === h.id ? "active" : ""}`}
                   href={`#${h.id}`}
+                  title={h.text}
                   style={{ paddingLeft: `${(h.level - 1) * 12 + 12}px` }}
                   onClick={(e) => {
                     e.preventDefault();
@@ -1770,7 +1917,7 @@ export default function App() {
                   <div className="toolbar-title-row" data-tauri-drag-region>
                     {activeBadge && <KindBadge kind={activeBadge} compact />}
                     <span className="toolbar-title">{activeDoc.metadata.fileName}</span>
-                    {effectiveActiveTab.isDirty && (
+                    {effectiveActiveTab.isDirty && !saveStatusText && (
                       <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />
                     )}
                     {(docKind === "markdown" || docKind === "docx") &&
@@ -1785,9 +1932,18 @@ export default function App() {
                         </button>
                       )}
                   </div>
-                  {activeMetaSubtitle && (
+                  {(activeMetaSubtitle || saveStatusText) && (
                     <span className="toolbar-subtitle" data-tauri-drag-region>
                       {activeMetaSubtitle}
+                      {activeMetaSubtitle && saveStatusText && " · "}
+                      {saveStatusText && (
+                        <span className={`save-status-label is-${activeSaveStatus}`}>
+                          {activeSaveStatus === "unsaved" && (
+                            <span className="save-status-dot" aria-hidden="true" />
+                          )}
+                          {saveStatusText}
+                        </span>
+                      )}
                     </span>
                   )}
                 </div>
@@ -1811,27 +1967,15 @@ export default function App() {
                   <SearchIcon size={15} />
                 </button>
               )}
-              {showSavePill && (
-                <button
-                  className={`mac-btn primary toolbar-pill-btn ${effectiveActiveTab.isDirty ? "has-dirty" : ""}`}
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSave(false)}
-                  title="Save (Cmd+S)"
-                >
-                  <SaveIcon size={14} />
-                  <span>{saving ? "Saving..." : "Save"}</span>
-                </button>
-              )}
               {activeDoc && (
                 <button
-                  className={`mac-btn toolbar-pill-btn ${effectiveActiveTab.editMode ? "is-editing" : ""}`}
+                  className={`mac-btn toolbar-pill-btn ${effectiveActiveTab.editMode ? "is-editing-quiet" : ""}`}
                   type="button"
                   onClick={toggleEdit}
-                  title={effectiveActiveTab.editMode ? "Done Editing (Cmd+E)" : "Edit Document (Cmd+E)"}
+                  title={effectiveActiveTab.editMode ? "Done (Cmd+E)" : "Edit Document (Cmd+E)"}
                 >
                   {effectiveActiveTab.editMode ? <CheckIcon size={14} /> : <EditIcon size={14} />}
-                  <span>{effectiveActiveTab.editMode ? "Done Editing" : "Edit"}</span>
+                  <span>{effectiveActiveTab.editMode ? "Done" : "Edit"}</span>
                 </button>
               )}
               <button
@@ -2095,7 +2239,7 @@ export default function App() {
               doc?.initial.kind === "pdf" ||
               doc?.initial.kind === "pptx" ||
               doc?.initial.kind === "image" ||
-              (doc?.initial.kind === "markdown" && tab.editMode);
+              ((doc?.initial.kind === "markdown" || doc?.initial.kind === "docx") && tab.editMode);
 
             return (
               <div
@@ -2405,6 +2549,22 @@ export default function App() {
                       initialHtml={doc.initial.html}
                       saveMode="docx"
                       onDirtyChange={getDirtyHandler(tab.id)}
+                      onSavedHtml={(nextHtml) => {
+                        updateTab(tab.id, (t) =>
+                          t.doc && t.doc.initial.kind === "docx"
+                            ? {
+                                ...t,
+                                doc: {
+                                  ...t.doc,
+                                  initial: {
+                                    ...t.doc.initial,
+                                    html: nextHtml,
+                                  },
+                                },
+                              }
+                            : t
+                        );
+                      }}
                       onExit={toggleEdit}
                     />
                   </Suspense>

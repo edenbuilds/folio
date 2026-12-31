@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { describeOpenError } from "../src/lib/format.ts";
+import { renderMarkdownPreviewHtml } from "../src/lib/markdownLite.ts";
 import { reorderTabs, shortcutAction } from "../src/lib/navigation.ts";
 
 test("corruption takes priority over the word extension", () => {
@@ -67,4 +68,26 @@ test("reorderTabs moves tabs accurately and leaves input unchanged", () => {
   assert.equal(reorderTabs(original, "missing", "a"), original);
   assert.equal(reorderTabs(original, "a", "missing"), original);
   assert.deepEqual(original.map((t) => t.id), ["a", "b", "c", "d"]);
+});
+
+test("renderMarkdownPreviewHtml preserves inline code inside headings", () => {
+  const md = "## Connected MCP Servers (`~/.codex/config.toml`)\n";
+  const html = renderMarkdownPreviewHtml(md);
+  assert.match(html, /<h2 id="connected-mcp-servers-codexconfigtoml">/);
+  assert.ok(html.includes("<code>~/.codex/config.toml</code>"), html);
+});
+
+test("renderMarkdownPreviewHtml renders GFM tables cleanly without collapsing rows", () => {
+  const md = [
+    "Intro paragraph",
+    "| Server | Type | Note |",
+    "| --- | --- | --- |",
+    "| `anchor` | HTTP | uses \\| pipe |",
+    "| `kyte` | HTTP | `a|b` inside code |",
+  ].join("\n");
+  const html = renderMarkdownPreviewHtml(md);
+  assert.ok(html.includes("<p>Intro paragraph</p>"), html);
+  assert.ok(html.includes("<table><thead><tr><th>Server</th><th>Type</th><th>Note</th></tr></thead>"), html);
+  assert.ok(html.includes("<td><code>anchor</code></td><td>HTTP</td><td>uses | pipe</td>"), html);
+  assert.ok(html.includes("<td><code>kyte</code></td><td>HTTP</td><td><code>a|b</code> inside code</td>"), html);
 });
