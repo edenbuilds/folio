@@ -33,6 +33,8 @@ if ! codesign --verify --strict "$APP_DST" >/dev/null 2>&1; then
   <key>com.apple.security.app-sandbox</key><true/>
   <key>com.apple.security.files.user-selected.read-only</key><true/>
   <key>com.apple.security.files.bookmarks.app-scope</key><true/>
+  <!-- Required by WKWebView under App Sandbox so WebContent/Networking XPC helpers can spawn; Folio stays offline. -->
+  <key>com.apple.security.network.client</key><true/>
 </dict></plist>
 EOF
   codesign --force --sign - --entitlements "$PLIST" "$APP_DST"

@@ -14,6 +14,52 @@ use std::path::PathBuf;
 use tauri::http::{header, Response, StatusCode};
 use tauri::{Emitter, Manager, RunEvent};
 
+const MENU_OPEN_ID: &str = "file-open";
+
+#[cfg(target_os = "macos")]
+fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+
+    let app_menu = SubmenuBuilder::new(app, "Folio")
+        .about(None)
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+
+    let open_item = MenuItemBuilder::with_id(MENU_OPEN_ID, "Open...")
+        .accelerator("CmdOrCtrl+O")
+        .build(app)?;
+
+    let file_menu = SubmenuBuilder::new(app, "File")
+        .item(&open_item)
+        .separator()
+        .close_window()
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .build()?;
+
+    MenuBuilder::new(app)
+        .items(&[&app_menu, &file_menu, &edit_menu, &window_menu])
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg_attr(not(feature = "oss"), allow(unused_mut))]
@@ -79,6 +125,12 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                let menu = build_macos_menu(app)?;
+                app.set_menu(menu)?;
+            }
+
             #[cfg(all(target_os = "macos", feature = "oss"))]
             {
                 use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
@@ -96,8 +148,14 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_menu_event(|app_handle, event| {
+            if event.id().as_ref() == MENU_OPEN_ID {
+                let _ = app_handle.emit_to("main", "menu-open-file", ());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::uses_native_vibrancy,
+            commands::get_samples_dir,
             commands::drain_pending_opens,
             commands::open_document,
             commands::get_metadata,

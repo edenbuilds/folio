@@ -60,6 +60,24 @@ if grep -q "YOUR_TEAM_ID" src-tauri/Entitlements.plist; then
   warn "src-tauri/Entitlements.plist still contains YOUR_TEAM_ID placeholder"
 fi
 
+# Apple App Sandbox requires com.apple.security.network.client for WKWebView's WebContent/Networking XPC helpers.
+for p in src-tauri/Entitlements.plist src-tauri/Entitlements.direct.plist; do
+  if grep -q "com.apple.security.network.client" "$p"; then
+    ok "WKWebView sandbox entitlement present in $p (required by Apple even for offline apps)"
+  else
+    fail "Missing com.apple.security.network.client in $p (WKWebView WebContent XPC crashes under App Sandbox without it)"
+  fi
+done
+for s in "Install Folio.command" "scripts/test-sandbox-local.sh"; do
+  if [ -f "$s" ]; then
+    if grep -q "com.apple.security.network.client" "$s"; then
+      ok "WKWebView sandbox entitlement present in $s"
+    else
+      fail "Missing com.apple.security.network.client in $s"
+    fi
+  fi
+done
+
 # 6. Icons
 for icon in 32x32.png 128x128.png 128x128@2x.png icon.icns; do
   [ -f "src-tauri/icons/$icon" ] && ok "Icon present: src-tauri/icons/$icon" || warn "Icon missing: src-tauri/icons/$icon"

@@ -13,6 +13,38 @@ pub fn uses_native_vibrancy() -> bool {
     cfg!(all(target_os = "macos", feature = "oss"))
 }
 
+fn sample_dir_candidates(home: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = vec![home.join("Documents").join("folio-samples")];
+    let home_str = home.to_string_lossy();
+    if let Some(idx) = home_str.find("/Library/Containers/") {
+        let real_home = PathBuf::from(&home_str[..idx]);
+        let real_samples = real_home.join("Documents").join("folio-samples");
+        if real_samples != out[0] {
+            out.push(real_samples);
+        }
+    }
+    out
+}
+
+/// Returns the resolved path to `~/Documents/folio-samples` when available,
+/// suitable for passing as `defaultPath` to the native Open dialog.
+#[tauri::command]
+pub fn get_samples_dir() -> Option<String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    for dir in sample_dir_candidates(&home) {
+        match std::fs::metadata(&dir) {
+            Ok(meta) if meta.is_dir() => return Some(dir.to_string_lossy().into_owned()),
+            // Inside App Sandbox, stat() on ~/Documents returns PermissionDenied;
+            // NSOpenPanel runs out-of-process via Powerbox and can still navigate there.
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Some(dir.to_string_lossy().into_owned());
+            }
+            _ => continue,
+        }
+    }
+    None
+}
+
 #[tauri::command]
 pub fn drain_pending_opens(state: State<'_, AppState>) -> Vec<String> {
     state

@@ -3,6 +3,8 @@ import type { DocumentMetadata, OpenDocumentResponse, SheetPage } from "../types
 
 export const usesNativeVibrancy = () => invoke<boolean>("uses_native_vibrancy");
 
+export const getSamplesDir = () => invoke<string | null>("get_samples_dir");
+
 export const drainPendingOpens = () => invoke<string[]>("drain_pending_opens");
 
 export const openDocument = (path: string) =>

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -6,7 +6,13 @@ import { AiDrawer } from "./components/AiDrawer";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { SplitSidebar } from "./components/SplitSidebar";
 import { copyStyledHtml } from "./lib/exportHtml";
-import { closeDocument, drainPendingOpens, openDocument, usesNativeVibrancy } from "./lib/ipc";
+import {
+  closeDocument,
+  drainPendingOpens,
+  getSamplesDir,
+  openDocument,
+  usesNativeVibrancy,
+} from "./lib/ipc";
 import {
   applyThemeSettings,
   loadThemeSettings,
@@ -21,6 +27,81 @@ import { TabularViewer } from "./viewers/TabularViewer";
 // Lazy-loaded so Tiptap adds zero bytes to initial cold-start JS execution.
 const TiptapEditor = lazy(() => import("./viewers/TiptapEditor"));
 
+const RECENT_FILES_KEY = "folio.recentFiles";
+const MAX_RECENT_FILES = 8;
+
+const SUPPORTED_EXTENSIONS = [
+  "md",
+  "mdx",
+  "markdown",
+  "csv",
+  "tsv",
+  "xls",
+  "xlsx",
+  "xlsm",
+  "ods",
+  "docx",
+  "pdf",
+] as const;
+
+const FORMAT_GROUPS = [
+  { label: "Markdown", exts: ".md, .mdx" },
+  { label: "Spreadsheets", exts: ".csv, .tsv, .xlsx, .xls, .ods" },
+  { label: "Word", exts: ".docx" },
+  { label: "PDF", exts: ".pdf" },
+] as const;
+
+function isSupportedFile(filePath: string): boolean {
+  const dot = filePath.lastIndexOf(".");
+  if (dot < 0) return false;
+  const ext = filePath.slice(dot + 1).toLowerCase();
+  return (SUPPORTED_EXTENSIONS as readonly string[]).includes(ext);
+}
+
+function loadRecentFiles(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === "string" && item.trim() && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+        if (out.length >= MAX_RECENT_FILES) break;
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentFiles(paths: string[]): void {
+  try {
+    localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(paths));
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+function splitDisplayPath(fullPath: string): { name: string; dir: string } {
+  const sepIdx = Math.max(fullPath.lastIndexOf("/"), fullPath.lastIndexOf("\\"));
+  const name = sepIdx >= 0 ? fullPath.slice(sepIdx + 1) : fullPath;
+  let dir = sepIdx > 0 ? fullPath.slice(0, sepIdx) : sepIdx === 0 ? "/" : "";
+  dir = dir.replace(/^\/Users\/[^/]+/, "~").replace(/^\/home\/[^/]+/, "~");
+  return { name, dir };
+}
+
+function formatError(err: unknown): string {
+  if (typeof err === "object" && err !== null && "message" in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return String(err);
+}
+
 export default function App() {
   const [doc, setDoc] = useState<OpenDocumentResponse | null>(null);
   const [activeSheetIndex, setActiveSheetIndex] = useState(0);
@@ -33,12 +114,16 @@ export default function App() {
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [scrolled, setScrolled] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [recentFiles, setRecentFiles] = useState<string[]>(() => loadRecentFiles());
   const [themeSettings, setThemeSettings] = useState<UserThemeSettings>(() => loadThemeSettings());
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const proseRef = useRef<HTMLElement>(null);
   const activeDocId = useRef<string | null>(null);
   const lastOpenedPath = useRef<{ path: string; ts: number } | null>(null);
+  const pickingRef = useRef(false);
+  const htmlDragDepth = useRef(0);
 
   useEffect(() => {
     applyThemeSettings(themeSettings);
@@ -80,34 +165,75 @@ export default function App() {
     try {
       const next = await openDocument(path);
       if (activeDocId.current) {
-        void closeDocument(activeDocId.current);
+        void closeDocument(activeDocId.current).catch(() => {});
       }
       activeDocId.current = next.metadata.docId;
       setDoc(next);
-      await getCurrentWindow().setTitle(`${next.metadata.fileName} - Folio`);
+      setRecentFiles((prev) => {
+        const updated = [path, ...prev.filter((p) => p !== path)].slice(0, MAX_RECENT_FILES);
+        saveRecentFiles(updated);
+        return updated;
+      });
+      void getCurrentWindow()
+        .setTitle(`${next.metadata.fileName} - Folio`)
+        .catch(() => {});
     } catch (err) {
-      const msg =
-        typeof err === "object" && err !== null && "message" in err
-          ? String((err as { message: unknown }).message)
-          : String(err);
-      setError(msg);
+      setError(formatError(err));
     }
   }, []);
 
-  const pickFile = useCallback(async () => {
-    const selected = await open({
-      multiple: false,
-      filters: [
+  const pickFile = useCallback(
+    async (defaultPath?: string) => {
+      if (pickingRef.current) return;
+      pickingRef.current = true;
+      setError(null);
+      const filters = [
         {
           name: "Documents",
-          extensions: ["md", "mdx", "markdown", "csv", "tsv", "xls", "xlsx", "xlsm", "ods", "docx", "pdf"],
+          extensions: [...SUPPORTED_EXTENSIONS],
         },
-      ],
-    });
-    if (typeof selected === "string") {
-      await loadPath(selected);
+      ];
+      try {
+        let selected: string | string[] | null;
+        try {
+          selected = await open({
+            multiple: false,
+            ...(defaultPath ? { defaultPath } : {}),
+            filters,
+          });
+        } catch {
+          if (!defaultPath) throw new Error("Unable to open file picker.");
+          selected = await open({
+            multiple: false,
+            filters,
+          });
+        }
+        if (typeof selected === "string") {
+          await loadPath(selected);
+        }
+      } catch (err) {
+        setError(formatError(err));
+      } finally {
+        pickingRef.current = false;
+      }
+    },
+    [loadPath]
+  );
+
+  const browseSamples = useCallback(async () => {
+    let dir: string | null = null;
+    try {
+      dir = await getSamplesDir();
+    } catch {
+      dir = null;
     }
-  }, [loadPath]);
+    await pickFile(dir ?? undefined);
+  }, [pickFile]);
+
+  const clearRecentFiles = useCallback(() => {
+    setRecentFiles([]);
+    saveRecentFiles([]);
+  }, []);
 
   const getContextText = useCallback(() => {
     const sel = window.getSelection()?.toString().trim();
@@ -125,23 +251,105 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+
+    const register = (promise: Promise<() => void>) => {
+      void promise
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisteners.push(fn);
+        })
+        .catch(() => {
+          // Plain browser preview outside Tauri.
+        });
+    };
+
     void drainPendingOpens()
       .then((paths) => {
-        if (paths.length > 0) void loadPath(paths[paths.length - 1]);
+        if (!cancelled && paths.length > 0) {
+          void loadPath(paths[paths.length - 1]);
+        }
       })
       .catch(() => {
         // Plain browser preview.
       });
-    const unlisten = listen<string[]>("documents-opened", (ev) => {
-      if (ev.payload.length > 0) {
-        void loadPath(ev.payload[ev.payload.length - 1]);
-      }
-    }).catch(() => () => {});
+
+    register(
+      listen<string[]>("documents-opened", (ev) => {
+        if (ev.payload.length > 0) {
+          void loadPath(ev.payload[ev.payload.length - 1]);
+          void drainPendingOpens().catch(() => {});
+        }
+      })
+    );
+
+    register(
+      listen("menu-open-file", () => {
+        void pickFile();
+      })
+    );
+
+    register(
+      getCurrentWindow().onDragDropEvent((ev) => {
+        if (cancelled) return;
+        if (ev.payload.type === "enter" || ev.payload.type === "over") {
+          setIsDragging(true);
+        } else if (ev.payload.type === "leave") {
+          setIsDragging(false);
+        } else if (ev.payload.type === "drop") {
+          setIsDragging(false);
+          const dropped = ev.payload.paths;
+          if (!dropped.length) return;
+          const supported = [...dropped].reverse().find(isSupportedFile);
+          if (supported) {
+            void loadPath(supported);
+          } else {
+            const { name } = splitDisplayPath(dropped[dropped.length - 1]);
+            setError(
+              `Unsupported file type: ${name}. Supported formats: Markdown, CSV, TSV, Excel, ODS, Word (.docx), and PDF.`
+            );
+          }
+        }
+      })
+    );
+
     return () => {
-      void unlisten.then((fn) => fn());
-      if (activeDocId.current) void closeDocument(activeDocId.current);
+      cancelled = true;
+      for (const fn of unlisteners) fn();
+      if (activeDocId.current) {
+        void closeDocument(activeDocId.current).catch(() => {});
+      }
     };
-  }, [loadPath]);
+  }, [loadPath, pickFile]);
+
+  const handleHtmlDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    htmlDragDepth.current += 1;
+    setIsDragging(true);
+  }, []);
+
+  const handleHtmlDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    setIsDragging(true);
+  }, []);
+
+  const handleHtmlDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    htmlDragDepth.current = Math.max(0, htmlDragDepth.current - 1);
+    if (htmlDragDepth.current === 0) {
+      setIsDragging(false);
+    }
+  }, []);
+
+  const handleHtmlDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    htmlDragDepth.current = 0;
+    setIsDragging(false);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -185,7 +393,13 @@ export default function App() {
   const canExportHtml = doc?.initial.kind === "markdown" || doc?.initial.kind === "docx";
 
   return (
-    <div className={`window-frame ${sidebarOpen ? "" : "sidebar-collapsed"}`}>
+    <div
+      className={`window-frame ${sidebarOpen ? "" : "sidebar-collapsed"} ${isDragging ? "is-dragging" : ""}`}
+      onDragEnter={handleHtmlDragEnter}
+      onDragOver={handleHtmlDragOver}
+      onDragLeave={handleHtmlDragLeave}
+      onDrop={handleHtmlDrop}
+    >
       <SplitSidebar open={sidebarOpen}>
         {headings.length > 0 && (
           <>
@@ -302,12 +516,73 @@ export default function App() {
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
         >
           {!doc && (
-            <section className="empty-state">
-              <h1>Folio</h1>
-              <p>Instant read-only viewer for Markdown, spreadsheets, Word, and PDF files.</p>
-              <button className="mac-btn primary" type="button" onClick={() => void pickFile()}>
-                Open File (Cmd+O)
-              </button>
+            <section className="welcome-state">
+              <div className="welcome-inner">
+                <header className="welcome-header">
+                  <h1>Folio</h1>
+                  <p>Fast, read-only macOS viewer for local documents.</p>
+                </header>
+
+                <div className={`welcome-dropzone ${isDragging ? "drag-active" : ""}`}>
+                  <p className="welcome-drop-label">
+                    {isDragging ? "Release to open in Folio" : "Drop a file anywhere in this window"}
+                  </p>
+                  <div className="welcome-actions">
+                    <button className="mac-btn primary" type="button" onClick={() => void pickFile()}>
+                      Open File
+                      <kbd className="kbd-hint">Cmd+O</kbd>
+                    </button>
+                    <button className="mac-btn" type="button" onClick={() => void browseSamples()}>
+                      Browse Sample Files
+                    </button>
+                  </div>
+                </div>
+
+                {recentFiles.length > 0 && (
+                  <div className="welcome-section">
+                    <div className="welcome-section-head">
+                      <span className="welcome-section-label">Recent Files</span>
+                      <button
+                        className="welcome-clear-btn"
+                        type="button"
+                        onClick={clearRecentFiles}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <ul className="recent-list">
+                      {recentFiles.map((filePath) => {
+                        const { name, dir } = splitDisplayPath(filePath);
+                        return (
+                          <li key={filePath}>
+                            <button
+                              className="recent-item"
+                              type="button"
+                              onClick={() => void loadPath(filePath)}
+                              title={filePath}
+                            >
+                              <span className="recent-name">{name}</span>
+                              {dir && <span className="recent-dir">{dir}</span>}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="welcome-section">
+                  <span className="welcome-section-label">Supported Formats</span>
+                  <div className="format-pills">
+                    {FORMAT_GROUPS.map((group) => (
+                      <div key={group.label} className="format-pill">
+                        <span className="format-label">{group.label}</span>
+                        <span className="format-exts">{group.exts}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </section>
           )}
 
@@ -358,6 +633,12 @@ export default function App() {
           getContextText={getContextText}
         />
       </section>
+
+      {isDragging && doc && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-overlay-badge">Drop to open in Folio</div>
+        </div>
+      )}
     </div>
   );
 }
