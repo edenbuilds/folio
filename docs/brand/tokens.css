@@ -1,0 +1,35 @@
+/* folio Brand Design Tokens (Flat, Crisp, No Slop) */
+:root {
+  --folio-blue: #3760f9;
+  --folio-ink: #17161b;
+  --folio-lime: #d2fc59;
+  --folio-lavender: #dad9fb;
+
+  --folio-paper: #ffffff;
+  --folio-canvas: #f8f9fb;
+  --folio-surface: #f1f2f6;
+  --folio-line: #e4e6ee;
+
+  --folio-fg: #17161b;
+  --folio-fg-muted: #52515e;
+  --folio-fg-subtle: #757485;
+
+  --folio-radius-card: 20px;
+  --folio-radius-pill: 999px;
+
+  --folio-font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --folio-font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --folio-paper: #17161b;
+    --folio-canvas: #17161b;
+    --folio-surface: #1f1e25;
+    --folio-line: #2b2a33;
+
+    --folio-fg: #f7f7fa;
+    --folio-fg-muted: #a1a1b0;
+    --folio-fg-subtle: #757485;
+  }
+}

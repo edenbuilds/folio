@@ -1,25 +1,32 @@
 :root {
   color-scheme: light dark;
 
-  --canvas: #fbfaf8;
-  --fg: #18181b;
-  --fg-muted: #52525b;
-  --fg-subtle: #71717a;
+  /* folio brand tokens */
+  --folio-blue: #3760f9;
+  --folio-ink: #17161b;
+  --folio-lime: #d2fc59;
+  --folio-lavender: #dad9fb;
 
-  --sidebar-bg: rgba(242, 240, 236, 0.84);
-  --toolbar-bg: rgba(251, 250, 248, 0.74);
-  --control-bg: rgba(0, 0, 0, 0.045);
-  --control-bg-hover: rgba(0, 0, 0, 0.08);
-  --control-bg-active: rgba(0, 0, 0, 0.12);
-  --hairline: rgba(0, 0, 0, 0.09);
-  --rim-light: rgba(255, 255, 255, 0.65);
+  --canvas: #ffffff;
+  --fg: #17161b;
+  --fg-muted: #52515e;
+  --fg-subtle: #757485;
 
-  --accent: #007aff;
-  --accent-soft: rgba(0, 122, 255, 0.14);
+  --sidebar-bg: rgba(241, 242, 246, 0.88);
+  --toolbar-bg: rgba(255, 255, 255, 0.82);
+  --control-bg: rgba(23, 22, 27, 0.05);
+  --control-bg-hover: rgba(23, 22, 27, 0.09);
+  --control-bg-active: rgba(23, 22, 27, 0.14);
+  --hairline: rgba(23, 22, 27, 0.09);
+  --rim-light: rgba(255, 255, 255, 0.7);
+
+  --accent: #3760f9;
+  --accent-soft: #dad9fb;
+  --highlight: #d2fc59;
   --danger-bg: rgba(220, 38, 38, 0.1);
   --danger-fg: #991b1b;
 
-  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Geist", system-ui, sans-serif;
+  --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --prose-size: 15px;
   --prose-leading: 1.62;
@@ -31,21 +38,21 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #161618;
-    --fg: #f4f4f5;
-    --fg-muted: #a1a1aa;
-    --fg-subtle: #71717a;
+    --canvas: #17161b;
+    --fg: #f7f7fa;
+    --fg-muted: #a1a1b0;
+    --fg-subtle: #757485;
 
-    --sidebar-bg: rgba(30, 30, 34, 0.82);
-    --toolbar-bg: rgba(22, 22, 24, 0.74);
+    --sidebar-bg: rgba(31, 30, 37, 0.86);
+    --toolbar-bg: rgba(23, 22, 27, 0.80);
     --control-bg: rgba(255, 255, 255, 0.07);
     --control-bg-hover: rgba(255, 255, 255, 0.11);
     --control-bg-active: rgba(255, 255, 255, 0.16);
     --hairline: rgba(255, 255, 255, 0.10);
     --rim-light: rgba(255, 255, 255, 0.08);
 
-    --accent: #0a84ff;
-    --accent-soft: rgba(10, 132, 255, 0.22);
+    --accent: #3760f9;
+    --accent-soft: rgba(218, 217, 251, 0.16);
     --danger-bg: rgba(239, 68, 68, 0.18);
     --danger-fg: #fca5a5;
   }
@@ -129,9 +136,9 @@ html.vibrant .sidebar {
   width: calc(100% - 20px);
   gap: 8px;
   margin: 1px 10px;
-  padding: 6px 10px;
+  padding: 6px 11px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px;
   background: transparent;
   text-align: left;
   font: inherit;
@@ -237,9 +244,9 @@ html.vibrant .sidebar {
   align-items: center;
   justify-content: center;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 999px;
   background: var(--control-bg);
   color: var(--fg);
   font-size: 12.5px;

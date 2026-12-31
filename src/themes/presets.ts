@@ -37,15 +37,15 @@ export interface UserThemeSettings {
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: "warm-editorial",
-    label: "Warm Editorial",
+    label: "folio Default",
     mode: "auto",
-    canvas: "#fbfaf8",
-    fg: "#18181b",
-    fgMuted: "#52525b",
-    sidebarBg: "rgba(242, 240, 236, 0.84)",
-    toolbarBg: "rgba(251, 250, 248, 0.74)",
-    accent: "#007aff",
-    fontBody: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Geist", system-ui, sans-serif',
+    canvas: "#ffffff",
+    fg: "#17161b",
+    fgMuted: "#52515e",
+    sidebarBg: "rgba(241, 242, 246, 0.88)",
+    toolbarBg: "rgba(255, 255, 255, 0.82)",
+    accent: "#3760f9",
+    fontBody: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif',
     fontMono: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   },
   {
@@ -122,7 +122,7 @@ export const DEFAULT_THEME_SETTINGS: UserThemeSettings = {
   fontSizePx: 15,
   lineHeight: 1.62,
   measureCh: 72,
-  accentColor: "#007aff",
+  accentColor: "#3760f9",
   tableDensity: "comfortable",
   customCss: "",
 };

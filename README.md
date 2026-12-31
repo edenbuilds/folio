@@ -1,4 +1,9 @@
-# Folio
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/folio-lockup-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/brand/folio-lockup-light.svg" />
+  <img alt="folio" src="docs/brand/folio-lockup-light.svg" height="52" />
+</picture>
+
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
 [![Platform: macOS 13+](https://img.shields.io/badge/platform-macOS%2013%2B-black.svg)](#install)
@@ -24,7 +29,7 @@ Opening a quick CSV, DOCX, or Markdown spec shouldn't spin up a 2 GB office suit
 | Microsoft Excel (`16.33`) | 1.74 GiB | 80.0 MiB |
 | Microsoft Word (`16.33`) | 2.08 GiB | 38.6 MiB |
 
-See [BENCHMARKS.md](BENCHMARKS.md) for host details and reproduction scripts.
+See [BENCHMARKS.md](BENCHMARKS.md) for host details and reproduction scripts, and [docs/brand/BRAND.md](docs/brand/BRAND.md) for the brand kit and icon assets.
 
 ---
 
