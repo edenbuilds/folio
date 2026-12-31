@@ -34,6 +34,7 @@ export function shortcutAction(
       {
         w: "close-window",
         s: "save-as",
+        t: "document-tools",
         g: "toggle-canvas",
         d: "appearance",
         p: "print",

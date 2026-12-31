@@ -98,6 +98,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&action("toggle-split", "Toggle Split View", "Cmd+\\")?)
         .item(&action("toggle-canvas", "Workspace Canvas", "Cmd+Shift+G")?)
         .item(&action("toggle-focus", "Toggle Focus Mode", "Cmd+Alt+F")?)
+        .item(&action("document-tools", "Document Tools...", "Cmd+Shift+T")?)
         .separator()
         .item(&action("zoom-in", "Zoom In", "Cmd+=")?)
         .item(&action("zoom-out", "Zoom Out", "Cmd+-")?)
@@ -534,6 +535,10 @@ pub fn run() {
         commands::save_pdf_bytes,
         commands::save_image_bytes,
         commands::read_pdf_bytes,
+        commands::detect_pandoc,
+        commands::convert_with_pandoc,
+        commands::read_binary_file,
+        commands::write_binary_file,
         byok::byok_available,
         byok::byok_set_key,
         byok::byok_has_key,
@@ -570,6 +575,10 @@ pub fn run() {
         commands::save_pdf_bytes,
         commands::save_image_bytes,
         commands::read_pdf_bytes,
+        commands::detect_pandoc,
+        commands::convert_with_pandoc,
+        commands::read_binary_file,
+        commands::write_binary_file,
         byok::byok_available,
         byok::byok_set_key,
         byok::byok_has_key,

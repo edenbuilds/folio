@@ -4,6 +4,8 @@ import { describeOpenError } from "../src/lib/format.ts";
 import { renderMarkdownPreviewHtml } from "../src/lib/markdownLite.ts";
 import { fuzzyScore, reorderTabs, shortcutAction } from "../src/lib/navigation.ts";
 import { compareCellValues, cycleMultiSort } from "../src/lib/sortFilter.ts";
+import { parsePageRanges } from "../src/lib/pdfRanges.ts";
+import { convertTextCase, csvToJson, formatJson, jsonToCsv } from "../src/lib/docTools.ts";
 import {
   autoArrangeCards,
   CARD_GAP,
@@ -278,4 +280,71 @@ test("placeNewCard, autoArrangeCards, computeFitAllViewport, and layout storage 
   const loaded = loadCanvasLayout(fakeStorage);
   assert.deepEqual(loaded.cards["/tmp/a.md"], { x: 48, y: 72, w: 312, h: 240 });
   assert.deepEqual(loaded.viewport, { panX: 12, panY: -24, zoom: 0.85 });
+});
+
+test("parsePageRanges parses valid ranges, deduplicates, and rejects invalid specs", () => {
+  assert.deepEqual(parsePageRanges("1-3, 5, 7-9"), {
+    ok: true,
+    indices: [0, 1, 2, 4, 6, 7, 8],
+  });
+  assert.deepEqual(parsePageRanges("5, 2-3, 2", 6), {
+    ok: true,
+    indices: [1, 2, 4],
+  });
+  assert.equal(parsePageRanges("").ok, false);
+  assert.equal(parsePageRanges("4-2").ok, false);
+  assert.equal(parsePageRanges("0-2").ok, false);
+  assert.equal(parsePageRanges("1-10", 5).ok, false);
+  assert.equal(parsePageRanges("abc").ok, false);
+});
+
+test("convertTextCase handles all 7 modes accurately", () => {
+  const sample = "hello world_from folio-app";
+  assert.equal(convertTextCase(sample, "upper"), "HELLO WORLD_FROM FOLIO-APP");
+  assert.equal(convertTextCase("HELLO WORLD", "lower"), "hello world");
+  assert.equal(convertTextCase("hello world-app", "title"), "Hello World-App");
+  assert.equal(convertTextCase("hELLO. wORLD! next line", "sentence"), "Hello. World! Next line");
+  assert.equal(convertTextCase(sample, "camel"), "helloWorldFromFolioApp");
+  assert.equal(convertTextCase("helloWorld from-Folio App", "snake"), "hello_world_from_folio_app");
+  assert.equal(convertTextCase("helloWorld from_Folio App", "kebab"), "hello-world-from-folio-app");
+});
+
+test("formatJson supports pretty, minify, sortKeys, and invalid JSON errors", () => {
+  const raw = '{"b": 2, "a": {"z": 1, "c": 3}}';
+  const pretty = formatJson(raw, { mode: "pretty" });
+  assert.equal(pretty.ok, true);
+  assert.equal(pretty.output, '{\n  "b": 2,\n  "a": {\n    "z": 1,\n    "c": 3\n  }\n}');
+
+  const minified = formatJson(raw, { mode: "minify", sortKeys: true });
+  assert.equal(minified.ok, true);
+  assert.equal(minified.output, '{"a":{"c":3,"z":1},"b":2}');
+
+  const invalid = formatJson("{bad json}", { mode: "pretty" });
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.error.length > 0);
+});
+
+test("csvToJson and jsonToCsv round-trip cleanly including quoted fields", () => {
+  const csv = 'name,role,note\nAda,Engineer,"builds, writes"\nGrace,Rear Admiral,"COBOL ""pioneer"""';
+  const toJson = csvToJson(csv);
+  assert.equal(toJson.ok, true);
+  assert.equal(toJson.rows, 2);
+  const parsed = JSON.parse(toJson.output);
+  assert.deepEqual(parsed, [
+    { name: "Ada", role: "Engineer", note: "builds, writes" },
+    { name: "Grace", role: "Rear Admiral", note: 'COBOL "pioneer"' },
+  ]);
+
+  const backToCsv = jsonToCsv(toJson.output);
+  assert.equal(backToCsv.ok, true);
+  assert.equal(backToCsv.rows, 2);
+  assert.equal(backToCsv.output, csv);
+
+  assert.equal(jsonToCsv('{"not":"an array"}').ok, false);
+  assert.equal(csvToJson("").ok, false);
+});
+
+test("shortcutAction maps Cmd+Shift+T to document-tools", () => {
+  assert.equal(shortcutAction({ key: "t", metaKey: true, shiftKey: true }), "document-tools");
+  assert.equal(shortcutAction({ key: "T", metaKey: true, shiftKey: true }), "document-tools");
 });

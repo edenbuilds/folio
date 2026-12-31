@@ -39,3 +39,16 @@ This file documents third-party dependency licenses verified from lockfiles in t
 | `serde` / `serde_json` / `thiserror` / `uuid` / `base64` | workspace | Audit transitive tree after generating `Cargo.lock` |
 
 Do not invent transitive licenses or copyright headers. Regenerate the complete Rust + JS attribution bundle inside CI before creating a public release.
+
+## Reference Project License Audit (Round 3, Pass C: Document Tools Panel)
+
+Folio is dual-licensed under `MIT OR Apache-2.0`. The Tools Panel was audited against four external reference projects to guarantee zero copyleft or proprietary code enters this repository:
+
+| Reference Project | License | Decision & Implementation |
+| --- | --- | --- |
+| `iib0011/omni-tools` | MIT | Zero source code copied. Relevant text, JSON, CSV, and image utilities are implemented cleanly in pure TypeScript (`src/lib/docTools.ts`) and HTML5 Canvas. |
+| `jgm/pandoc` | GPL-2.0 | **Never bundled or reused.** Zero code copied. Folio only performs optional runtime detection of a user-installed external `pandoc` binary on `PATH` (via `detect_pandoc` and `convert_with_pandoc` in `src-tauri/src/commands.rs`, using direct process arguments with no shell interpolation). |
+| `Stirling-Tools/Stirling-PDF` | Mixed MIT + Proprietary | **Never copied.** Zero code reused. PDF merge, split, rotate, delete, compress, watermark, sign, images-to-PDF, text extraction, and page-to-PNG rendering are implemented cleanly in `src/lib/pdfTools.ts` using Folio's existing `pdf-lib` (MIT) and `pdfjs-dist` (Apache-2.0) dependencies. |
+| `bzsanti/oxidizePdf` | MIT | Verified MIT, not added as a dependency because existing `pdf-lib` (MIT) and `pdfjs-dist` (Apache-2.0) already handle all required PDF operations cleanly without duplicating crate weight. |
+
+All bundled PDF dependencies in `package-lock.json` (`pdf-lib` under MIT, `pdfjs-dist` under Apache-2.0) remain permissively licensed and compatible with `MIT OR Apache-2.0`.

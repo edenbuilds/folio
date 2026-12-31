@@ -48,6 +48,7 @@ import {
   SplitViewIcon,
   TerminalIcon,
   ThemeModeIcon,
+  ToolsIcon,
   ZoomInIcon,
   ZoomOutIcon,
   ZoomResetIcon,
@@ -56,6 +57,7 @@ import { JumpPopover } from "./components/JumpPopover";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SplitSidebar } from "./components/SplitSidebar";
+import { DOCUMENT_TOOLS, ToolsDrawer, type ToolId } from "./components/ToolsDrawer";
 import {
   WorkspaceCanvas,
   type CanvasCardItem,
@@ -548,6 +550,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsInitialId, setToolsInitialId] = useState<ToolId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -637,6 +641,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const paletteOpenRef = useRef(paletteOpen);
   const settingsOpenRef = useRef(settingsOpen);
   const aiOpenRef = useRef(aiOpen);
+  const toolsOpenRef = useRef(toolsOpen);
   const jumpOpenRef = useRef(jumpOpen);
   const isCompactViewportRef = useRef(isCompactViewport);
 
@@ -667,6 +672,9 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   useEffect(() => {
     aiOpenRef.current = aiOpen;
   }, [aiOpen]);
+  useEffect(() => {
+    toolsOpenRef.current = toolsOpen;
+  }, [toolsOpen]);
   useEffect(() => {
     jumpOpenRef.current = jumpOpen;
   }, [jumpOpen]);
@@ -1421,6 +1429,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     setJumpOpen(false);
     setAiOpen(false);
     setSettingsOpen(false);
+    setToolsOpen(false);
     setShowSearch(true);
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
@@ -1720,6 +1729,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         setShortcutsOpen(false);
         setSettingsOpen(false);
         setAiOpen(false);
+        setToolsOpen(false);
         setJumpOpen(false);
         setExportModalOpen(true);
         break;
@@ -1738,6 +1748,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         setShortcutsOpen(false);
         setSettingsOpen(false);
         setAiOpen(false);
+        setToolsOpen(false);
         setJumpOpen(false);
         setCanvasMode((v) => !v);
         break;
@@ -1756,7 +1767,18 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           .catch((err) => setBannerError(formatError(err)));
         break;
       }
-      case "settings": setPaletteOpen(false); setAiOpen(false); setSettingsOpen(true); break;
+      case "settings": setPaletteOpen(false); setAiOpen(false); setToolsOpen(false); setSettingsOpen(true); break;
+      case "document-tools":
+        setPaletteOpen(false);
+        setExportModalOpen(false);
+        setGlobalSearchOpen(false);
+        setShortcutsOpen(false);
+        setSettingsOpen(false);
+        setAiOpen(false);
+        setJumpOpen(false);
+        setToolsInitialId(null);
+        setToolsOpen((v) => !v);
+        break;
       case "find": showFind(); break;
       case "find-next": case "find-previous":
         if (!showSearch || !effectiveActiveTab.searchQuery) showFind();
@@ -2060,6 +2082,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       } else if (mod && key === "j") {
         e.preventDefault();
         setSettingsOpen(false);
+        setToolsOpen(false);
         setAiOpen((v) => !v);
       } else if ((mod && e.key === "/") || (!mod && !e.altKey && e.key === "?" && !editable)) {
         e.preventDefault();
@@ -2069,12 +2092,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           showSearchRef.current ||
           jumpOpenRef.current ||
           settingsOpenRef.current ||
-          aiOpenRef.current;
+          aiOpenRef.current ||
+          toolsOpenRef.current;
         const wasSearchOpen = showSearchRef.current;
         dismissFind(wasSearchOpen);
         setJumpOpen(false);
         setSettingsOpen(false);
         setAiOpen(false);
+        setToolsOpen(false);
         if (!hadOverlay && focusModeRef.current) {
           toggleFocusMode();
         }
@@ -2488,6 +2513,36 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         onSelect: () => handleZoom("reset"),
       },
       {
+        id: "act:document-tools",
+        group: "Actions",
+        category: "Tools",
+        label: "Document Tools...",
+        keywords: "tools pdf merge split watermark sign compress convert pandoc json csv image",
+        shortcut: ["Cmd", "Shift", "T"],
+        icon: <ToolsIcon size={14} />,
+        onSelect: () => {
+          setSettingsOpen(false);
+          setAiOpen(false);
+          setToolsInitialId(null);
+          setToolsOpen(true);
+        },
+      },
+      ...DOCUMENT_TOOLS.map((tool): PaletteItem => ({
+        id: `tool:${tool.id}`,
+        group: "Document Tools",
+        category: "Tools",
+        label: tool.name,
+        hint: tool.category,
+        keywords: `${tool.category} ${tool.description} ${tool.keywords}`,
+        icon: <ToolsIcon size={14} />,
+        onSelect: () => {
+          setSettingsOpen(false);
+          setAiOpen(false);
+          setToolsInitialId(tool.id);
+          setToolsOpen(true);
+        },
+      })),
+      {
         id: "act:settings",
         group: "Actions",
         category: "Tools",
@@ -2497,6 +2552,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         icon: <SettingsIcon size={14} />,
         onSelect: () => {
           setAiOpen(false);
+          setToolsOpen(false);
           setSettingsOpen(true);
         },
       },
@@ -2520,6 +2576,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         icon: <TerminalIcon size={14} />,
         onSelect: () => {
           setSettingsOpen(false);
+          setToolsOpen(false);
           setAiOpen((v) => !v);
         },
       },
@@ -3409,10 +3466,26 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 <ThemeModeIcon mode={themeSettings.themeMode} size={15} />
               </button>
               <button
+                className={`toolbar-icon-btn ${toolsOpen ? "is-active" : ""}`}
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setAiOpen(false);
+                  setToolsInitialId(null);
+                  setToolsOpen((v) => !v);
+                }}
+                aria-label="Document Tools"
+                aria-pressed={toolsOpen}
+                title="Document Tools (Cmd+Shift+T)"
+              >
+                <ToolsIcon size={15} />
+              </button>
+              <button
                 className={`toolbar-icon-btn ${settingsOpen ? "is-active" : ""}`}
                 type="button"
                 onClick={() => {
                   setAiOpen(false);
+                  setToolsOpen(false);
                   setSettingsOpen((v) => !v);
                 }}
                 aria-label="Settings"
@@ -4396,6 +4469,27 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           open={aiOpen}
           onClose={() => setAiOpen(false)}
           getContextText={getContextText}
+        />
+
+        <ToolsDrawer
+          open={toolsOpen}
+          initialToolId={toolsInitialId}
+          onClearInitialTool={() => setToolsInitialId(null)}
+          onClose={() => setToolsOpen(false)}
+          activeDocId={activeDoc?.metadata.docId ?? null}
+          activeDocKind={activeDoc?.metadata.kind ?? null}
+          activeFileName={activeDoc?.metadata.fileName ?? null}
+          activeFilePath={effectiveActiveTab.path}
+          getContextText={getContextText}
+          onOpenExportModal={() => {
+            setToolsOpen(false);
+            runAction("export");
+          }}
+          onPrintPdf={() => {
+            setToolsOpen(false);
+            runAction("print");
+          }}
+          onNotify={(msg) => setToast(msg)}
         />
 
         {showStatsBar && (

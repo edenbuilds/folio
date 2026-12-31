@@ -146,6 +146,26 @@ export const saveImageBytes = (args: {
 export const readPdfBytes = (docId: string) =>
   invoke<string>("read_pdf_bytes", { docId });
 
+export const detectPandoc = () =>
+  invoke<string | null>("detect_pandoc");
+
+export const convertWithPandoc = (args: {
+  inputPath: string;
+  outputPath: string;
+  toFormat: string;
+}) =>
+  invoke<string>("convert_with_pandoc", {
+    inputPath: args.inputPath,
+    outputPath: args.outputPath,
+    toFormat: args.toFormat,
+  });
+
+export const readBinaryFile = (path: string) =>
+  invoke<string>("read_binary_file", { path });
+
+export const writeBinaryFile = (path: string, dataBase64: string) =>
+  invoke<void>("write_binary_file", { path, dataBase64 });
+
 export async function promptSaveAs(args: {
   defaultPath?: string;
   filterName: string;

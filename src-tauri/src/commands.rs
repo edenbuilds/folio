@@ -744,6 +744,177 @@ pub async fn read_pdf_bytes(doc_id: String, state: State<'_, AppState>) -> Resul
     Ok(encoded)
 }
 
+fn find_pandoc_binary() -> Option<PathBuf> {
+    let candidates = [
+        PathBuf::from("pandoc"),
+        PathBuf::from("/opt/homebrew/bin/pandoc"),
+        PathBuf::from("/usr/local/bin/pandoc"),
+    ];
+    for candidate in candidates {
+        if let Ok(output) = std::process::Command::new(&candidate)
+            .arg("--version")
+            .output()
+        {
+            if output.status.success() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn parse_pandoc_version(stdout: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stdout);
+    let first_line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    Some(first_line.to_string())
+}
+
+fn is_safe_pandoc_format(fmt: &str) -> bool {
+    !fmt.is_empty()
+        && fmt.len() <= 32
+        && fmt
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'+' || b == b'-')
+        && !fmt.starts_with('-')
+}
+
+#[tauri::command]
+pub async fn detect_pandoc() -> std::result::Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(bin) = find_pandoc_binary() else {
+            return Ok(None);
+        };
+        let output = std::process::Command::new(bin)
+            .arg("--version")
+            .output()
+            .map_err(|e| format!("Failed to run pandoc: {e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        Ok(parse_pandoc_version(&output.stdout))
+    })
+    .await
+    .map_err(|e| format!("Pandoc detection worker panicked: {e}"))?
+}
+
+#[tauri::command]
+pub async fn convert_with_pandoc(
+    input_path: String,
+    output_path: String,
+    to_format: String,
+) -> std::result::Result<String, String> {
+    let trimmed_input = input_path.trim().to_string();
+    let trimmed_output = output_path.trim().to_string();
+    let trimmed_format = to_format.trim().to_string();
+    if trimmed_input.is_empty() || trimmed_output.is_empty() {
+        return Err("Input and output paths are required.".into());
+    }
+    if !is_safe_pandoc_format(&trimmed_format) {
+        return Err("Invalid pandoc target format.".into());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let in_path = PathBuf::from(&trimmed_input);
+        let out_path = PathBuf::from(&trimmed_output);
+        if !in_path.is_file() {
+            return Err("Input file does not exist.".into());
+        }
+        if let (Ok(cin), Ok(cout)) = (std::fs::canonicalize(&in_path), std::fs::canonicalize(&out_path)) {
+            if cin == cout {
+                return Err("Choose a new output path so the original file is never overwritten.".into());
+            }
+        }
+        let Some(bin) = find_pandoc_binary() else {
+            return Err("External pandoc is not installed on PATH.".into());
+        };
+        let output = std::process::Command::new(bin)
+            .arg("-t")
+            .arg(&trimmed_format)
+            .arg("-o")
+            .arg(&out_path)
+            .arg("--")
+            .arg(&in_path)
+            .output()
+            .map_err(|e| format!("Failed to invoke pandoc: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                "Pandoc conversion failed.".into()
+            } else {
+                format!("Pandoc error: {stderr}")
+            });
+        }
+        Ok(trimmed_output)
+    })
+    .await
+    .map_err(|e| format!("Pandoc conversion worker panicked: {e}"))?
+}
+
+#[tauri::command]
+pub async fn read_binary_file(path: String) -> std::result::Result<String, String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("File path is required.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(&trimmed);
+        let meta = std::fs::metadata(&p).map_err(|e| format!("Could not access file: {e}"))?;
+        if !meta.is_file() {
+            return Err("Selected path is not a regular file.".into());
+        }
+        if meta.len() > MAX_PDF_BYTES {
+            return Err("File exceeds safety size limit.".into());
+        }
+        let bytes = std::fs::read(&p).map_err(|e| format!("Could not read file: {e}"))?;
+        Ok(BASE64.encode(bytes))
+    })
+    .await
+    .map_err(|e| format!("Binary read worker panicked: {e}"))?
+}
+
+#[tauri::command]
+pub async fn write_binary_file(
+    path: String,
+    data_base64: String,
+) -> std::result::Result<(), String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Output path is required.".into());
+    }
+    let bytes = BASE64
+        .decode(data_base64.trim())
+        .map_err(|e| format!("Invalid base64 payload: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dest = PathBuf::from(&trimmed);
+        let parent = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if !parent.exists() {
+            return Err("Output folder does not exist.".into());
+        }
+        let tmp_name = format!(
+            ".{}.folio-tmp-{}",
+            dest.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("output"),
+            Uuid::new_v4()
+        );
+        let tmp_path = parent.join(tmp_name);
+        if let Err(err) = std::fs::write(&tmp_path, &bytes) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Could not write temporary file: {err}"));
+        }
+        if let Err(err) = std::fs::rename(&tmp_path, &dest) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Could not finalize output file: {err}"));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Binary write worker panicked: {e}"))?
+}
+
 fn doc_kind_label(kind: DocKind) -> &'static str {
     match kind {
         DocKind::Markdown => "markdown",
@@ -2411,5 +2582,20 @@ mod tests {
         assert!(convert_document_for_export(&md_path, DocKind::Markdown, 0, "xml", None).is_err());
         assert!(convert_document_for_export(&md_path, DocKind::Pdf, 0, "markdown", None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pandoc_helpers_validate_formats_and_parse_version() {
+        assert!(is_safe_pandoc_format("docx"));
+        assert!(is_safe_pandoc_format("gfm+hard_line_breaks"));
+        assert!(is_safe_pandoc_format("html5"));
+        assert!(!is_safe_pandoc_format(""));
+        assert!(!is_safe_pandoc_format("--lua-filter=evil.lua"));
+        assert!(!is_safe_pandoc_format("docx;rm -rf /"));
+        assert_eq!(
+            parse_pandoc_version(b"pandoc 3.1.11\nFeatures: +server +lua\n"),
+            Some("pandoc 3.1.11".to_string())
+        );
+        assert_eq!(parse_pandoc_version(b"\n  \n"), None);
     }
 }
