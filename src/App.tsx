@@ -14,6 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AiDrawer } from "./components/AiDrawer";
+import { CommandPalette, type PaletteItem, type PaletteMode } from "./components/CommandPalette";
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
 import {
   AlertIcon,
@@ -25,15 +26,23 @@ import {
   CloseIcon,
   EditIcon,
   FileEmptyIcon,
+  FocusModeIcon,
   FolderOpenIcon,
   FolioMark,
   HomeTabIcon,
+  KeyboardIcon,
   KindBadge,
   PlusIcon,
+  PrinterIcon,
   SearchIcon,
   SettingsIcon,
   SidebarIcon,
+  SplitViewIcon,
+  TerminalIcon,
   ThemeModeIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+  ZoomResetIcon,
 } from "./components/Icons";
 import { JumpPopover } from "./components/JumpPopover";
 import { SettingsDrawer } from "./components/SettingsDrawer";
@@ -395,8 +404,20 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [themeSettings, setThemeSettings] = useState<UserThemeSettings>(() => loadThemeSettings());
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getSystemPrefersDark());
   const [pendingCloseTabId, setPendingCloseTabId] = useState<string | null>(null);
+  const [focusMode, setFocusMode] = useState(false);
+  const [splitTabId, setSplitTabId] = useState<string | null>(null);
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [draggingSplit, setDraggingSplit] = useState(false);
+  const [activePane, setActivePane] = useState<"primary" | "secondary">("primary");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteMode, setPaletteMode] = useState<PaletteMode>("commands");
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 859px)").matches : false
+  );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const tabPanelsRef = useRef<HTMLDivElement>(null);
+  const sidebarBeforeFocusRef = useRef(true);
   const editorRefs = useRef<Record<string, EditorSaveHandle | null>>({});
   const tabularRefs = useRef<Record<string, TabularViewerHandle | null>>({});
   const pdfRefs = useRef<Record<string, PdfViewerHandle | null>>({});
@@ -428,9 +449,54 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const autoSavingTabsRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
 
+  const focusModeRef = useRef(focusMode);
+  const splitTabIdRef = useRef<string | null>(splitTabId);
+  const paletteOpenRef = useRef(paletteOpen);
+  const settingsOpenRef = useRef(settingsOpen);
+  const aiOpenRef = useRef(aiOpen);
+  const jumpOpenRef = useRef(jumpOpen);
+  const isCompactViewportRef = useRef(isCompactViewport);
+
   useEffect(() => {
     showSearchRef.current = showSearch;
   }, [showSearch]);
+  useEffect(() => {
+    focusModeRef.current = focusMode;
+  }, [focusMode]);
+  useEffect(() => {
+    splitTabIdRef.current = splitTabId;
+  }, [splitTabId]);
+  useEffect(() => {
+    paletteOpenRef.current = paletteOpen;
+  }, [paletteOpen]);
+  useEffect(() => {
+    settingsOpenRef.current = settingsOpen;
+  }, [settingsOpen]);
+  useEffect(() => {
+    aiOpenRef.current = aiOpen;
+  }, [aiOpen]);
+  useEffect(() => {
+    jumpOpenRef.current = jumpOpen;
+  }, [jumpOpen]);
+  useEffect(() => {
+    isCompactViewportRef.current = isCompactViewport;
+  }, [isCompactViewport]);
+
+  // Responsive viewport detection: below 860px auto-collapse sidebar into overlay drawer.
+  useEffect(() => {
+    const mq = window.matchMedia?.("(max-width: 859px)");
+    if (!mq) return;
+    const sync = (matches: boolean) => {
+      setIsCompactViewport(matches);
+      if (matches) {
+        setSidebarOpen(false);
+      }
+    };
+    sync(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => sync(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   // Finder can deliver a whole batch before the next React commit. Publish
   // reservations, removals and activation synchronously, including Welcome.
@@ -454,6 +520,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
   const currentTabId = effectiveActiveTab.id;
   const activeDoc = effectiveActiveTab.doc;
+  const effectiveSplitTab = useMemo(() => {
+    if (!splitTabId || splitTabId === currentTabId) return null;
+    return tabs.find((t) => t.id === splitTabId) ?? null;
+  }, [splitTabId, currentTabId, tabs]);
+  const isSplitActive = Boolean(effectiveSplitTab);
 
   useLayoutEffect(() => {
     document.querySelector(".doc-tab.is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -804,8 +875,17 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       const remaining = tabsRef.current.filter((t) => t.id !== tabId);
       if (!remaining.length) remaining.push(createWelcomeTab());
       setTabs(() => remaining);
+      if (splitTabIdRef.current === tabId) {
+        setSplitTabId(null);
+        setActivePane("primary");
+      }
       if (activeTabIdRef.current === tabId) {
-        setActiveTabId(remaining[Math.min(index, remaining.length - 1)].id);
+        const nextActive = remaining[Math.min(index, remaining.length - 1)];
+        setActiveTabId(nextActive.id);
+        if (splitTabIdRef.current === nextActive.id) {
+          setSplitTabId(null);
+          setActivePane("primary");
+        }
       }
       setPendingCloseTabId(null);
       setJumpOpen(false);
@@ -961,7 +1041,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   );
 
   // Debounced autosave (~900ms) for editable text documents (Markdown & DOCX).
-  // Never runs in capture mode and never touches files when no edit occurred.
+  // Respects the Autosave toggle in Settings, never runs in capture mode, and never touches untouched files.
   useEffect(() => {
     if (captureMode) return;
     const timers = autosaveTimersRef.current;
@@ -970,7 +1050,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       const supportsAutosave =
         tab.doc?.initial.kind === "markdown" || tab.doc?.initial.kind === "docx";
       const shouldSchedule =
-        supportsAutosave && tab.editMode && tab.isDirty && tab.editVersion > 0;
+        themeSettings.autosaveEnabled &&
+        supportsAutosave &&
+        tab.editMode &&
+        tab.isDirty &&
+        tab.editVersion > 0;
 
       if (!shouldSchedule) {
         if (timers[tab.id]) {
@@ -989,7 +1073,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         void handleSave(false, tabId, { silent: true });
       }, AUTOSAVE_DELAY_MS);
     }
-  }, [tabs, captureMode, handleSave]);
+  }, [tabs, captureMode, themeSettings.autosaveEnabled, handleSave]);
 
   useEffect(() => {
     const timers = autosaveTimersRef.current;
@@ -1232,6 +1316,73 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     }
   }, []);
 
+  const toggleSplitView = useCallback(() => {
+    if (splitTabIdRef.current) {
+      setSplitTabId(null);
+      setActivePane("primary");
+      return;
+    }
+    const list = tabsRef.current;
+    const primaryId = activeTabIdRef.current;
+    const other = list.find((t) => t.id !== primaryId);
+    if (other) {
+      setSplitTabId(other.id);
+      setActivePane("primary");
+    } else {
+      const next = createWelcomeTab();
+      setTabs((prev) => [...prev, next]);
+      setSplitTabId(next.id);
+      setActivePane("secondary");
+    }
+    setSplitRatio(0.5);
+  }, [setTabs]);
+
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      if (!prev) {
+        sidebarBeforeFocusRef.current = sidebarOpen;
+        setSettingsOpen(false);
+        setAiOpen(false);
+        setJumpOpen(false);
+        setShowSearch(false);
+        setSidebarOpen(false);
+        return true;
+      }
+      if (!isCompactViewportRef.current) {
+        setSidebarOpen(sidebarBeforeFocusRef.current);
+      }
+      return false;
+    });
+  }, [sidebarOpen]);
+
+  const openPalette = useCallback((mode: PaletteMode) => {
+    setSettingsOpen(false);
+    setAiOpen(false);
+    setJumpOpen(false);
+    setPaletteMode(mode);
+    setPaletteOpen(true);
+  }, []);
+
+  const handleSplitPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDraggingSplit(true);
+  };
+
+  const handleSplitPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingSplit) return;
+    const rect = tabPanelsRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const next = (e.clientX - rect.left) / rect.width;
+    setSplitRatio(Math.min(0.75, Math.max(0.25, next)));
+  };
+
+  const handleSplitPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingSplit) return;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    setDraggingSplit(false);
+  };
+
   // Keep the native listeners installed while React state changes.
   const runAction = useEffectEvent((action: string) => {
     if (pendingCloseTabId || (shortcutsOpen && !action.endsWith("shortcuts"))) return;
@@ -1240,6 +1391,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     switch (action) {
       case "new-tab": openWelcomeTab(); break;
       case "open-file": void pickFile(); break;
+      case "command-palette": openPalette("commands"); break;
+      case "quick-switcher": openPalette("switcher"); break;
+      case "toggle-split": toggleSplitView(); break;
+      case "toggle-focus": toggleFocusMode(); break;
       case "save": case "save-as": void handleSave(action === "save-as"); break;
       case "close-tab": requestCloseTab(id); break;
       case "close-window": case "quit": closeWindow(); break;
@@ -1260,19 +1415,26 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         }).catch((err) => setBannerError(formatError(err)));
         break;
       }
-      case "settings": setAiOpen(false); setSettingsOpen(true); break;
+      case "settings": setPaletteOpen(false); setAiOpen(false); setSettingsOpen(true); break;
       case "find": showFind(); break;
       case "find-next": case "find-previous":
         if (!showSearch || !effectiveActiveTab.searchQuery) showFind();
         else navigateMatch(action === "find-previous");
         break;
       case "toggle-edit": toggleEdit(); break;
-      case "toggle-sidebar": setSidebarOpen((v) => !v); break;
+      case "toggle-sidebar":
+        if (focusModeRef.current) {
+          setFocusMode(false);
+          setSidebarOpen(true);
+        } else {
+          setSidebarOpen((v) => !v);
+        }
+        break;
       case "zoom-in": handleZoom("in"); break;
       case "zoom-out": handleZoom("out"); break;
       case "actual-size": handleZoom("reset"); break;
       case "appearance": cycleTheme(); break;
-      case "shortcuts": case "help-shortcuts": setShortcutsOpen((v) => !v); break;
+      case "shortcuts": case "help-shortcuts": setPaletteOpen(false); setShortcutsOpen((v) => !v); break;
       case "previous-tab": case "next-tab": {
         const index = list.findIndex((t) => t.id === id);
         const step = action === "next-tab" ? 1 : -1;
@@ -1458,10 +1620,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       const active =
         tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? tabsRef.current[0];
 
-      // Allow modals to handle Escape themselves via capture listeners.
-      if (pendingCloseTabId || shortcutsOpen) return;
+      // Allow modals/palettes to handle Escape themselves via capture listeners.
+      if (pendingCloseTabId || shortcutsOpen || paletteOpenRef.current) return;
 
-      if (mod && !e.altKey) {
+      if (mod) {
         const action = shortcutAction(e, { editable });
         if (action) {
           e.preventDefault();
@@ -1482,9 +1644,6 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       if (mod && e.altKey && key === "g" && active?.doc) {
         e.preventDefault();
         setJumpOpen((v) => !v);
-      } else if (mod && e.key === "\\") {
-        e.preventDefault();
-        toggleFormatSidebar();
       } else if (mod && key === "j") {
         e.preventDefault();
         setSettingsOpen(false);
@@ -1493,11 +1652,19 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         e.preventDefault();
         setShortcutsOpen((v) => !v);
       } else if (e.key === "Escape") {
+        const hadOverlay =
+          showSearchRef.current ||
+          jumpOpenRef.current ||
+          settingsOpenRef.current ||
+          aiOpenRef.current;
         const wasSearchOpen = showSearchRef.current;
         dismissFind(wasSearchOpen);
         setJumpOpen(false);
         setSettingsOpen(false);
         setAiOpen(false);
+        if (!hadOverlay && focusModeRef.current) {
+          toggleFocusMode();
+        }
       } else if (
         (e.key === "Home" || e.key === "End") &&
         !mod &&
@@ -1555,7 +1722,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     shortcutsOpen,
     dismissFind,
     setActiveTabId,
-    toggleFormatSidebar,
+    toggleFocusMode,
   ]);
 
   const headings = activeDoc?.metadata.headings ?? [];
@@ -1679,15 +1846,269 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             ? "Saved"
             : null;
 
+  const dismissOverlaySidebar = () => {
+    if (isCompactViewport) setSidebarOpen(false);
+  };
+
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    const tabItems: PaletteItem[] = tabs.map((tab) => {
+      const title = tabDisplayTitle(tab);
+      const badge = tabBadgeKind(tab);
+      const hint = tab.path ? splitDisplayPath(tab.path).dir : "Welcome tab";
+      return {
+        id: `tab:${tab.id}`,
+        group: "Open Tabs",
+        label: title,
+        hint,
+        keywords: tab.path ?? "welcome home new tab",
+        active: tab.id === currentTabId,
+        icon:
+          badge === "HOME" ? (
+            <HomeTabIcon size={13} />
+          ) : (
+            <KindBadge kind={badge} compact />
+          ),
+        onSelect: () => {
+          if (tab.id === splitTabIdRef.current) {
+            setActivePane("secondary");
+          } else {
+            setActiveTabId(tab.id);
+            setActivePane("primary");
+          }
+        },
+      };
+    });
+
+    const openPaths = new Set(tabs.map((t) => t.path).filter(Boolean));
+    const recentItems: PaletteItem[] = recentFiles.map((filePath) => {
+      const { name, dir } = splitDisplayPath(filePath);
+      return {
+        id: `recent:${filePath}`,
+        group: "Recent Files",
+        label: name,
+        hint: dir,
+        keywords: filePath,
+        active: openPaths.has(filePath),
+        icon: <KindBadge kind={fileBadgeFromPath(filePath)} compact />,
+        onSelect: () => {
+          void loadPath(filePath);
+        },
+      };
+    });
+
+    if (paletteMode === "switcher") {
+      const sampleItems: PaletteItem[] = sampleFiles.map((sample) => ({
+        id: `sample:${sample.path}`,
+        group: "Sample Files",
+        label: sample.name,
+        hint: formatBytes(sample.sizeBytes),
+        keywords: `${sample.kind} ${sample.name} sample`,
+        active: openPaths.has(sample.path),
+        icon: <KindBadge kind={fileBadgeFromDocKind(sample.kind, sample.name)} compact />,
+        onSelect: () => {
+          void loadPath(sample.path);
+        },
+      }));
+      return [...tabItems, ...recentItems, ...sampleItems];
+    }
+
+    const actions: PaletteItem[] = [
+      {
+        id: "act:open-file",
+        group: "Actions",
+        label: "Open File...",
+        keywords: "browse disk pick document",
+        shortcut: ["Cmd", "O"],
+        icon: <FolderOpenIcon size={14} />,
+        onSelect: () => void pickFile(),
+      },
+      {
+        id: "act:new-tab",
+        group: "Actions",
+        label: "New Welcome Tab",
+        keywords: "create tab home",
+        shortcut: ["Cmd", "T"],
+        icon: <PlusIcon size={14} />,
+        onSelect: () => openWelcomeTab(),
+      },
+      {
+        id: "act:toggle-split",
+        group: "Actions",
+        label: isSplitActive ? "Close Split View" : "Toggle Split View",
+        keywords: "side by side dual compare pane",
+        shortcut: ["Cmd", "\\"],
+        icon: <SplitViewIcon size={14} />,
+        onSelect: () => toggleSplitView(),
+      },
+      {
+        id: "act:toggle-focus",
+        group: "Actions",
+        label: focusMode ? "Exit Focus Mode" : "Toggle Focus / Zen Mode",
+        keywords: "zen distraction free hide chrome fullscreen",
+        shortcut: ["Cmd", "Opt", "F"],
+        icon: <FocusModeIcon size={14} />,
+        onSelect: () => toggleFocusMode(),
+      },
+      {
+        id: "act:toggle-edit",
+        group: "Actions",
+        label: effectiveActiveTab.editMode ? "Exit Edit Mode" : "Toggle Edit Mode",
+        keywords: "write read done editor",
+        shortcut: ["Cmd", "E"],
+        icon: <EditIcon size={14} />,
+        onSelect: () => toggleEdit(),
+      },
+      {
+        id: "act:toggle-sidebar",
+        group: "Actions",
+        label: sidebarOpen ? "Hide Sidebar" : "Show Sidebar",
+        keywords: "outline navigation recents panel",
+        shortcut: ["Cmd", "Ctrl", "S"],
+        icon: <SidebarIcon size={14} />,
+        onSelect: () => runAction("toggle-sidebar"),
+      },
+      {
+        id: "act:toggle-appearance",
+        group: "Actions",
+        label: `Toggle Appearance (${themeModeLabel(themeSettings.themeMode)})`,
+        keywords: "theme light dark system mode",
+        shortcut: ["Cmd", "Shift", "D"],
+        icon: <ThemeModeIcon mode={themeSettings.themeMode} size={14} />,
+        onSelect: () => cycleTheme(),
+      },
+      {
+        id: "act:find",
+        group: "Actions",
+        label: "Find in Document",
+        keywords: "search text highlight",
+        shortcut: ["Cmd", "F"],
+        icon: <SearchIcon size={14} />,
+        onSelect: () => showFind(),
+      },
+      {
+        id: "act:zoom-in",
+        group: "Actions",
+        label: "Zoom In",
+        keywords: "scale larger",
+        shortcut: ["Cmd", "+"],
+        icon: <ZoomInIcon size={14} />,
+        onSelect: () => handleZoom("in"),
+      },
+      {
+        id: "act:zoom-out",
+        group: "Actions",
+        label: "Zoom Out",
+        keywords: "scale smaller",
+        shortcut: ["Cmd", "-"],
+        icon: <ZoomOutIcon size={14} />,
+        onSelect: () => handleZoom("out"),
+      },
+      {
+        id: "act:zoom-reset",
+        group: "Actions",
+        label: "Reset Zoom",
+        keywords: "actual size 100%",
+        shortcut: ["Cmd", "0"],
+        icon: <ZoomResetIcon size={14} />,
+        onSelect: () => handleZoom("reset"),
+      },
+      {
+        id: "act:settings",
+        group: "Actions",
+        label: "Settings",
+        keywords: "preferences theme autosave guides font",
+        shortcut: ["Cmd", ","],
+        icon: <SettingsIcon size={14} />,
+        onSelect: () => {
+          setAiOpen(false);
+          setSettingsOpen(true);
+        },
+      },
+      {
+        id: "act:shortcuts",
+        group: "Actions",
+        label: "Keyboard Shortcuts",
+        keywords: "help keys hotkeys",
+        shortcut: ["Cmd", "/"],
+        icon: <KeyboardIcon size={14} />,
+        onSelect: () => setShortcutsOpen(true),
+      },
+      {
+        id: "act:ai",
+        group: "Actions",
+        label: "Toggle AI Assistant (BYOK)",
+        keywords: "summarize prompt ollama openai",
+        shortcut: ["Cmd", "J"],
+        icon: <TerminalIcon size={14} />,
+        onSelect: () => {
+          setSettingsOpen(false);
+          setAiOpen((v) => !v);
+        },
+      },
+      {
+        id: "act:print",
+        group: "Actions",
+        label: "Print / Save as PDF...",
+        keywords: "export pdf print",
+        shortcut: ["Cmd", "Shift", "P"],
+        icon: <PrinterIcon size={14} />,
+        onSelect: () => {
+          if (activeDoc) void Promise.resolve(window.print()).catch((err) => setBannerError(formatError(err)));
+        },
+      },
+    ];
+
+    if (docKind === "pdf" || docKind === "pptx") {
+      actions.push({
+        id: "act:toggle-thumbs",
+        group: "Actions",
+        label: docKind === "pdf" ? "Toggle PDF Thumbnails" : "Toggle Slide Thumbnails",
+        keywords: "pages slides sidebar thumbnails",
+        icon: <SidebarIcon size={14} />,
+        onSelect: () => toggleFormatSidebar(),
+      });
+    }
+
+    return [...actions, ...tabItems, ...recentItems];
+  }, [
+    tabs,
+    currentTabId,
+    recentFiles,
+    sampleFiles,
+    paletteMode,
+    isSplitActive,
+    focusMode,
+    effectiveActiveTab.editMode,
+    sidebarOpen,
+    themeSettings.themeMode,
+    activeDoc,
+    docKind,
+    setActiveTabId,
+    loadPath,
+    pickFile,
+    openWelcomeTab,
+    toggleSplitView,
+    toggleFocusMode,
+    cycleTheme,
+    handleZoom,
+    toggleFormatSidebar,
+  ]);
+
+  const effectiveSidebarOpen = sidebarOpen && !focusMode;
+
   return (
     <div
-      className={`window-frame ${sidebarOpen ? "" : "sidebar-collapsed"} ${showTabStrip ? "has-tab-strip" : ""} ${isDragging ? "is-dragging" : ""}`}
+      className={`window-frame ${effectiveSidebarOpen && !isCompactViewport ? "" : "sidebar-collapsed"} ${showTabStrip && !focusMode ? "has-tab-strip" : ""} ${isDragging ? "is-dragging" : ""} ${focusMode ? "is-focus-mode" : ""} ${themeSettings.compactToolbar ? "is-compact-toolbar" : ""} ${themeSettings.readingGuides ? "has-reading-guides" : ""} ${isCompactViewport ? "is-compact-viewport" : ""}`}
       onDragEnter={handleHtmlDragEnter}
       onDragOver={handleHtmlDragOver}
       onDragLeave={handleHtmlDragLeave}
       onDrop={handleHtmlDrop}
     >
-      <SplitSidebar open={sidebarOpen}>
+      <SplitSidebar
+        open={effectiveSidebarOpen}
+        overlay={isCompactViewport}
+        onDismiss={() => setSidebarOpen(false)}
+      >
         {(docKind === "markdown" || docKind === "docx") && (
           <div className="sidebar-group">
             <div className="sidebar-section-label">Outline</div>
@@ -1702,6 +2123,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   onClick={(e) => {
                     e.preventDefault();
                     handleSelectHeading(h.id);
+                    dismissOverlaySidebar();
                   }}
                 >
                   <span className="sidebar-item-label">{h.text}</span>
@@ -1737,7 +2159,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       role="option"
                       aria-selected={isCurrent}
                       className={`sidebar-item ${isCurrent ? "active" : ""}`}
-                      onClick={() => pdfRefs.current[currentTabId]?.jumpToPage(p)}
+                      onClick={() => {
+                        pdfRefs.current[currentTabId]?.jumpToPage(p);
+                        dismissOverlaySidebar();
+                      }}
                     >
                       <span className="sidebar-num-badge">{p}</span>
                       <span className="sidebar-item-label">Page {p}</span>
@@ -1762,9 +2187,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 key={s.index}
                 type="button"
                 className={`sidebar-item ${s.index === effectiveActiveTab.activeSheetIndex ? "active" : ""}`}
-                onClick={() =>
-                  updateTab(currentTabId, (t) => ({ ...t, activeSheetIndex: s.index }))
-                }
+                onClick={() => {
+                  updateTab(currentTabId, (t) => ({ ...t, activeSheetIndex: s.index }));
+                  dismissOverlaySidebar();
+                }}
               >
                 <span className="sidebar-item-label">
                   {s.name}
@@ -1801,7 +2227,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       role="option"
                       aria-selected={isCurrent}
                       className={`sidebar-item ${isCurrent ? "active" : ""}`}
-                      onClick={() => pptxRefs.current[currentTabId]?.jumpToSlide(idx + 1)}
+                      onClick={() => {
+                        pptxRefs.current[currentTabId]?.jumpToSlide(idx + 1);
+                        dismissOverlaySidebar();
+                      }}
                     >
                       <span className="sidebar-num-badge">{idx + 1}</span>
                       <span className="sidebar-item-label">{title}</span>
@@ -1871,7 +2300,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       type="button"
                       className={`sidebar-item sidebar-recent-item ${isOpenHere ? "active" : ""}`}
                       aria-current={isOpenHere ? "page" : undefined}
-                      onClick={() => void loadPath(filePath)}
+                      onClick={() => {
+                        void loadPath(filePath);
+                        dismissOverlaySidebar();
+                      }}
                       title={filePath}
                     >
                       <KindBadge kind={fileBadgeFromPath(filePath)} compact />
@@ -1888,11 +2320,24 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       </SplitSidebar>
 
       <section className={`content-column ${isDocScrolled ? "scrolled" : ""}`}>
-        <div className="top-chrome">
+        {focusMode && (
+          <div className="focus-exit-wrap">
+            <button
+              type="button"
+              className="focus-exit-pill"
+              onClick={toggleFocusMode}
+              title="Exit Focus Mode (Esc or Cmd+Option+F)"
+            >
+              <FocusModeIcon size={13} />
+              <span>Exit Focus</span>
+            </button>
+          </div>
+        )}
+        <div className="top-chrome" aria-hidden={focusMode} inert={focusMode}>
           <header className="toolbar" data-tauri-drag-region>
             <div className="toolbar-zone toolbar-left" data-tauri-drag-region>
               <button
-                className={`toolbar-icon-btn ${sidebarOpen ? "is-active" : ""}`}
+                className={`toolbar-icon-btn ${effectiveSidebarOpen ? "is-active" : ""}`}
                 type="button"
                 onClick={() => setSidebarOpen((v) => !v)}
                 aria-label="Toggle Sidebar"
@@ -1904,10 +2349,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 className="mac-btn toolbar-open-btn"
                 type="button"
                 onClick={() => void pickFile()}
+                aria-label="Open File"
                 title="Open File (Cmd+O)"
               >
                 <FolderOpenIcon size={15} />
-                <span>Open</span>
+                <span className="toolbar-btn-label">Open</span>
               </button>
             </div>
 
@@ -1956,6 +2402,16 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             </div>
 
             <div className="toolbar-zone toolbar-right" data-tauri-drag-region>
+              <button
+                className={`toolbar-icon-btn ${isSplitActive ? "is-active" : ""}`}
+                type="button"
+                onClick={toggleSplitView}
+                aria-label="Toggle Split View"
+                aria-pressed={isSplitActive}
+                title="Toggle Split View (Cmd+\)"
+              >
+                <SplitViewIcon size={15} />
+              </button>
               {activeDoc && (
                 <button
                   className={`toolbar-icon-btn ${showSearch ? "is-active" : ""}`}
@@ -1972,10 +2428,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   className={`mac-btn toolbar-pill-btn ${effectiveActiveTab.editMode ? "is-editing-quiet" : ""}`}
                   type="button"
                   onClick={toggleEdit}
+                  aria-label={effectiveActiveTab.editMode ? "Done editing" : "Edit document"}
                   title={effectiveActiveTab.editMode ? "Done (Cmd+E)" : "Edit Document (Cmd+E)"}
                 >
                   {effectiveActiveTab.editMode ? <CheckIcon size={14} /> : <EditIcon size={14} />}
-                  <span>{effectiveActiveTab.editMode ? "Done" : "Edit"}</span>
+                  <span className="toolbar-btn-label">{effectiveActiveTab.editMode ? "Done" : "Edit"}</span>
                 </button>
               )}
               <button
@@ -2007,6 +2464,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               <div className="tab-strip-scroll" role="tablist">
                 {tabs.map((tab, idx) => {
                   const isActive = tab.id === currentTabId;
+                  const isSecondary = tab.id === effectiveSplitTab?.id;
                   const badge = tabBadgeKind(tab);
                   const title = tabDisplayTitle(tab);
                   return (
@@ -2016,8 +2474,15 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       aria-selected={isActive}
                       tabIndex={isActive ? 0 : -1}
                       draggable
-                      className={`doc-tab ${isActive ? "is-active" : ""} ${draggedTabId === tab.id ? "is-dragging" : ""} ${dropTargetTab?.id === tab.id ? `drop-${dropTargetTab.side}` : ""}`}
-                      onClick={() => setActiveTabId(tab.id)}
+                      className={`doc-tab ${isActive ? "is-active" : ""} ${isSecondary ? "is-split-pinned" : ""} ${draggedTabId === tab.id ? "is-dragging" : ""} ${dropTargetTab?.id === tab.id ? `drop-${dropTargetTab.side}` : ""}`}
+                      onClick={() => {
+                        if (isSecondary) {
+                          setActivePane("secondary");
+                        } else {
+                          setActiveTabId(tab.id);
+                          setActivePane("primary");
+                        }
+                      }}
                       onDragStart={(e) => {
                         draggingTabIdRef.current = tab.id;
                         setDraggedTabId(tab.id);
@@ -2230,9 +2695,54 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
         {toast && <div className="toast-banner" role="status">{toast}</div>}
 
-        <div className="tab-panels">
+        <div
+          ref={tabPanelsRef}
+          className={`tab-panels ${isSplitActive ? "is-split" : ""} ${draggingSplit ? "is-dragging-split" : ""}`}
+          style={
+            isSplitActive
+              ? {
+                  gridTemplateColumns: `minmax(0, ${splitRatio}fr) 1px minmax(0, ${1 - splitRatio}fr)`,
+                }
+              : undefined
+          }
+        >
+          {isSplitActive && (
+            <div
+              className={`pane-divider split-workspace-divider ${draggingSplit ? "is-dragging" : ""}`}
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label="Resize split view"
+              aria-valuemin={25}
+              aria-valuemax={75}
+              aria-valuenow={Math.round(splitRatio * 100)}
+              title="Drag to resize, double-click to reset 50/50"
+              style={{ gridColumn: 2 }}
+              onDoubleClick={() => setSplitRatio(0.5)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setSplitRatio((r) => Math.max(0.25, r - 0.03));
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  setSplitRatio((r) => Math.min(0.75, r + 0.03));
+                }
+              }}
+              onPointerDown={handleSplitPointerDown}
+              onPointerMove={handleSplitPointerMove}
+              onPointerUp={handleSplitPointerUp}
+              onPointerCancel={handleSplitPointerUp}
+            />
+          )}
           {tabs.map((tab) => {
-            const isActive = tab.id === currentTabId;
+            const isPrimary = tab.id === currentTabId;
+            const isSecondary = isSplitActive && tab.id === effectiveSplitTab?.id;
+            const isVisible = isPrimary || isSecondary;
+            const isActive = isPrimary;
+            const isPaneFocused = isSplitActive
+              ? (isPrimary && activePane === "primary") ||
+                (isSecondary && activePane === "secondary")
+              : isPrimary;
             const doc = tab.doc;
             const isLockedPane =
               doc?.initial.kind === "tabular" ||
@@ -2248,9 +2758,19 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   scrollRefs.current[tab.id] = el;
                 }}
                 tabIndex={-1}
-                className={`content-scroll tab-panel ${isLockedPane ? "is-locked-pane" : ""} ${isActive ? "is-active" : "is-hidden"}`}
-                aria-hidden={!isActive}
+                className={`content-scroll tab-panel ${isLockedPane ? "is-locked-pane" : ""} ${isVisible ? "is-active" : "is-hidden"} ${isSecondary ? "is-split-secondary" : ""} ${isPrimary && isSplitActive ? "is-split-primary" : ""} ${isPaneFocused && isSplitActive ? "is-pane-focused" : ""}`}
+                style={
+                  isSplitActive && isVisible
+                    ? { gridColumn: isPrimary ? 1 : 3 }
+                    : undefined
+                }
+                aria-hidden={!isVisible}
                 inert={saving}
+                onMouseDown={() => {
+                  if (!isSplitActive) return;
+                  if (isSecondary) setActivePane("secondary");
+                  else if (isPrimary) setActivePane("primary");
+                }}
                 onScroll={(e) => {
                   const nextScrolled = e.currentTarget.scrollTop > 4;
                   if (tab.scrolled !== nextScrolled) {
@@ -2264,6 +2784,44 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   }
                 }}
               >
+                {isSecondary && (
+                  <div className="split-pane-header">
+                    <span className="split-pane-label">
+                      <KindBadge kind={tabBadgeKind(tab)} compact />
+                      <span className="split-pane-title">{tabDisplayTitle(tab)}</span>
+                    </span>
+                    <div className="split-pane-actions">
+                      {tabs.length > 2 && (
+                        <select
+                          className="split-pane-select"
+                          aria-label="Choose tab for secondary pane"
+                          value={tab.id}
+                          onChange={(e) => setSplitTabId(e.target.value)}
+                        >
+                          {tabs
+                            .filter((candidate) => candidate.id !== currentTabId)
+                            .map((candidate) => (
+                              <option key={candidate.id} value={candidate.id}>
+                                {tabDisplayTitle(candidate)}
+                              </option>
+                            ))}
+                        </select>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-btn split-pane-close"
+                        onClick={() => {
+                          setSplitTabId(null);
+                          setActivePane("primary");
+                        }}
+                        aria-label="Close split view"
+                        title="Close split view (Cmd+\)"
+                      >
+                        <CloseIcon size={11} />
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {tab.loading && (
                   <section className="state-stage" role="status" aria-live="polite">
                     <div className="doc-loading-card">
@@ -2467,120 +3025,126 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </section>
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "markdown" && tab.editMode && (
-                  <MarkdownEditor
-                    ref={(instance) => {
-                      editorRefs.current[tab.id] = instance;
-                    }}
-                    docId={doc.metadata.docId}
-                    initialMarkdown={doc.initial.rawMarkdown}
-                    initialHtml={doc.initial.html}
-                    onDirtyChange={getDirtyHandler(tab.id)}
-                    onSavedContent={(nextMarkdown, nextHtml) => {
-                      updateTab(tab.id, (t) =>
-                        t.doc && t.doc.initial.kind === "markdown"
-                          ? {
-                              ...t,
-                              doc: {
-                                ...t.doc,
-                                initial: {
-                                  ...t.doc.initial,
-                                  rawMarkdown: nextMarkdown,
-                                  html: nextHtml,
-                                },
-                              },
-                            }
-                          : t
-                      );
-                    }}
-                  />
-                )}
-                {!tab.loading && !tab.error && doc?.initial.kind === "markdown" && !tab.editMode && (
-                  doc.initial.rawMarkdown.length === 0 ? (
-                    <section className="state-stage">
-                      <div className="empty-document">
-                        <div className="empty-doc-icon" aria-hidden="true">
-                          <FileEmptyIcon size={20} />
-                        </div>
-                        <h2>This Markdown file is empty</h2>
-                        <p>Start typing to add content, headings, or notes.</p>
-                        <button type="button" className="ink-pill-btn" onClick={toggleEdit}>
-                          <span>Start Editing</span>
-                          <span className="lime-arrow-badge" aria-hidden="true">
-                            <ArrowRightIcon size={12} />
-                          </span>
-                        </button>
-                      </div>
-                    </section>
-                  ) : <RichHtmlViewer
-                    ref={(instance) => {
-                      richNavRefs.current[tab.id] = instance;
-                    }}
-                    html={doc.initial.html}
-                    variant="markdown"
-                    searchQuery={tab.searchQuery}
-                    zoomPercent={tab.zoomPercent}
-                    articleRefOut={getProseRef(tab.id)}
-                    onMatchStateChange={getMatchHandler(tab.id)}
-                  />
-                )}
-
-                {!tab.loading && !tab.error && doc?.initial.kind === "docx" && tab.editMode && (
-                  <Suspense
-                    fallback={
+                {!tab.loading && !tab.error && doc?.initial.kind === "markdown" && (
+                  <div className={`mode-stage ${tab.editMode ? "is-locked-stage" : ""}`} key={`md-${tab.editMode ? "edit" : "read"}`}>
+                    {tab.editMode ? (
+                      <MarkdownEditor
+                        ref={(instance) => {
+                          editorRefs.current[tab.id] = instance;
+                        }}
+                        docId={doc.metadata.docId}
+                        initialMarkdown={doc.initial.rawMarkdown}
+                        initialHtml={doc.initial.html}
+                        onDirtyChange={getDirtyHandler(tab.id)}
+                        onSavedContent={(nextMarkdown, nextHtml) => {
+                          updateTab(tab.id, (t) =>
+                            t.doc && t.doc.initial.kind === "markdown"
+                              ? {
+                                  ...t,
+                                  doc: {
+                                    ...t.doc,
+                                    initial: {
+                                      ...t.doc.initial,
+                                      rawMarkdown: nextMarkdown,
+                                      html: nextHtml,
+                                    },
+                                  },
+                                }
+                              : t
+                          );
+                        }}
+                      />
+                    ) : doc.initial.rawMarkdown.length === 0 ? (
                       <section className="state-stage">
-                        <div className="doc-loading-card">
-                          <div className="loading-header">
-                            <div className="spinner-ring" aria-hidden="true" />
-                            <div className="loading-copy">
-                              <strong>Loading editor...</strong>
-                              <p>Preparing rich text workspace.</p>
-                            </div>
+                        <div className="empty-document">
+                          <div className="empty-doc-icon" aria-hidden="true">
+                            <FileEmptyIcon size={20} />
                           </div>
+                          <h2>This Markdown file is empty</h2>
+                          <p>Start typing to add content, headings, or notes.</p>
+                          <button type="button" className="ink-pill-btn" onClick={toggleEdit}>
+                            <span>Start Editing</span>
+                            <span className="lime-arrow-badge" aria-hidden="true">
+                              <ArrowRightIcon size={12} />
+                            </span>
+                          </button>
                         </div>
                       </section>
-                    }
-                  >
-                    <TiptapEditor
-                      ref={(instance) => {
-                        editorRefs.current[tab.id] = instance;
-                      }}
-                      docId={doc.metadata.docId}
-                      initialHtml={doc.initial.html}
-                      saveMode="docx"
-                      onDirtyChange={getDirtyHandler(tab.id)}
-                      onSavedHtml={(nextHtml) => {
-                        updateTab(tab.id, (t) =>
-                          t.doc && t.doc.initial.kind === "docx"
-                            ? {
-                                ...t,
-                                doc: {
-                                  ...t.doc,
-                                  initial: {
-                                    ...t.doc.initial,
-                                    html: nextHtml,
-                                  },
-                                },
-                              }
-                            : t
-                        );
-                      }}
-                      onExit={toggleEdit}
-                    />
-                  </Suspense>
+                    ) : (
+                      <RichHtmlViewer
+                        ref={(instance) => {
+                          richNavRefs.current[tab.id] = instance;
+                        }}
+                        html={doc.initial.html}
+                        variant="markdown"
+                        searchQuery={tab.searchQuery}
+                        zoomPercent={tab.zoomPercent}
+                        articleRefOut={getProseRef(tab.id)}
+                        onMatchStateChange={getMatchHandler(tab.id)}
+                      />
+                    )}
+                  </div>
                 )}
-                {!tab.loading && !tab.error && doc?.initial.kind === "docx" && !tab.editMode && (
-                  <RichHtmlViewer
-                    ref={(instance) => {
-                      richNavRefs.current[tab.id] = instance;
-                    }}
-                    html={doc.initial.html}
-                    variant="docx"
-                    searchQuery={tab.searchQuery}
-                    zoomPercent={tab.zoomPercent}
-                    articleRefOut={getProseRef(tab.id)}
-                    onMatchStateChange={getMatchHandler(tab.id)}
-                  />
+
+                {!tab.loading && !tab.error && doc?.initial.kind === "docx" && (
+                  <div className={`mode-stage ${tab.editMode ? "is-locked-stage" : ""}`} key={`docx-${tab.editMode ? "edit" : "read"}`}>
+                    {tab.editMode ? (
+                      <Suspense
+                        fallback={
+                          <section className="state-stage">
+                            <div className="doc-loading-card">
+                              <div className="loading-header">
+                                <div className="spinner-ring" aria-hidden="true" />
+                                <div className="loading-copy">
+                                  <strong>Loading editor...</strong>
+                                  <p>Preparing rich text workspace.</p>
+                                </div>
+                              </div>
+                            </div>
+                          </section>
+                        }
+                      >
+                        <TiptapEditor
+                          ref={(instance) => {
+                            editorRefs.current[tab.id] = instance;
+                          }}
+                          docId={doc.metadata.docId}
+                          initialHtml={doc.initial.html}
+                          saveMode="docx"
+                          onDirtyChange={getDirtyHandler(tab.id)}
+                          onSavedHtml={(nextHtml) => {
+                            updateTab(tab.id, (t) =>
+                              t.doc && t.doc.initial.kind === "docx"
+                                ? {
+                                    ...t,
+                                    doc: {
+                                      ...t.doc,
+                                      initial: {
+                                        ...t.doc.initial,
+                                        html: nextHtml,
+                                      },
+                                    },
+                                  }
+                                : t
+                            );
+                          }}
+                          onExit={toggleEdit}
+                        />
+                      </Suspense>
+                    ) : (
+                      <RichHtmlViewer
+                        ref={(instance) => {
+                          richNavRefs.current[tab.id] = instance;
+                        }}
+                        html={doc.initial.html}
+                        variant="docx"
+                        searchQuery={tab.searchQuery}
+                        zoomPercent={tab.zoomPercent}
+                        articleRefOut={getProseRef(tab.id)}
+                        onMatchStateChange={getMatchHandler(tab.id)}
+                      />
+                    )}
+                  </div>
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "tabular" && (
@@ -2689,6 +3253,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         <SettingsDrawer
           open={settingsOpen}
           settings={themeSettings}
+          focusMode={focusMode}
+          onToggleFocusMode={toggleFocusMode}
           onChange={setThemeSettings}
           onClose={() => setSettingsOpen(false)}
           onCopyStyledHtml={handleCopyStyledHtml}
@@ -2706,6 +3272,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           getContextText={getContextText}
         />
       </section>
+
+      <CommandPalette
+        open={paletteOpen}
+        mode={paletteMode}
+        items={paletteItems}
+        onClose={() => setPaletteOpen(false)}
+        onSwitchMode={setPaletteMode}
+      />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 

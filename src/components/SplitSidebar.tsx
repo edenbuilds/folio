@@ -22,7 +22,7 @@ function useDampedSpring(target: number, disabled: boolean) {
       return;
     }
 
-    const omega = (2 * Math.PI) / 0.28;
+    const omega = (2 * Math.PI) / 0.25;
     const k = omega * omega;
     const d = 2 * omega;
     let last = performance.now();
@@ -74,10 +74,12 @@ function useDampedSpring(target: number, disabled: boolean) {
 
 interface Props {
   open: boolean;
+  overlay?: boolean;
+  onDismiss?: () => void;
   children: React.ReactNode;
 }
 
-export function SplitSidebar({ open, children }: Props) {
+export function SplitSidebar({ open, overlay = false, onDismiss, children }: Props) {
   const [savedWidth, setSavedWidth] = useState(DEFAULT_W);
   const [dragging, setDragging] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -92,10 +94,14 @@ export function SplitSidebar({ open, children }: Props) {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  const targetWidth = open ? savedWidth : 0;
-  const { value: width, snapImmediate } = useDampedSpring(targetWidth, dragging || reducedMotion);
+  const targetWidth = overlay ? savedWidth : open ? savedWidth : 0;
+  const { value: width, snapImmediate } = useDampedSpring(
+    targetWidth,
+    overlay || dragging || reducedMotion
+  );
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (overlay) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     grabOffsetRef.current = e.clientX - width;
     historyRef.current = [{ x: e.clientX, t: performance.now() }];
@@ -103,7 +109,7 @@ export function SplitSidebar({ open, children }: Props) {
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    if (!dragging || overlay) return;
     const now = performance.now();
     historyRef.current.push({ x: e.clientX, t: now });
     if (historyRef.current.length > 6) historyRef.current.shift();
@@ -115,9 +121,8 @@ export function SplitSidebar({ open, children }: Props) {
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    if (!dragging || overlay) return;
     e.currentTarget.releasePointerCapture(e.pointerId);
-    // Compute release velocity (px/s) for smooth velocity handoff into the spring.
     const hist = historyRef.current;
     let velocity = 0;
     if (hist.length >= 2) {
@@ -134,32 +139,63 @@ export function SplitSidebar({ open, children }: Props) {
     setSavedWidth(Math.min(MAX_W, Math.max(MIN_W, width)));
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (overlay) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      setSavedWidth((w) => Math.max(MIN_W, w - 12));
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      setSavedWidth((w) => Math.min(MAX_W, w + 12));
+    }
+  };
+
+  const effectiveWidth = overlay ? Math.min(savedWidth, 280) : width;
+  const visible = overlay ? open : open || width > 2;
+
   return (
-    <aside
-      className="sidebar"
-      style={{ width, opacity: open || width > 2 ? 1 : 0 }}
-      aria-hidden={!open}
-      aria-label="Document sidebar"
-    >
-      <div className="sidebar-top-spacer" data-tauri-drag-region />
-      <div className="sidebar-scroll" style={{ width: savedWidth }}>
-        {children}
-      </div>
-      {open && (
+    <>
+      {overlay && (
         <div
-          className="sidebar-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          aria-valuemin={MIN_W}
-          aria-valuemax={MAX_W}
-          aria-valuenow={Math.round(Math.min(MAX_W, Math.max(MIN_W, width)))}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          className={`sidebar-scrim ${open ? "is-open" : ""}`}
+          aria-hidden="true"
+          onClick={onDismiss}
         />
       )}
-    </aside>
+      <aside
+        className={`sidebar ${overlay ? "is-overlay" : ""} ${open ? "is-open" : "is-closed"} ${dragging ? "is-resizing" : ""}`}
+        style={
+          overlay
+            ? { width: effectiveWidth }
+            : { width: effectiveWidth, opacity: visible ? 1 : 0 }
+        }
+        aria-hidden={!open}
+        inert={!open}
+        aria-label="Document sidebar"
+      >
+        <div className="sidebar-top-spacer" data-tauri-drag-region />
+        <div className="sidebar-scroll" style={{ width: overlay ? effectiveWidth : savedWidth }}>
+          {children}
+        </div>
+        {open && !overlay && (
+          <div
+            className={`sidebar-resizer ${dragging ? "is-dragging" : ""}`}
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            aria-valuemin={MIN_W}
+            aria-valuemax={MAX_W}
+            aria-valuenow={Math.round(Math.min(MAX_W, Math.max(MIN_W, width)))}
+            onDoubleClick={() => setSavedWidth(DEFAULT_W)}
+            onKeyDown={handleKeyDown}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+          />
+        )}
+      </aside>
+    </>
   );
 }

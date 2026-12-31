@@ -61,6 +61,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
     let file_menu = SubmenuBuilder::new(app, "File")
         .item(&action("new-tab", "New Tab", "Cmd+T")?)
         .item(&action("open-file", "Open...", "Cmd+O")?)
+        .item(&action("quick-switcher", "Quick Switcher...", "Cmd+P")?)
         .separator()
         .item(&action("save", "Save", "Cmd+S")?)
         .item(&action("save-as", "Save As...", "Cmd+Shift+S")?)
@@ -69,7 +70,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&action("close-tab", "Close Tab", "Cmd+W")?)
         .item(&action("close-window", "Close Window", "Cmd+Shift+W")?)
         .separator()
-        .item(&action("print", "Print...", "Cmd+P")?)
+        .item(&action("print", "Print...", "Cmd+Shift+P")?)
         .build()?;
 
     let edit_menu = SubmenuBuilder::new(app, "Edit")
@@ -89,7 +90,11 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .build()?;
 
     let view_menu = SubmenuBuilder::new(app, "View")
+        .item(&action("command-palette", "Command Palette...", "Cmd+K")?)
+        .separator()
         .item(&action("toggle-sidebar", "Toggle Sidebar", "Cmd+Ctrl+S")?)
+        .item(&action("toggle-split", "Toggle Split View", "Cmd+\\")?)
+        .item(&action("toggle-focus", "Toggle Focus Mode", "Cmd+Alt+F")?)
         .separator()
         .item(&action("zoom-in", "Zoom In", "Cmd+=")?)
         .item(&action("zoom-out", "Zoom Out", "Cmd+-")?)

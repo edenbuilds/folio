@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { describeOpenError } from "../src/lib/format.ts";
 import { renderMarkdownPreviewHtml } from "../src/lib/markdownLite.ts";
-import { reorderTabs, shortcutAction } from "../src/lib/navigation.ts";
+import { fuzzyScore, reorderTabs, shortcutAction } from "../src/lib/navigation.ts";
 
 test("corruption takes priority over the word extension", () => {
   const message = "Parse failed: File has .pdf extension but invalid or corrupt PDF header.";
@@ -90,4 +90,21 @@ test("renderMarkdownPreviewHtml renders GFM tables cleanly without collapsing ro
   assert.ok(html.includes("<table><thead><tr><th>Server</th><th>Type</th><th>Note</th></tr></thead>"), html);
   assert.ok(html.includes("<td><code>anchor</code></td><td>HTTP</td><td>uses | pipe</td>"), html);
   assert.ok(html.includes("<td><code>kyte</code></td><td>HTTP</td><td><code>a|b</code> inside code</td>"), html);
+});
+
+test("shortcutAction maps workspace commands and print cleanly", () => {
+  assert.equal(shortcutAction({ key: "k", metaKey: true }), "command-palette");
+  assert.equal(shortcutAction({ key: "p", metaKey: true }), "quick-switcher");
+  assert.equal(shortcutAction({ key: "p", metaKey: true, shiftKey: true }), "print");
+  assert.equal(shortcutAction({ key: "\\", metaKey: true }), "toggle-split");
+  assert.equal(shortcutAction({ key: "f", metaKey: true, altKey: true }), "toggle-focus");
+  assert.equal(shortcutAction({ key: "f", metaKey: true }), "find");
+});
+
+test("fuzzyScore ranks exact, prefix, and boundary matches properly", () => {
+  assert.ok(fuzzyScore("split", "Toggle Split View") > 0);
+  assert.ok(fuzzyScore("tsv", "Toggle Split View") > 0);
+  assert.ok(fuzzyScore("open", "Open File...") > fuzzyScore("open", "Reopen Recent"));
+  assert.equal(fuzzyScore("zzz", "Settings"), -1);
+  assert.ok(fuzzyScore("", "Anything") > 0);
 });

@@ -36,6 +36,9 @@ export interface UserThemeSettings {
   accentColor: string;
   tableDensity: TableDensity;
   customCss: string;
+  autosaveEnabled: boolean;
+  compactToolbar: boolean;
+  readingGuides: boolean;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -139,6 +142,9 @@ export const DEFAULT_THEME_SETTINGS: UserThemeSettings = {
   accentColor: "#3760f9",
   tableDensity: "comfortable",
   customCss: "",
+  autosaveEnabled: true,
+  compactToolbar: false,
+  readingGuides: false,
 };
 
 const STORAGE_KEY = "folio.themeSettings.v1";
@@ -185,6 +191,9 @@ export function loadThemeSettings(): UserThemeSettings {
       lineHeight: Math.min(2.2, Math.max(1.2, Number(parsed.lineHeight ?? 1.62))),
       measureCh: Math.min(110, Math.max(48, Number(parsed.measureCh ?? 68))),
       customCss: typeof parsed.customCss === "string" ? parsed.customCss.slice(0, 12_000) : "",
+      autosaveEnabled: typeof parsed.autosaveEnabled === "boolean" ? parsed.autosaveEnabled : true,
+      compactToolbar: typeof parsed.compactToolbar === "boolean" ? parsed.compactToolbar : false,
+      readingGuides: typeof parsed.readingGuides === "boolean" ? parsed.readingGuides : false,
     };
   } catch {
     return DEFAULT_THEME_SETTINGS;

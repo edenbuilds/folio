@@ -17,8 +17,14 @@ export function shortcutAction(
   opts?: ShortcutOptions
 ): string | undefined {
   const key = e.key.toLowerCase();
-  if (e.metaKey && e.ctrlKey && !e.shiftKey && key === "s") {
+  if (e.metaKey && e.ctrlKey && !e.shiftKey && !e.altKey && key === "s") {
     return "toggle-sidebar";
+  }
+  if (e.altKey && !e.shiftKey && key === "f") {
+    return "toggle-focus";
+  }
+  if (e.altKey) {
+    return undefined;
   }
   if (key === "tab" && e.ctrlKey) {
     return e.shiftKey ? "previous-tab" : "next-tab";
@@ -30,6 +36,7 @@ export function shortcutAction(
         s: "save-as",
         g: "find-previous",
         d: "appearance",
+        p: "print",
         "[": "previous-tab",
         "{": "previous-tab",
         "]": "next-tab",
@@ -48,7 +55,9 @@ export function shortcutAction(
       w: "close-tab",
       o: "open-file",
       s: "save",
-      p: "print",
+      k: "command-palette",
+      p: "quick-switcher",
+      "\\": "toggle-split",
       f: "find",
       g: "find-next",
       e: "toggle-edit",
@@ -61,6 +70,40 @@ export function shortcutAction(
       "/": "shortcuts",
     } as Record<string, string>
   )[key];
+}
+
+export function fuzzyScore(query: string, text: string): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 1;
+  const target = text.toLowerCase();
+
+  // Exact or substring matches rank highest.
+  if (target === q) return 1000;
+  const subIdx = target.indexOf(q);
+  if (subIdx === 0) return 500 - target.length * 0.1;
+  if (subIdx > 0) {
+    const prev = target[subIdx - 1];
+    const wordStart = prev === " " || prev === "/" || prev === "-" || prev === "_" || prev === ".";
+    return (wordStart ? 360 : 240) - subIdx - target.length * 0.05;
+  }
+
+  // Ordered subsequence match with bonus for consecutive chars and word boundaries.
+  let qi = 0;
+  let score = 0;
+  let consecutive = 0;
+  for (let ti = 0; ti < target.length && qi < q.length; ti++) {
+    if (target[ti] === q[qi]) {
+      consecutive += 1;
+      const prev = ti > 0 ? target[ti - 1] : " ";
+      const boundary = prev === " " || prev === "/" || prev === "-" || prev === "_" || prev === ".";
+      score += 10 + consecutive * 6 + (boundary ? 12 : 0);
+      qi += 1;
+    } else {
+      consecutive = 0;
+    }
+  }
+  if (qi < q.length) return -1;
+  return score - target.length * 0.05;
 }
 
 export function reorderTabs<T extends { id: string }>(

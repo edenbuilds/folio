@@ -39,9 +39,12 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
   const [wysiwygHtml, setWysiwygHtml] = useState(wysiwygSeedHtml);
   const [history, setHistory] = useState<string[]>([initialMarkdown]);
   const [historyIdx, setHistoryIdx] = useState(0);
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [draggingSplit, setDraggingSplit] = useState(false);
 
   const tiptapRef = useRef<EditorSaveHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const splitPaneRef = useRef<HTMLDivElement>(null);
   const wysiwygEditedRef = useRef(false);
   const markdownRef = useRef(markdown);
   const wysiwygHtmlRef = useRef(wysiwygHtml);
@@ -183,33 +186,65 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
     }
   };
 
+  const handleSplitPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDraggingSplit(true);
+  };
+
+  const handleSplitPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingSplit) return;
+    const rect = splitPaneRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const next = (e.clientX - rect.left) / rect.width;
+    setSplitRatio(Math.min(0.75, Math.max(0.25, next)));
+  };
+
+  const handleSplitPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingSplit) return;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    setDraggingSplit(false);
+  };
+
   const modeControl = (
-    <div className="editor-segmented" role="tablist" aria-label="Markdown editor mode">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === "wysiwyg"}
-        className={`editor-seg-btn ${mode === "wysiwyg" ? "is-active" : ""}`}
-        onClick={() => switchMode("wysiwyg")}
-      >
-        Rich
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === "split"}
-        className={`editor-seg-btn ${mode === "split" ? "is-active" : ""}`}
-        onClick={() => switchMode("split")}
-      >
-        Split
-      </button>
+    <div className="editor-segmented-slot" aria-hidden="true" />
+  );
+
+  const persistentModeSwitch = (
+    <div className="editor-segmented editor-segmented-persistent" role="tablist" aria-label="Markdown editor mode">
+      <div className="seg-track seg-track-2">
+        <span
+          className="seg-thumb editor-seg-thumb"
+          aria-hidden="true"
+          style={{ transform: `translateX(${mode === "split" ? 100 : 0}%)` }}
+        />
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "wysiwyg"}
+          className={`editor-seg-btn ${mode === "wysiwyg" ? "is-active" : ""}`}
+          onClick={() => switchMode("wysiwyg")}
+        >
+          Rich
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "split"}
+          className={`editor-seg-btn ${mode === "split" ? "is-active" : ""}`}
+          onClick={() => switchMode("split")}
+        >
+          Split
+        </button>
+      </div>
     </div>
   );
 
-  if (mode === "wysiwyg") {
-    return (
-      <div className="md-editor-shell">
-        <div className="md-wysiwyg-wrap">
+  return (
+    <div className="md-editor-shell">
+      {persistentModeSwitch}
+      {mode === "wysiwyg" ? (
+        <div className="md-wysiwyg-wrap mode-stage" key="md-wysiwyg">
           <Suspense
             fallback={
               <div className="tiptap-shell is-embedded">
@@ -234,78 +269,107 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
             />
           </Suspense>
         </div>
-      </div>
-    );
-  }
+      ) : (
+        <div className="md-split-stage mode-stage" key="md-split">
+          <div className="editor-unified-bar" role="toolbar" aria-label="Markdown editor controls">
+            <div className="editor-bar-left">{modeControl}</div>
+            <div className="editor-bar-right">
+              <button
+                type="button"
+                className="editor-icon-btn"
+                onClick={undoRaw}
+                disabled={historyIdx <= 0}
+                aria-label="Undo"
+                title="Undo (Cmd+Z)"
+              >
+                <UndoIcon size={15} />
+              </button>
+              <button
+                type="button"
+                className="editor-icon-btn"
+                onClick={redoRaw}
+                disabled={historyIdx >= history.length - 1}
+                aria-label="Redo"
+                title="Redo (Cmd+Shift+Z)"
+              >
+                <RedoIcon size={15} />
+              </button>
+              <span className="editor-bar-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="editor-icon-btn"
+                onClick={() =>
+                  insertSnippet("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |")
+                }
+                aria-label="Insert Table"
+                title="Insert Table"
+              >
+                <TableIcon size={15} />
+              </button>
+              <button
+                type="button"
+                className="editor-icon-btn"
+                onClick={() => insertSnippet("```\n\n```")}
+                aria-label="Insert Code Block"
+                title="Insert Code Block"
+              >
+                <CodeBlockIcon size={15} />
+              </button>
+              <span className="editor-bar-meta" aria-live="polite">
+                {lineCount.toLocaleString()} {lineCount === 1 ? "line" : "lines"}
+              </span>
+            </div>
+          </div>
 
-  return (
-    <div className="md-editor-shell">
-      <div className="editor-unified-bar" role="toolbar" aria-label="Markdown editor controls">
-        <div className="editor-bar-left">{modeControl}</div>
-        <div className="editor-bar-right">
-          <button
-            type="button"
-            className="editor-icon-btn"
-            onClick={undoRaw}
-            disabled={historyIdx <= 0}
-            aria-label="Undo"
-            title="Undo (Cmd+Z)"
+          <div
+            ref={splitPaneRef}
+            className={`md-split-pane ${draggingSplit ? "is-dragging" : ""}`}
+            style={{
+              gridTemplateColumns: `minmax(0, ${splitRatio}fr) 1px minmax(0, ${1 - splitRatio}fr)`,
+            }}
           >
-            <UndoIcon size={15} />
-          </button>
-          <button
-            type="button"
-            className="editor-icon-btn"
-            onClick={redoRaw}
-            disabled={historyIdx >= history.length - 1}
-            aria-label="Redo"
-            title="Redo (Cmd+Shift+Z)"
-          >
-            <RedoIcon size={15} />
-          </button>
-          <span className="editor-bar-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className="editor-icon-btn"
-            onClick={() =>
-              insertSnippet("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |")
-            }
-            aria-label="Insert Table"
-            title="Insert Table"
-          >
-            <TableIcon size={15} />
-          </button>
-          <button
-            type="button"
-            className="editor-icon-btn"
-            onClick={() => insertSnippet("```\n\n```")}
-            aria-label="Insert Code Block"
-            title="Insert Code Block"
-          >
-            <CodeBlockIcon size={15} />
-          </button>
-          <span className="editor-bar-meta" aria-live="polite">
-            {lineCount.toLocaleString()} {lineCount === 1 ? "line" : "lines"}
-          </span>
+            <div className="md-raw-col">
+              <textarea
+                ref={textareaRef}
+                className="md-raw-textarea"
+                value={markdown}
+                onChange={(e) => commitMarkdown(e.target.value)}
+                onKeyDown={handleTextareaKeyDown}
+                spellCheck={false}
+                aria-label="Raw Markdown source"
+              />
+            </div>
+            <div
+              className={`pane-divider md-split-divider ${draggingSplit ? "is-dragging" : ""}`}
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label="Resize Markdown split pane"
+              aria-valuemin={25}
+              aria-valuemax={75}
+              aria-valuenow={Math.round(splitRatio * 100)}
+              title="Drag to resize, double-click to reset 50/50"
+              onDoubleClick={() => setSplitRatio(0.5)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setSplitRatio((r) => Math.max(0.25, r - 0.03));
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  setSplitRatio((r) => Math.min(0.75, r + 0.03));
+                }
+              }}
+              onPointerDown={handleSplitPointerDown}
+              onPointerMove={handleSplitPointerMove}
+              onPointerUp={handleSplitPointerUp}
+              onPointerCancel={handleSplitPointerUp}
+            />
+            <div className="md-preview-col">
+              <RichHtmlViewer html={previewHtml} variant="markdown" />
+            </div>
+          </div>
         </div>
-      </div>
-
-      <div className="md-split-pane">
-        <div className="md-raw-col">
-          <textarea
-            ref={textareaRef}
-            className="md-raw-textarea"
-            value={markdown}
-            onChange={(e) => commitMarkdown(e.target.value)}
-            onKeyDown={handleTextareaKeyDown}
-            spellCheck={false}
-            aria-label="Raw Markdown source"
-          />
-        </div>
-        <div className="md-preview-col">
-          <RichHtmlViewer html={previewHtml} variant="markdown" />
-        </div>
-      </div>
+      )}
     </div>
   );
 });

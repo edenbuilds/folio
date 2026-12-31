@@ -81,8 +81,6 @@ export function AiDrawer({ open, onClose, getContextText }: Props) {
       .catch(() => setHasKey(false));
   }, [open, available, providerId]);
 
-  if (!open) return null;
-
   const preset = PROVIDERS.find((p) => p.id === providerId) ?? PROVIDERS[0];
 
   const handleSaveKey = async () => {
@@ -131,7 +129,18 @@ export function AiDrawer({ open, onClose, getContextText }: Props) {
   };
 
   return (
-    <aside className="side-drawer" aria-label="BYOK Assistant">
+    <>
+      <div
+        className={`drawer-scrim ${open ? "is-open" : ""}`}
+        aria-hidden="true"
+        onClick={onClose}
+      />
+      <aside
+        className={`side-drawer ${open ? "is-open" : ""}`}
+        aria-label="BYOK Assistant"
+        aria-hidden={!open}
+        inert={!open}
+      >
       <div className="drawer-header">
         <strong>AI Assistant (BYOK)</strong>
         <button className="mac-btn" type="button" onClick={onClose} aria-label="Close AI Assistant" title="Close (Esc)">
@@ -257,5 +266,6 @@ export function AiDrawer({ open, onClose, getContextText }: Props) {
         )}
       </div>
     </aside>
+    </>
   );
 }
