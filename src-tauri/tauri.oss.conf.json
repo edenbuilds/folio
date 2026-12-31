@@ -1,6 +1,16 @@
 {
   "app": {
     "macOSPrivateApi": true,
+    "security": {
+      "capabilities": [
+        "default",
+        {
+          "identifier": "direct-save",
+          "windows": ["main"],
+          "permissions": ["dialog:allow-save"]
+        }
+      ]
+    },
     "windows": [
       {
         "label": "main",

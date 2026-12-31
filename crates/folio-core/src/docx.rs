@@ -1525,6 +1525,7 @@ fn html_to_document_xml(html: &str) -> String {
     let mut row_is_header = false;
     let mut row_xml = String::new();
     let mut cell_xml = String::new();
+    let mut outer_cells = Vec::new();
     let mut run_style = HtmlRunStyle::default();
     let mut skip_depth = 0usize; // skip <header class="docx-header">, <footer class="docx-footer">, <script>, <style>
 
@@ -1697,8 +1698,20 @@ fn html_to_document_xml(html: &str) -> String {
                 }
                 (false, "table") => {
                     if in_para {
-                        flush_para(&mut cur_runs, &mut cur_p_style, &mut cur_num, in_quote, &mut body);
+                        let target = if in_cell { &mut cell_xml } else { &mut body };
+                        flush_para(&mut cur_runs, &mut cur_p_style, &mut cur_num, in_quote, target);
                         in_para = false;
+                    }
+                    if in_cell {
+                        // The nested table belongs to this cell, not the document body.
+                        outer_cells.push((
+                            std::mem::replace(&mut body, std::mem::take(&mut cell_xml)),
+                            std::mem::take(&mut row_xml),
+                            row_is_header,
+                            cell_is_header,
+                        ));
+                        in_row = false;
+                        in_cell = false;
                     }
                     in_table = true;
                     body.push_str("<w:tbl><w:tblPr><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/><w:left w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/><w:right w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/></w:tblBorders></w:tblPr>");
@@ -1706,7 +1719,18 @@ fn html_to_document_xml(html: &str) -> String {
                 (true, "table") => {
                     if in_table {
                         body.push_str("</w:tbl>");
-                        in_table = false;
+                        if let Some((outer, row, header, cell_header)) = outer_cells.pop() {
+                            cell_xml = std::mem::replace(&mut body, outer);
+                            row_xml = row;
+                            row_is_header = header;
+                            cell_is_header = cell_header;
+                            in_row = true;
+                            in_cell = true;
+                            // Word requires a paragraph after a table at the end of a cell.
+                            in_para = true;
+                        } else {
+                            in_table = false;
+                        }
                     }
                 }
                 (false, "tr") if in_table => {
@@ -2035,6 +2059,21 @@ mod tests {
         assert!(matches!(err2, ViewerError::Parse(_)), "{err2}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_nested_tables_preserves_outer_cells_and_reopens() {
+        let xml = html_to_document_xml(concat!(
+            "<table><tr><td>first</td><td>before",
+            "<table><tr><td>inside</td></tr></table>",
+            "after</td><td>last</td></tr></table><p>end</p>"
+        ));
+        let (html, _) = render(&xml);
+        let mut rest = html.as_str();
+        for text in ["first", "before", "inside", "after", "last", "end"] {
+            rest = rest.split_once(text).expect("missing or reordered text").1;
+        }
+        assert_eq!(html.matches("<table").count(), 2);
     }
 
     #[test]

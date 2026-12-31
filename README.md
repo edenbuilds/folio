@@ -127,8 +127,11 @@ cargo test -p folio-core -p folio-mcp
 npm run tauri dev
 
 # Build release app (open-source feature set or sandboxed MAS feature set)
-npm run tauri build -- --bundles app -- --locked --no-default-features --features oss
+npm run tauri build -- --config src-tauri/tauri.oss.conf.json --bundles app -- --locked --no-default-features --features oss
 npm run tauri build -- --bundles app -- --locked --no-default-features --features mas
+
+# Sign the native Developer ID app and DMG. Add --universal for both Mac architectures.
+scripts/sign-and-notarize-oss.sh
 
 # Build standalone folio-mcp binary
 cargo build --release -p folio-mcp
@@ -141,7 +144,7 @@ cargo build --release -p folio-mcp
 - **`crates/folio-core`**: Pure Rust with zero Tauri dependencies. Handles format detection (`types.rs`), zip-slip and decompression limits (`security.rs`), Markdown (`comrak`), CSV/TSV sparse indexing (`csv`), Excel/ODS (`calamine`), DOCX (`zip` + `quick-xml`), and PDF byte-range reading (`pdf.rs`).
 - **`crates/folio-mcp`**: Standalone stdio MCP server and `--json` CLI built directly on `folio-core`.
 - **`src-tauri`**: Thin Tauri v2 desktop host with mutually exclusive Cargo features:
-  - `oss`: updater (`tauri-plugin-updater`), optional `window-vibrancy`, and BYOK AI (`reqwest` + `security-framework`).
+  - `oss`: optional updater when `plugins.updater` is configured (`tauri-plugin-updater`), optional `window-vibrancy`, and BYOK AI (`reqwest` + `security-framework`).
   - `mas`: strictly public Apple APIs, `macOSPrivateApi: false`, pure offline App Sandbox build with no updater, network client, or Keychain client.
 - **`src/`**: React 19 + TypeScript + Vite frontend with `@tanstack/react-virtual`, DOMPurify, self-hosted `pdfjs-dist`, lazy-loaded KaTeX/Mermaid/Tiptap chunks, theme presets, and a headless extension registry.
 
@@ -150,6 +153,9 @@ For full engineering context, verified checks, and next tasks, see [docs/HANDOFF
 ---
 
 ## Privacy & Security
+
+- **Direct distribution:** The signing script uses an installed Developer ID Application identity and the `folio` notarytool profile (override with `NOTARY_PROFILE`). Without a usable profile, it prints the signed artifact paths and later submission steps.
+- **Sandboxed editing:** The direct build can write user-selected files. Find first-save backups in `~/Library/Containers/app.folioviewer.mac/Data/Library/Application Support/Folio/.folio-backups/` using Finder’s Go to Folder.
 
 - **Offline by default:** Core document rendering runs 100% locally with no telemetry, no analytics, and no required cloud account.
 - **Safe parsing:** Archive-based formats (`.docx`, `.xlsx`, `.ods`) enforce zip-slip and decompression-ratio guards in `folio-core`.

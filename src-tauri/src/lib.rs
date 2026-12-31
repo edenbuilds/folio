@@ -319,13 +319,15 @@ fn spawn_file_watcher(app_handle: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
     #[cfg_attr(not(feature = "oss"), allow(unused_mut))]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default());
 
+    // Without a configured feed, the plugin would deserialize null and abort startup.
     #[cfg(feature = "oss")]
-    {
+    if context.config().plugins.0.contains_key("updater") {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
 
@@ -386,7 +388,7 @@ pub fn run() {
             byok::byok_delete_key,
             byok::byok_complete,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build Folio Tauri application");
 
     app.run(|app_handle, event| {

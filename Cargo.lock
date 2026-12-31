@@ -1262,6 +1262,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "folio-core",
+ "objc2-foundation",
  "reqwest",
  "security-framework",
  "serde",

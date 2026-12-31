@@ -357,10 +357,33 @@ pub fn close_document(doc_id: String, state: State<'_, AppState>) -> Result<()> 
     Ok(())
 }
 
-/// Shared atomic save with first-save backup helper.
-/// Writes to a sibling temp file, then atomically renames over `dest_path`.
-/// When saving back to `source_path` for the first time in this session, creates a backup
-/// under `<parent>/.folio-backups/<stem>.orig.<unix_ts>.<ext>` (falling back to temp dir).
+#[cfg(target_os = "macos")]
+fn mac_directory(
+    directory: objc2_foundation::NSSearchPathDirectory,
+    destination: Option<&Path>,
+) -> Result<PathBuf> {
+    use objc2_foundation::{NSFileManager, NSSearchPathDomainMask, NSURL};
+
+    let url = destination
+        .map(|path| {
+            NSURL::from_file_path(path)
+                .ok_or_else(|| ViewerError::Parse("Invalid destination path".into()))
+        })
+        .transpose()?;
+    NSFileManager::defaultManager()
+        .URLForDirectory_inDomain_appropriateForURL_create_error(
+            directory,
+            NSSearchPathDomainMask::UserDomainMask,
+            url.as_deref(),
+            true,
+        )
+        .map_err(|err| std::io::Error::other(err.to_string()))?
+        .to_file_path()
+        .ok_or_else(|| ViewerError::Parse("Invalid save directory".into()))
+}
+
+/// The sandbox grants access to the selected file, not its siblings. Stage on
+/// the destination volume and keep first-save backups in Application Support.
 pub fn atomic_save_with_backup<F>(
     source_path: Option<&Path>,
     dest_path: &Path,
@@ -370,10 +393,15 @@ pub fn atomic_save_with_backup<F>(
 where
     F: FnOnce(&Path) -> Result<()>,
 {
+    #[cfg(target_os = "macos")]
+    use objc2_foundation::NSSearchPathDirectory;
+
+    #[cfg(not(target_os = "macos"))]
     let parent = dest_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| ViewerError::Parse("Destination path has no parent directory.".into()))?;
+    #[cfg(not(target_os = "macos"))]
     std::fs::create_dir_all(parent)?;
 
     let mut backup_path: Option<String> = None;
@@ -381,14 +409,10 @@ where
         .map(|src| src == dest_path)
         .unwrap_or(false);
 
-    if saving_in_place
-        && is_first_save
-        && let Some(src) = source_path
-        && src.exists()
-    {
+    if saving_in_place && is_first_save && let Some(src) = source_path {
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
+            .map(|d| d.as_nanos())
             .unwrap_or(0);
         let stem = src
             .file_stem()
@@ -397,34 +421,43 @@ where
         let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("bak");
         let backup_name = format!("{stem}.orig.{ts}.{ext}");
 
-        let primary_dir = parent.join(".folio-backups");
-        let backup_target = if std::fs::create_dir_all(&primary_dir).is_ok() {
-            primary_dir.join(&backup_name)
-        } else {
-            let fallback_dir = std::env::temp_dir().join("folio-backups");
-            std::fs::create_dir_all(&fallback_dir)?;
-            fallback_dir.join(&backup_name)
-        };
-
+        #[cfg(all(target_os = "macos", not(test)))]
+        let backup_dir = mac_directory(NSSearchPathDirectory::ApplicationSupportDirectory, None)?
+            .join("Folio")
+            .join(".folio-backups");
+        // Keep unit test artifacts in the fixture, outside real user backups.
+        #[cfg(any(not(target_os = "macos"), test))]
+        let backup_dir = src.parent().unwrap_or(Path::new(".")).join(".folio-backups");
+        std::fs::create_dir_all(&backup_dir)?;
+        let backup_target = backup_dir.join(backup_name);
         std::fs::copy(src, &backup_target)?;
         backup_path = Some(backup_target.to_string_lossy().into_owned());
     }
 
     let file_name = dest_path
         .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("document");
-    let tmp_path = parent.join(format!(".folio-tmp-{}-{file_name}", Uuid::new_v4()));
+        .ok_or_else(|| ViewerError::Parse("Missing destination file name".into()))?;
+    #[cfg(target_os = "macos")]
+    let staging = mac_directory(NSSearchPathDirectory::ItemReplacementDirectory, Some(dest_path))?;
+    #[cfg(target_os = "macos")]
+    let tmp_path = staging.join(file_name);
+    #[cfg(not(target_os = "macos"))]
+    let tmp_path = parent.join(format!(
+        ".folio-tmp-{}-{}",
+        Uuid::new_v4(),
+        file_name.to_string_lossy()
+    ));
 
-    if let Err(err) = write_fn(&tmp_path) {
+    let result = write_fn(&tmp_path).and_then(|()| {
+        std::fs::rename(&tmp_path, dest_path)?;
+        Ok(())
+    });
+    if result.is_err() {
         let _ = std::fs::remove_file(&tmp_path);
-        return Err(err);
     }
-
-    if let Err(err) = std::fs::rename(&tmp_path, dest_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(ViewerError::Io(err));
-    }
+    #[cfg(target_os = "macos")]
+    let _ = std::fs::remove_dir(staging);
+    result?;
 
     let bytes_written = std::fs::metadata(dest_path)?.len();
     Ok(SaveResponse {
@@ -669,6 +702,23 @@ pub async fn read_pdf_bytes(doc_id: String, state: State<'_, AppState>) -> Resul
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn selected_file_save_needs_no_sibling_access_and_preserves_failed_writes() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let src = dir.join("note.md");
+        std::fs::write(&src, b"original").unwrap();
+        let result = atomic_save_with_backup(Some(&src), &src, false, |tmp| {
+            assert_ne!(tmp.parent(), src.parent());
+            std::fs::write(tmp, b"partial")?;
+            Err(ViewerError::Parse("incomplete edit".into()))
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&src).unwrap(), b"original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn atomic_save_creates_first_save_backup_once_and_skips_on_save_as() {
         let dir = std::env::temp_dir().join(format!("folio-save-test-{}", std::process::id()));
@@ -688,6 +738,8 @@ mod tests {
         let backup = PathBuf::from(r1.backup_path.unwrap());
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "original content");
         assert_eq!(std::fs::read_to_string(&src).unwrap(), "v2 content");
+
+        std::fs::remove_file(backup).unwrap();
 
         // Second in-place save skips backup.
         let r2 = atomic_save_with_backup(Some(&src), &src, false, |tmp| {
