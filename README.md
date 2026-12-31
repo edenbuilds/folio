@@ -10,11 +10,11 @@
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange.svg)](Cargo.toml)
 [![Tauri v2](https://img.shields.io/badge/tauri-v2-24C8DB.svg)](src-tauri/Cargo.toml)
 
-A tiny (`8.8 MB`) open-source macOS document viewer and local MCP server for Markdown, spreadsheets, Word documents, and PDFs.
+A tiny (`16.0 MiB` with full multi-format editing; `8.8 MB` viewer-only v0.1.0) open-source macOS document viewer, editor, and local MCP server for Markdown, Word, Excel/CSV, PowerPoint, PDFs, and Images.
 
 Open daily files on a Finder double-click without waiting on Microsoft Office, LibreOffice, or VS Code.
 
-> **Status:** Early pre-release (`v0.1.0`). Source builds cleanly on macOS `arm64`. Signed/notarized universal DMG, Homebrew cask, and Mac App Store builds are on the roadmap below.
+> **Status:** Release candidate (`v0.2.0`) — full viewing & editing across Markdown, DOCX, XLSX/CSV, PPTX, PDF, and Images. See [docs/EDITING_STACK.md](docs/EDITING_STACK.md) and [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). Source builds cleanly on macOS `arm64`. Signed/notarized universal DMG, Homebrew cask, and Mac App Store builds are on the roadmap below.
 
 ---
 
@@ -24,7 +24,8 @@ Opening a quick CSV, DOCX, or Markdown spec shouldn't spin up a 2 GB office suit
 
 | Application | Installed Size | Main Executable |
 |---|---:|---:|
-| **Folio** (`0.1.0`, `arm64` release) | **8.8 MB** | 8.6 MB |
+| **Folio** (`0.2.0`, `arm64` release, full viewer + editor) | **16.0 MiB** | 16.0 MiB |
+| **Folio** (`0.1.0`, `arm64` release, viewer-only) | **8.8 MB** | 8.6 MB |
 | Apple Preview (`11.0`) | 7.6 MiB | 6.3 MiB |
 | Microsoft Excel (`16.33`) | 1.74 GiB | 80.0 MiB |
 | Microsoft Word (`16.33`) | 2.08 GiB | 38.6 MiB |
@@ -49,7 +50,17 @@ See [BENCHMARKS.md](BENCHMARKS.md) for host details and reproduction scripts, an
 | Shortcut | Action |
 |---|---|
 | `Cmd+,` | Open Settings drawer (6 editorial themes, font size, line height, width, accent, table density, scoped Custom CSS) |
-| `Cmd+E` | Toggle Tiptap in-memory Markdown draft editor |
+| `Cmd+O` | Open file dialog |
+| `Cmd+E` | Toggle Edit Mode (Markdown, DOCX, XLSX/CSV, PPTX, PDF, Images) |
+| `Cmd+S` / `Cmd+Shift+S` | Save (auto-backup original to `.folio-backups/`) / Save As |
+| `Cmd+T` / `Cmd+W` / `Cmd+1..9` | New tab / Close tab / Switch tab |
+| `Cmd+F` | Find in document |
+| `Cmd++` / `Cmd+-` / `Cmd+0` | Zoom in / out / reset |
+| `Cmd+G` | Jump to page, slide, row, or heading |
+| `Cmd+\\` | Toggle TOC / Thumbnails / Sheets sidebar |
+| `Cmd+Shift+D` | Cycle System / Light / Dark appearance |
+| `Space` / `Shift+Space` | Quick Look page scroll / slide advance / image zoom toggle |
+| `Cmd+/` | Keyboard shortcuts cheat-sheet |
 | `Cmd+J` | Toggle optional BYOK AI drawer (`oss` build) |
 
 ---
