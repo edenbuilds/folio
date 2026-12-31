@@ -1,87 +1,429 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { base64ToUint8, formatError, uint8ToBase64 } from "../lib/format";
+import { readPdfBytes, savePdfBytes } from "../lib/ipc";
+import type {
+  EditorSaveHandle,
+  SearchMatchState,
+  SearchNavigationHandle,
+} from "../types/document";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
-interface Props {
-  streamUrl: string;
+type PdfTool = "select" | "text" | "highlight";
+
+interface PdfFormFieldItem {
+  name: string;
+  kind: "text" | "checkbox" | "dropdown" | "radio";
+  value: string | boolean;
+  options?: string[];
 }
 
-export function PdfViewer({ streamUrl }: Props) {
-  const [pageCount, setPageCount] = useState(0);
-  const [pageNum, setPageNum] = useState(1);
-  const [scale, setScale] = useState(1.25);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+interface SearchHit {
+  pageNum: number;
+  matchIndexInPage: number;
+}
+
+interface DragRect {
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+}
+
+export interface PdfViewerHandle extends EditorSaveHandle, SearchNavigationHandle {}
+
+interface Props {
+  docId: string;
+  streamUrl: string;
+  editMode: boolean;
+  searchQuery: string;
+  onDirtyChange: (dirty: boolean) => void;
+  onMatchStateChange?: (state: SearchMatchState) => void;
+}
+
+interface ThumbnailProps {
+  doc: pdfjsLib.PDFDocumentProxy | null;
+  pageNum: number;
+  active: boolean;
+  onClick: () => void;
+  revision: number;
+}
+
+function PdfThumbnail({ doc, pageNum, active, onClick, revision }: ThumbnailProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const docRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
 
   useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!doc || !canvas || pageNum > doc.numPages) return;
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    const task = pdfjsLib.getDocument({
-      url: streamUrl,
-      rangeChunkSize: 1024 * 1024,
-      disableAutoFetch: true,
-    });
-    void task.promise
-      .then((doc) => {
-        if (cancelled) {
-          void doc.destroy();
-          return;
-        }
-        docRef.current = doc;
-        setPageCount(doc.numPages);
-        setPageNum(1);
-        setLoading(false);
-      })
-      .catch((err: unknown) => {
+    let renderTask: pdfjsLib.RenderTask | null = null;
+    void doc
+      .getPage(pageNum)
+      .then((page) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load PDF document.");
-        setLoading(false);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const thumbScale = 112 / baseViewport.width;
+        const viewport = page.getViewport({ scale: thumbScale });
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${Math.round(viewport.width)}px`;
+        canvas.style.height = `${Math.round(viewport.height)}px`;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderTask = page.render({ canvas, canvasContext: ctx, viewport });
+      })
+      .catch(() => {
+        // Ignore cancelled thumbnail render.
       });
     return () => {
       cancelled = true;
-      void task.destroy();
+      renderTask?.cancel();
+    };
+  }, [doc, pageNum, revision]);
+
+  return (
+    <button
+      type="button"
+      className={`pdf-thumb-item ${active ? "active" : ""}`}
+      onClick={onClick}
+    >
+      <canvas ref={canvasRef} className="pdf-thumb-canvas" />
+      <span className="pdf-thumb-label">{pageNum}</span>
+    </button>
+  );
+}
+
+const MAX_UNDO_SNAPSHOTS = 15;
+
+export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
+  { docId, streamUrl, editMode, searchQuery, onDirtyChange, onMatchStateChange },
+  ref
+) {
+  const [pageCount, setPageCount] = useState(0);
+  const [pageNum, setPageNum] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
+  const [scale, setScale] = useState(1.25);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [thumbsOpen, setThumbsOpen] = useState(true);
+  const [formsOpen, setFormsOpen] = useState(false);
+  const [tool, setTool] = useState<PdfTool>("select");
+  const [noteText, setNoteText] = useState("Note");
+  const [noteColor, setNoteColor] = useState("#17161B");
+  const [highlightColor, setHighlightColor] = useState("#D2FC59");
+  const [dragRect, setDragRect] = useState<DragRect | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [undoStack, setUndoStack] = useState<Uint8Array[]>([]);
+  const [redoStack, setRedoStack] = useState<Uint8Array[]>([]);
+  const [formFields, setFormFields] = useState<PdfFormFieldItem[]>([]);
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [activeHitIdx, setActiveHitIdx] = useState(0);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textLayerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const pageContainerRef = useRef<HTMLDivElement>(null);
+  const mergeInputRef = useRef<HTMLInputElement>(null);
+  const docRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  const currentBytesRef = useRef<Uint8Array | null>(null);
+  const pageTextsRef = useRef<string[]>([]);
+
+  const markDirty = useCallback(
+    (next: boolean) => {
+      setDirty(next);
+      onDirtyChange(next);
+    },
+    [onDirtyChange]
+  );
+
+  const loadPdfFromSource = useCallback(async (source: { url: string } | { data: Uint8Array }, keepPage?: number) => {
+    setLoading(true);
+    setError(null);
+    const prevDoc = docRef.current;
+    const task =
+      "data" in source
+        ? pdfjsLib.getDocument({ data: source.data.slice() })
+        : pdfjsLib.getDocument({
+            url: source.url,
+            rangeChunkSize: 1024 * 1024,
+            disableAutoFetch: true,
+          });
+    try {
+      const nextDoc = await task.promise;
+      if (prevDoc) {
+        void prevDoc.destroy();
+      }
+      docRef.current = nextDoc;
+      pageTextsRef.current = [];
+      setPageCount(nextDoc.numPages);
+      const targetPage = keepPage ? Math.min(Math.max(1, keepPage), nextDoc.numPages) : 1;
+      setPageNum(targetPage);
+      setPageInput(String(targetPage));
+      setRevision((r) => r + 1);
+      setLoading(false);
+    } catch (err) {
+      setError(formatError(err));
+      setLoading(false);
+    }
+  }, []);
+
+  // Load initial document stream.
+  useEffect(() => {
+    currentBytesRef.current = null;
+    setUndoStack([]);
+    setRedoStack([]);
+    setFormFields([]);
+    setFormsOpen(false);
+    markDirty(false);
+    void loadPdfFromSource({ url: streamUrl });
+    return () => {
       void docRef.current?.destroy();
       docRef.current = null;
     };
-  }, [streamUrl]);
+  }, [streamUrl, loadPdfFromSource, markDirty]);
 
+  // Keep page input synchronized with pageNum.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === "ArrowLeft" && pageNum > 1) {
-        setPageNum((p) => p - 1);
-      } else if (e.key === "ArrowRight" && pageNum < pageCount) {
-        setPageNum((p) => p + 1);
-      } else if ((e.metaKey || e.ctrlKey) && (e.key === "=" || e.key === "+")) {
-        e.preventDefault();
-        setScale((s) => Math.min(3, +(s + 0.25).toFixed(2)));
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "-") {
-        e.preventDefault();
-        setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)));
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "0") {
-        e.preventDefault();
-        setScale(1.25);
+    setPageInput(String(pageNum));
+  }, [pageNum]);
+
+  const ensureBytesLoaded = useCallback(async (): Promise<Uint8Array> => {
+    if (currentBytesRef.current) return currentBytesRef.current;
+    const b64 = await readPdfBytes(docId);
+    const bytes = base64ToUint8(b64);
+    currentBytesRef.current = bytes;
+    return bytes;
+  }, [docId]);
+
+  const inspectFormFields = useCallback(async (bytes: Uint8Array) => {
+    try {
+      const pdfLib = await import("pdf-lib");
+      const pdfDoc = await pdfLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+      const form = pdfDoc.getForm();
+      const fields = form.getFields();
+      const items: PdfFormFieldItem[] = [];
+      for (const field of fields) {
+        const name = field.getName();
+        if (field instanceof pdfLib.PDFTextField) {
+          items.push({ name, kind: "text", value: field.getText() ?? "" });
+        } else if (field instanceof pdfLib.PDFCheckBox) {
+          items.push({ name, kind: "checkbox", value: field.isChecked() });
+        } else if (field instanceof pdfLib.PDFDropdown) {
+          items.push({
+            name,
+            kind: "dropdown",
+            value: field.getSelected()[0] ?? "",
+            options: field.getOptions(),
+          });
+        } else if (field instanceof pdfLib.PDFRadioGroup) {
+          items.push({
+            name,
+            kind: "radio",
+            value: field.getSelected() ?? "",
+            options: field.getOptions(),
+          });
+        }
       }
+      setFormFields(items);
+      if (items.length > 0) setFormsOpen(true);
+    } catch {
+      setFormFields([]);
+    }
+  }, []);
+
+  // Lazily load bytes and detect AcroForm fields when entering Edit Mode.
+  useEffect(() => {
+    if (!editMode) {
+      setTool("select");
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const bytes = await ensureBytesLoaded();
+        if (!cancelled) {
+          await inspectFormFields(bytes);
+        }
+      } catch (err) {
+        if (!cancelled) setError(formatError(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editMode, ensureBytesLoaded, inspectFormFields]);
+
+  const applyPdfMutation = useCallback(
+    async (
+      mutator: (pdfLib: typeof import("pdf-lib"), doc: import("pdf-lib").PDFDocument) => Promise<void> | void,
+      nextPageOverride?: number
+    ) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const before = await ensureBytesLoaded();
+        const pdfLib = await import("pdf-lib");
+        const pdfDoc = await pdfLib.PDFDocument.load(before, { ignoreEncryption: true });
+        await mutator(pdfLib, pdfDoc);
+        const after = new Uint8Array(await pdfDoc.save());
+        setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_SNAPSHOTS - 1)), before.slice()]);
+        setRedoStack([]);
+        currentBytesRef.current = after;
+        markDirty(true);
+        await loadPdfFromSource({ data: after }, nextPageOverride ?? pageNum);
+        await inspectFormFields(after);
+      } catch (err) {
+        setError(formatError(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [ensureBytesLoaded, inspectFormFields, loadPdfFromSource, markDirty, pageNum]
+  );
+
+  const handleUndo = useCallback(async () => {
+    if (undoStack.length === 0 || !currentBytesRef.current) return;
+    const prevBytes = undoStack[undoStack.length - 1];
+    const current = currentBytesRef.current;
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((s) => [...s.slice(-(MAX_UNDO_SNAPSHOTS - 1)), current.slice()]);
+    currentBytesRef.current = prevBytes;
+    markDirty(undoStack.length > 1);
+    await loadPdfFromSource({ data: prevBytes }, pageNum);
+    await inspectFormFields(prevBytes);
+  }, [undoStack, markDirty, loadPdfFromSource, pageNum, inspectFormFields]);
+
+  const handleRedo = useCallback(async () => {
+    if (redoStack.length === 0 || !currentBytesRef.current) return;
+    const nextBytes = redoStack[redoStack.length - 1];
+    const current = currentBytesRef.current;
+    setRedoStack((s) => s.slice(0, -1));
+    setUndoStack((s) => [...s.slice(-(MAX_UNDO_SNAPSHOTS - 1)), current.slice()]);
+    currentBytesRef.current = nextBytes;
+    markDirty(true);
+    await loadPdfFromSource({ data: nextBytes }, pageNum);
+    await inspectFormFields(nextBytes);
+  }, [redoStack, markDirty, loadPdfFromSource, pageNum, inspectFormFields]);
+
+  const hexToRgbTuple = (hex: string): [number, number, number] => {
+    const clean = hex.replace("#", "");
+    const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, "$1$1") : clean, 16);
+    if (Number.isNaN(num)) return [0.09, 0.086, 0.106];
+    return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+  };
+
+  const rotateCurrentPage = async (deltaDeg: number) => {
+    await applyPdfMutation((pdfLib, pdfDoc) => {
+      const page = pdfDoc.getPage(pageNum - 1);
+      const cur = page.getRotation().angle;
+      page.setRotation(pdfLib.degrees((cur + deltaDeg + 360) % 360));
+    });
+  };
+
+  const deleteCurrentPage = async () => {
+    if (pageCount <= 1) {
+      setError("Cannot delete the only remaining page.");
+      return;
+    }
+    const target = Math.max(1, pageNum - 1);
+    await applyPdfMutation((_pdfLib, pdfDoc) => {
+      pdfDoc.removePage(pageNum - 1);
+    }, target);
+  };
+
+  const moveCurrentPage = async (direction: -1 | 1) => {
+    const targetIdx = pageNum - 1 + direction;
+    if (targetIdx < 0 || targetIdx >= pageCount) return;
+    await applyPdfMutation(async (_pdfLib, pdfDoc) => {
+      const [copied] = await pdfDoc.copyPages(pdfDoc, [pageNum - 1]);
+      pdfDoc.removePage(pageNum - 1);
+      pdfDoc.insertPage(targetIdx, copied);
+    }, targetIdx + 1);
+  };
+
+  const handleMergePdf = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const otherBytes = new Uint8Array(await file.arrayBuffer());
+    await applyPdfMutation(async (pdfLib, pdfDoc) => {
+      const otherDoc = await pdfLib.PDFDocument.load(otherBytes, { ignoreEncryption: true });
+      const indices = otherDoc.getPageIndices();
+      const copied = await pdfDoc.copyPages(otherDoc, indices);
+      for (const p of copied) pdfDoc.addPage(p);
+    });
+  };
+
+  const handleFormFieldCommit = async (item: PdfFormFieldItem, nextValue: string | boolean) => {
+    setFormFields((prev) =>
+      prev.map((f) => (f.name === item.name ? { ...f, value: nextValue } : f))
+    );
+    await applyPdfMutation((pdfLib, pdfDoc) => {
+      const form = pdfDoc.getForm();
+      if (item.kind === "text") {
+        const field = form.getField(item.name);
+        if (field instanceof pdfLib.PDFTextField) {
+          field.setText(String(nextValue));
+        }
+      } else if (item.kind === "checkbox") {
+        const field = form.getField(item.name);
+        if (field instanceof pdfLib.PDFCheckBox) {
+          if (nextValue) field.check();
+          else field.uncheck();
+        }
+      } else if (item.kind === "dropdown") {
+        const field = form.getField(item.name);
+        if (field instanceof pdfLib.PDFDropdown && typeof nextValue === "string" && nextValue) {
+          field.select(nextValue);
+        }
+      } else if (item.kind === "radio") {
+        const field = form.getField(item.name);
+        if (field instanceof pdfLib.PDFRadioGroup && typeof nextValue === "string" && nextValue) {
+          field.select(nextValue);
+        }
+      }
+    });
+  };
+
+  const fitWidth = useCallback(async () => {
+    const doc = docRef.current;
+    const stage = stageRef.current;
+    if (!doc || !stage || pageCount === 0) return;
+    const page = await doc.getPage(pageNum);
+    const vp = page.getViewport({ scale: 1 });
+    const avail = Math.max(240, stage.clientWidth - 48);
+    const nextScale = Math.min(3, Math.max(0.5, +(avail / vp.width).toFixed(2)));
+    setScale(nextScale);
   }, [pageNum, pageCount]);
 
+  // Render active page HiDPI canvas + real selectable text layer.
   useEffect(() => {
     const doc = docRef.current;
     const canvas = canvasRef.current;
-    if (!doc || !canvas || pageCount === 0) return;
+    const textLayerEl = textLayerRef.current;
+    if (!doc || !canvas || !textLayerEl || pageCount === 0) return;
     let renderTask: pdfjsLib.RenderTask | null = null;
+    let textLayerInstance: pdfjsLib.TextLayer | null = null;
     let cancelled = false;
 
     void doc
       .getPage(pageNum)
-      .then((page) => {
+      .then(async (page) => {
         if (cancelled) return;
         const dpr = window.devicePixelRatio || 1;
         const viewport = page.getViewport({ scale });
@@ -89,53 +431,552 @@ export function PdfViewer({ streamUrl }: Props) {
         canvas.height = Math.floor(viewport.height * dpr);
         canvas.style.width = `${viewport.width}px`;
         canvas.style.height = `${viewport.height}px`;
+        textLayerEl.innerHTML = "";
+        textLayerEl.style.width = `${viewport.width}px`;
+        textLayerEl.style.height = `${viewport.height}px`;
+        textLayerEl.style.setProperty("--scale-factor", String(viewport.scale));
+
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         renderTask = page.render({ canvas, canvasContext: ctx, viewport });
+        await renderTask.promise;
+        if (cancelled) return;
+
+        const textContent = await page.getTextContent();
+        if (cancelled) return;
+        textLayerInstance = new pdfjsLib.TextLayer({
+          textContentSource: textContent,
+          container: textLayerEl,
+          viewport,
+        });
+        await textLayerInstance.render();
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to render PDF page.");
+        if (err instanceof Error && err.name === "RenderingCancelledException") return;
+        setError(formatError(err));
       });
 
     return () => {
       cancelled = true;
       renderTask?.cancel();
+      textLayerInstance?.cancel();
     };
-  }, [pageNum, scale, pageCount]);
+  }, [pageNum, scale, pageCount, revision]);
+
+  // Full-text search across all pages.
+  useEffect(() => {
+    const doc = docRef.current;
+    const q = searchQuery.trim().toLowerCase();
+    if (!doc || !q || pageCount === 0) {
+      setSearchHits([]);
+      setActiveHitIdx(0);
+      onMatchStateChange?.({ currentMatch: 0, totalMatches: 0 });
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      if (pageTextsRef.current.length !== doc.numPages) {
+        const texts: string[] = [];
+        for (let p = 1; p <= doc.numPages; p++) {
+          if (cancelled) return;
+          const page = await doc.getPage(p);
+          const content = await page.getTextContent();
+          const joined = content.items
+            .map((item) => ("str" in item ? item.str : ""))
+            .join(" ");
+          texts.push(joined);
+        }
+        pageTextsRef.current = texts;
+      }
+      if (cancelled) return;
+      const hits: SearchHit[] = [];
+      pageTextsRef.current.forEach((txt, idx) => {
+        const lower = txt.toLowerCase();
+        let pos = 0;
+        let matchIdx = 0;
+        while ((pos = lower.indexOf(q, pos)) !== -1) {
+          hits.push({ pageNum: idx + 1, matchIndexInPage: matchIdx });
+          pos += q.length;
+          matchIdx += 1;
+        }
+      });
+      setSearchHits(hits);
+      setActiveHitIdx(0);
+      if (hits.length > 0) {
+        setPageNum(hits[0].pageNum);
+        onMatchStateChange?.({ currentMatch: 1, totalMatches: hits.length });
+      } else {
+        onMatchStateChange?.({ currentMatch: 0, totalMatches: 0 });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchQuery, pageCount, revision, onMatchStateChange]);
+
+  const jumpHit = useCallback(
+    (delta: number) => {
+      if (searchHits.length === 0) return;
+      const nextIdx = (activeHitIdx + delta + searchHits.length) % searchHits.length;
+      setActiveHitIdx(nextIdx);
+      setPageNum(searchHits[nextIdx].pageNum);
+      onMatchStateChange?.({ currentMatch: nextIdx + 1, totalMatches: searchHits.length });
+    },
+    [searchHits, activeHitIdx, onMatchStateChange]
+  );
+
+  // Highlight matching spans in the active page's text layer.
+  useEffect(() => {
+    const el = textLayerRef.current;
+    if (!el) return;
+    const q = searchQuery.trim().toLowerCase();
+    el.querySelectorAll("span").forEach((span) => {
+      span.classList.remove("pdf-match", "pdf-match-active");
+      if (q && (span.textContent ?? "").toLowerCase().includes(q)) {
+        span.classList.add("pdf-match");
+      }
+    });
+  }, [searchQuery, pageNum, scale, revision]);
+
+  // Keyboard navigation.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (e.key === "ArrowLeft" && pageNum > 1) {
+        setPageNum((p) => p - 1);
+      } else if (e.key === "ArrowRight" && pageNum < pageCount) {
+        setPageNum((p) => p + 1);
+      } else if (mod && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        setScale((s) => Math.min(3, +(s + 0.25).toFixed(2)));
+      } else if (mod && e.key === "-") {
+        e.preventDefault();
+        setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)));
+      } else if (mod && e.key === "0") {
+        e.preventDefault();
+        setScale(1);
+      } else if (editMode && mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) void handleRedo();
+        else void handleUndo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pageNum, pageCount, editMode, handleUndo, handleRedo]);
+
+  const handleOverlayMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!editMode || tool === "select") return;
+    const rect = pageContainerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (tool === "text") {
+      const label = noteText.trim() || "Note";
+      const xRatio = x / rect.width;
+      const yRatio = y / rect.height;
+      void applyPdfMutation(async (pdfLib, pdfDoc) => {
+        const page = pdfDoc.getPage(pageNum - 1);
+        const { width, height } = page.getSize();
+        const font = await pdfDoc.embedFont(pdfLib.StandardFonts.Helvetica);
+        const [r, g, b] = hexToRgbTuple(noteColor);
+        page.drawText(label, {
+          x: xRatio * width,
+          y: height - yRatio * height - 14,
+          size: 14,
+          font,
+          color: pdfLib.rgb(r, g, b),
+        });
+      });
+      return;
+    }
+
+    if (tool === "highlight") {
+      setDragRect({ startX: x, startY: y, endX: x, endY: y });
+    }
+  };
+
+  const handleOverlayMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!dragRect || tool !== "highlight") return;
+    const rect = pageContainerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setDragRect({
+      ...dragRect,
+      endX: Math.min(Math.max(0, e.clientX - rect.left), rect.width),
+      endY: Math.min(Math.max(0, e.clientY - rect.top), rect.height),
+    });
+  };
+
+  const handleOverlayMouseUp = () => {
+    if (!dragRect || tool !== "highlight") return;
+    const rect = pageContainerRef.current?.getBoundingClientRect();
+    const captured = dragRect;
+    setDragRect(null);
+    if (!rect) return;
+
+    const minX = Math.min(captured.startX, captured.endX);
+    const minY = Math.min(captured.startY, captured.endY);
+    const rawW = Math.abs(captured.endX - captured.startX);
+    const rawH = Math.abs(captured.endY - captured.startY);
+    // Allow a single click to place a preset highlight bar.
+    const w = rawW < 8 ? 140 : rawW;
+    const h = rawH < 8 ? 20 : rawH;
+    const xRatio = minX / rect.width;
+    const yRatio = minY / rect.height;
+    const wRatio = w / rect.width;
+    const hRatio = h / rect.height;
+
+    void applyPdfMutation((pdfLib, pdfDoc) => {
+      const page = pdfDoc.getPage(pageNum - 1);
+      const { width, height } = page.getSize();
+      const [r, g, b] = hexToRgbTuple(highlightColor);
+      page.drawRectangle({
+        x: xRatio * width,
+        y: height - (yRatio + hRatio) * height,
+        width: wRatio * width,
+        height: hRatio * height,
+        color: pdfLib.rgb(r, g, b),
+        opacity: 0.42,
+      });
+    });
+  };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      save: async (saveAsPath?: string) => {
+        const bytes = await ensureBytesLoaded();
+        const res = await savePdfBytes({
+          docId,
+          bytesBase64: uint8ToBase64(bytes),
+          saveAsPath,
+        });
+        markDirty(false);
+        return res;
+      },
+      nextMatch: () => jumpHit(1),
+      prevMatch: () => jumpHit(-1),
+    }),
+    [docId, ensureBytesLoaded, markDirty, jumpHit]
+  );
+
+  const commitPageJump = () => {
+    const parsed = parseInt(pageInput, 10);
+    if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= pageCount) {
+      setPageNum(parsed);
+    } else {
+      setPageInput(String(pageNum));
+    }
+  };
 
   return (
     <div className="pdf-shell">
-      <div className="pdf-controls">
-        <button className="mac-btn" type="button" disabled={pageNum <= 1} onClick={() => setPageNum((p) => p - 1)}>
+      <div className="editor-toolbar">
+        <button
+          className={`mac-btn pill-tool ${thumbsOpen ? "active" : ""}`}
+          type="button"
+          onClick={() => setThumbsOpen((v) => !v)}
+        >
+          Pages
+        </button>
+        <span className="toolbar-divider" />
+        <button
+          className="mac-btn pill-tool"
+          type="button"
+          disabled={pageNum <= 1}
+          onClick={() => setPageNum((p) => p - 1)}
+        >
           Prev
         </button>
-        <span className="pdf-status">
-          {pageCount ? `${pageNum} / ${pageCount}` : "-"}
-        </span>
+        <input
+          className="pdf-page-input"
+          type="text"
+          inputMode="numeric"
+          aria-label="Page number"
+          value={pageInput}
+          onChange={(e) => setPageInput(e.target.value)}
+          onBlur={commitPageJump}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitPageJump();
+          }}
+        />
+        <span className="pdf-status">/ {pageCount || "-"}</span>
         <button
-          className="mac-btn"
+          className="mac-btn pill-tool"
           type="button"
           disabled={pageNum >= pageCount}
           onClick={() => setPageNum((p) => p + 1)}
         >
           Next
         </button>
-        <span className="toolbar-spacer" />
-        <button className="mac-btn" type="button" onClick={() => setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)))}>
+        <span className="toolbar-divider" />
+        <button
+          className="mac-btn pill-tool"
+          type="button"
+          onClick={() => setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)))}
+        >
           -
         </button>
         <span className="pdf-status">{Math.round(scale * 100)}%</span>
-        <button className="mac-btn" type="button" onClick={() => setScale((s) => Math.min(3, +(s + 0.25).toFixed(2)))}>
+        <button
+          className="mac-btn pill-tool"
+          type="button"
+          onClick={() => setScale((s) => Math.min(3, +(s + 0.25).toFixed(2)))}
+        >
           +
         </button>
+        <button className="mac-btn pill-tool" type="button" onClick={() => setScale(1)}>
+          100%
+        </button>
+        <button className="mac-btn pill-tool" type="button" onClick={() => void fitWidth()}>
+          Fit Width
+        </button>
+        <span className="toolbar-spacer" />
+        {busy && <span className="status-pill">Updating...</span>}
+        {editMode && dirty && <span className="status-pill">Edited</span>}
       </div>
+
+      {editMode && (
+        <div className="editor-subtoolbar">
+          <button
+            className={`mac-btn pill-tool ${tool === "select" ? "active" : ""}`}
+            type="button"
+            onClick={() => setTool("select")}
+          >
+            Select
+          </button>
+          <button
+            className={`mac-btn pill-tool ${tool === "text" ? "active" : ""}`}
+            type="button"
+            onClick={() => setTool("text")}
+          >
+            Text Note
+          </button>
+          <button
+            className={`mac-btn pill-tool ${tool === "highlight" ? "active" : ""}`}
+            type="button"
+            onClick={() => setTool("highlight")}
+          >
+            Highlight
+          </button>
+          {tool === "text" && (
+            <>
+              <input
+                className="mac-search compact"
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                placeholder="Note text..."
+              />
+              <div className="swatch-row">
+                {["#17161B", "#3760F9", "#DC2626"].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`color-dot ${noteColor === c ? "active" : ""}`}
+                    style={{ background: c }}
+                    onClick={() => setNoteColor(c)}
+                    title={c}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+          {tool === "highlight" && (
+            <div className="swatch-row">
+              {["#D2FC59", "#DAD9FB", "#FDE047"].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`color-dot ${highlightColor === c ? "active" : ""}`}
+                  style={{ background: c }}
+                  onClick={() => setHighlightColor(c)}
+                  title={c}
+                />
+              ))}
+            </div>
+          )}
+          <span className="toolbar-divider" />
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={busy}
+            onClick={() => void rotateCurrentPage(90)}
+          >
+            Rotate 90°
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={busy || pageNum <= 1}
+            onClick={() => void moveCurrentPage(-1)}
+          >
+            Move Up
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={busy || pageNum >= pageCount}
+            onClick={() => void moveCurrentPage(1)}
+          >
+            Move Down
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={busy || pageCount <= 1}
+            onClick={() => void deleteCurrentPage()}
+          >
+            Delete Page
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={busy}
+            onClick={() => mergeInputRef.current?.click()}
+          >
+            Merge PDF
+          </button>
+          <input
+            ref={mergeInputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            hidden
+            onChange={(e) => void handleMergePdf(e)}
+          />
+          {formFields.length > 0 && (
+            <button
+              className={`mac-btn pill-tool ${formsOpen ? "active" : ""}`}
+              type="button"
+              onClick={() => setFormsOpen((v) => !v)}
+            >
+              Forms ({formFields.length})
+            </button>
+          )}
+          <span className="toolbar-spacer" />
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={busy || undoStack.length === 0}
+            onClick={() => void handleUndo()}
+          >
+            Undo
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={busy || redoStack.length === 0}
+            onClick={() => void handleRedo()}
+          >
+            Redo
+          </button>
+        </div>
+      )}
+
       {error && <div className="viewer-inline-error">{error}</div>}
-      <div className="pdf-canvas-wrap">
-        {loading && !error && <div className="pdf-loading">Loading PDF...</div>}
-        <canvas ref={canvasRef} style={{ display: loading || error ? "none" : "block" }} />
+
+      <div className="pdf-body">
+        {thumbsOpen && pageCount > 0 && (
+          <aside className="pdf-thumbs-sidebar" aria-label="PDF page thumbnails">
+            {Array.from({ length: pageCount }, (_, i) => i + 1).map((p) => (
+              <PdfThumbnail
+                key={p}
+                doc={docRef.current}
+                pageNum={p}
+                active={p === pageNum}
+                revision={revision}
+                onClick={() => setPageNum(p)}
+              />
+            ))}
+          </aside>
+        )}
+
+        <div className="pdf-canvas-wrap" ref={stageRef}>
+          {loading && !error && <div className="pdf-loading">Loading PDF...</div>}
+          <div
+            ref={pageContainerRef}
+            className={`pdf-page-container ${editMode && tool !== "select" ? `tool-${tool}` : ""}`}
+            style={{ display: loading || error ? "none" : "inline-block" }}
+            onMouseDown={handleOverlayMouseDown}
+            onMouseMove={handleOverlayMouseMove}
+            onMouseUp={handleOverlayMouseUp}
+          >
+            <canvas ref={canvasRef} />
+            <div ref={textLayerRef} className="pdf-text-layer" />
+            {dragRect && (
+              <div
+                className="pdf-drag-rect"
+                style={{
+                  left: Math.min(dragRect.startX, dragRect.endX),
+                  top: Math.min(dragRect.startY, dragRect.endY),
+                  width: Math.abs(dragRect.endX - dragRect.startX),
+                  height: Math.abs(dragRect.endY - dragRect.startY),
+                  background: highlightColor,
+                }}
+              />
+            )}
+          </div>
+        </div>
+
+        {editMode && formsOpen && formFields.length > 0 && (
+          <aside className="pdf-forms-sidebar" aria-label="PDF form fields">
+            <div className="sidebar-section-label">Form Fields</div>
+            <div className="pdf-forms-list">
+              {formFields.map((field) => (
+                <label key={field.name} className="pdf-form-row">
+                  <span className="pdf-form-name">{field.name}</span>
+                  {field.kind === "checkbox" ? (
+                    <input
+                      type="checkbox"
+                      checked={Boolean(field.value)}
+                      onChange={(e) => void handleFormFieldCommit(field, e.target.checked)}
+                    />
+                  ) : field.kind === "dropdown" || field.kind === "radio" ? (
+                    <select
+                      className="mac-select"
+                      value={String(field.value)}
+                      onChange={(e) => void handleFormFieldCommit(field, e.target.value)}
+                    >
+                      <option value="">Select...</option>
+                      {(field.options ?? []).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      className="mac-search full"
+                      defaultValue={String(field.value)}
+                      onBlur={(e) => {
+                        if (e.target.value !== String(field.value)) {
+                          void handleFormFieldCommit(field, e.target.value);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                    />
+                  )}
+                </label>
+              ))}
+            </div>
+          </aside>
+        )}
       </div>
     </div>
   );
-}
+});

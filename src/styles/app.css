@@ -1087,3 +1087,833 @@ mark.folio-find {
     border-color: var(--hairline);
   }
 }
+
+/* ============================================================================
+   Phase 3A: Flat Brand-Strict Viewers & Editors
+   Cobalt #3760F9, Ink #17161B, Acid Lime #D2FC59, Lavender #DAD9FB,
+   Paper #FFFFFF, Gray #F1F2F6. Flat colour, pill controls, zero gradients.
+   ============================================================================ */
+
+.dirty-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 7px;
+  border-radius: 999px;
+  background: var(--folio-lime);
+  border: 1px solid rgba(23, 22, 27, 0.25);
+  vertical-align: middle;
+}
+
+.search-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.match-pill {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--control-bg);
+  white-space: nowrap;
+}
+
+.disk-changed-banner {
+  position: absolute;
+  top: 60px;
+  right: 16px;
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--folio-lavender);
+  color: var(--folio-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+mark.folio-find {
+  background: rgba(210, 252, 89, 0.65);
+  color: #17161b;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+mark.folio-find.folio-find-active {
+  background: var(--folio-lime);
+  color: #17161b;
+  outline: 2px solid var(--folio-blue);
+}
+
+.editor-toolbar,
+.editor-subtoolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--canvas);
+}
+
+.editor-subtoolbar {
+  background: #f1f2f6;
+}
+
+@media (prefers-color-scheme: dark) {
+  .editor-subtoolbar {
+    background: #1f1e25;
+  }
+}
+
+.pill-tool {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--hairline);
+  margin: 0 2px;
+}
+
+.segmented-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--control-bg);
+}
+
+.mac-search.compact {
+  width: 130px;
+  height: 26px;
+  border-radius: 999px;
+  padding: 0 10px;
+}
+
+.swatch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.color-dot {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgba(23, 22, 27, 0.22);
+  cursor: pointer;
+}
+
+.color-dot.active {
+  outline: 2px solid var(--folio-blue);
+  outline-offset: 1px;
+}
+
+.meta-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--control-bg);
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* --- Markdown Viewer & Split Editor --- */
+
+.md-editor-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.md-split-pane {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.md-raw-col {
+  border-right: 1px solid var(--hairline);
+  min-height: 0;
+  display: flex;
+}
+
+.md-raw-textarea {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  padding: 20px 24px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.md-preview-col {
+  min-height: 0;
+  overflow: auto;
+  background: var(--canvas);
+}
+
+.md-wysiwyg-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.tiptap-shell.is-embedded .editor-toolbar {
+  background: #f1f2f6;
+}
+
+@media (prefers-color-scheme: dark) {
+  .tiptap-shell.is-embedded .editor-toolbar {
+    background: #1f1e25;
+  }
+}
+
+/* highlight.js flat token palette */
+.doc-prose pre code.hljs {
+  display: block;
+  background: transparent;
+  color: var(--fg);
+}
+.hljs-comment,
+.hljs-quote {
+  color: #757485;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-type {
+  color: #3760f9;
+  font-weight: 600;
+}
+.hljs-string,
+.hljs-attr,
+.hljs-addition {
+  color: #15803d;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol {
+  color: #b45309;
+}
+.hljs-title,
+.hljs-section,
+.hljs-name {
+  color: #6d28d9;
+}
+.hljs-deletion {
+  color: #b91c1c;
+}
+@media (prefers-color-scheme: dark) {
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-built_in,
+  .hljs-type {
+    color: #93adff;
+  }
+  .hljs-string,
+  .hljs-attr,
+  .hljs-addition {
+    color: #d2fc59;
+  }
+  .hljs-number,
+  .hljs-literal,
+  .hljs-symbol {
+    color: #fcd34d;
+  }
+  .hljs-title,
+  .hljs-section,
+  .hljs-name {
+    color: #dad9fb;
+  }
+}
+
+/* --- DOCX Paper Page Layout --- */
+
+.docx-stage {
+  min-height: 100%;
+  padding: 28px 24px 56px;
+  background: #f1f2f6;
+}
+
+@media (prefers-color-scheme: dark) {
+  .docx-stage {
+    background: #121116;
+  }
+}
+
+.docx-page {
+  max-width: 816px;
+  min-height: 920px;
+  margin: 0 auto;
+  padding: 56px 64px;
+  background: #ffffff;
+  color: #17161b;
+  border: 1px solid rgba(23, 22, 27, 0.1);
+  border-radius: 10px;
+}
+
+.docx-editor-page {
+  margin-top: 24px;
+  margin-bottom: 48px;
+}
+
+.docx-page header.docx-header {
+  margin-bottom: 24px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(23, 22, 27, 0.12);
+  font-size: 12px;
+  color: #52515e;
+}
+
+.docx-page footer.docx-footer {
+  margin-top: 32px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(23, 22, 27, 0.12);
+  font-size: 12px;
+  color: #52515e;
+}
+
+.docx-page table th {
+  background: #f1f2f6;
+  font-weight: 600;
+}
+
+/* --- PDF Viewer & Editor --- */
+
+.pdf-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.pdf-thumbs-sidebar {
+  width: 148px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 10px 8px;
+  border-right: 1px solid var(--hairline);
+  background: #f1f2f6;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pdf-thumbs-sidebar {
+    background: #1f1e25;
+  }
+}
+
+.pdf-thumb-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pdf-thumb-item.active {
+  border-color: var(--folio-blue);
+  background: var(--accent-soft);
+}
+
+.pdf-thumb-canvas {
+  display: block;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  background: #ffffff;
+}
+
+.pdf-thumb-label {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+
+.pdf-page-input {
+  width: 48px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.pdf-page-container {
+  position: relative;
+  display: inline-block;
+  border: 1px solid var(--hairline);
+  background: #ffffff;
+  border-radius: 4px;
+  overflow: hidden;
+  align-self: flex-start;
+}
+
+.pdf-page-container.tool-text {
+  cursor: text;
+}
+
+.pdf-page-container.tool-highlight {
+  cursor: crosshair;
+}
+
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  user-select: text;
+  pointer-events: auto;
+}
+
+.pdf-page-container.tool-text .pdf-text-layer,
+.pdf-page-container.tool-highlight .pdf-text-layer {
+  pointer-events: none;
+}
+
+.pdf-text-layer span {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  transform-origin: 0% 0%;
+}
+
+.pdf-text-layer span::selection {
+  background: rgba(55, 96, 249, 0.28);
+}
+
+.pdf-text-layer span.pdf-match {
+  background: rgba(210, 252, 89, 0.55);
+  border-radius: 2px;
+}
+
+.pdf-drag-rect {
+  position: absolute;
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.pdf-forms-sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--hairline);
+  background: var(--canvas);
+  padding-bottom: 16px;
+}
+
+.pdf-forms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 12px;
+}
+
+.pdf-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.pdf-form-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  word-break: break-word;
+}
+
+/* --- Tabular Viewer & Formula Editor --- */
+
+.cell-address-pill {
+  min-width: 44px;
+  height: 26px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--folio-lavender);
+  color: var(--folio-ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.formula-bar-input {
+  flex: 1;
+  min-width: 140px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.formula-bar-input:focus {
+  outline: none;
+  border-color: var(--folio-blue);
+}
+
+.inline-add-sheet {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cell-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cell-selected {
+  outline: 2px solid var(--folio-blue);
+  outline-offset: -2px;
+  background: rgba(55, 96, 249, 0.08);
+}
+
+.cell-edited {
+  background: rgba(210, 252, 89, 0.28);
+}
+
+.tabular-row-added {
+  background: rgba(218, 217, 251, 0.25);
+}
+
+.cell-inline-input {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+/* --- PPTX Viewer & Editor --- */
+
+.pptx-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.pptx-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.pptx-thumbs {
+  width: 176px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 10px 8px;
+  border-right: 1px solid var(--hairline);
+  background: #f1f2f6;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pptx-thumbs {
+    background: #1f1e25;
+  }
+}
+
+.pptx-thumb-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pptx-thumb-item.active {
+  border-color: var(--folio-blue);
+  background: var(--accent-soft);
+}
+
+.pptx-thumb-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+}
+
+.pptx-thumb-num {
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pptx-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pptx-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+  background: #f1f2f6;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pptx-stage {
+    background: #121116;
+  }
+}
+
+.pptx-canvas {
+  position: relative;
+  width: min(100%, 960px);
+  overflow: hidden;
+  border: 1px solid rgba(23, 22, 27, 0.14);
+  border-radius: 10px;
+  background: #ffffff;
+  color: #17161b;
+}
+
+.pptx-elem-img {
+  position: absolute;
+  object-fit: contain;
+}
+
+.pptx-textbox {
+  position: absolute;
+  overflow: hidden;
+  word-wrap: break-word;
+  line-height: 1.28;
+}
+
+.pptx-para.has-bullet {
+  position: relative;
+}
+
+.pptx-para.has-bullet::before {
+  content: "\2022";
+  position: absolute;
+  left: 3px;
+}
+
+.pptx-table-wrap {
+  position: absolute;
+  overflow: auto;
+}
+
+.pptx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.pptx-table.is-thumb {
+  font-size: 4px;
+}
+
+.pptx-table th,
+.pptx-table td {
+  border: 1px solid rgba(23, 22, 27, 0.2);
+  padding: 4px 6px;
+}
+
+.pptx-table th {
+  background: #f1f2f6;
+  font-weight: 600;
+}
+
+.pptx-simple-layout {
+  padding: 8% 7%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pptx-simple-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  color: #17161b;
+}
+
+.pptx-simple-body {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 18px;
+  line-height: 1.45;
+  color: #17161b;
+}
+
+.pptx-simple-layout.is-thumb .pptx-simple-title {
+  font-size: 7px;
+}
+
+.pptx-simple-layout.is-thumb .pptx-simple-body {
+  font-size: 5px;
+  padding-left: 8px;
+}
+
+.pptx-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas);
+}
+
+.pptx-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pptx-bg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pptx-notes-bar {
+  padding: 10px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pptx-notes-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+}
+
+.pptx-notes-input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+/* --- Image Viewer & Canvas Editor --- */
+
+.image-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.image-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 24px;
+  background: #f1f2f6;
+}
+
+@media (prefers-color-scheme: dark) {
+  .image-stage {
+    background: #121116;
+  }
+}
+
+.image-stage.is-checkerboard {
+  background-color: #f1f2f6;
+  background-image:
+    linear-gradient(45deg, rgba(23, 22, 27, 0.07) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(23, 22, 27, 0.07) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(23, 22, 27, 0.07) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(23, 22, 27, 0.07) 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+.image-preview-img {
+  display: block;
+  border-radius: 6px;
+}
+
+.image-canvas-wrap {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+}
+
+.image-editor-canvas {
+  display: block;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+}
+
+.image-editor-canvas.is-drawing {
+  cursor: crosshair;
+}
+
+.image-crop-box {
+  position: absolute;
+  border: 2px dashed var(--folio-blue);
+  background: rgba(55, 96, 249, 0.14);
+  pointer-events: none;
+}

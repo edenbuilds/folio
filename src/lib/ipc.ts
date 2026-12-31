@@ -1,9 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DocumentMetadata, OpenDocumentResponse, SheetPage } from "../types/document";
+import { save } from "@tauri-apps/plugin-dialog";
+import type {
+  CellEdit,
+  DocumentMetadata,
+  OpenDocumentResponse,
+  PptxSlideEdit,
+  SampleFileInfo,
+  SaveResponse,
+  SheetPage,
+} from "../types/document";
 
 export const usesNativeVibrancy = () => invoke<boolean>("uses_native_vibrancy");
 
 export const getSamplesDir = () => invoke<string | null>("get_samples_dir");
+
+export const listSampleFiles = () => invoke<SampleFileInfo[]>("list_sample_files");
 
 export const drainPendingOpens = () => invoke<string[]>("drain_pending_opens");
 
@@ -23,6 +34,97 @@ export const readSheetPage = (args: {
 
 export const closeDocument = (docId: string) =>
   invoke<void>("close_document", { docId });
+
+export const saveMarkdown = (args: {
+  docId: string;
+  markdown: string;
+  saveAsPath?: string;
+}) =>
+  invoke<SaveResponse>("save_markdown", {
+    docId: args.docId,
+    markdown: args.markdown,
+    saveAsPath: args.saveAsPath ?? null,
+  });
+
+export const saveDocx = (args: {
+  docId: string;
+  html: string;
+  saveAsPath?: string;
+}) =>
+  invoke<SaveResponse>("save_docx", {
+    docId: args.docId,
+    html: args.html,
+    saveAsPath: args.saveAsPath ?? null,
+  });
+
+export const saveTabular = (args: {
+  docId: string;
+  sheetIndex: number;
+  edits: CellEdit[];
+  fullRowsIfCsv?: string[][];
+  addedSheets?: string[];
+  deletedRows?: [number, number][];
+  addedRows?: [number, string[]][];
+  saveAsPath?: string;
+}) =>
+  invoke<SaveResponse>("save_tabular", {
+    docId: args.docId,
+    sheetIndex: args.sheetIndex,
+    edits: args.edits,
+    fullRowsIfCsv: args.fullRowsIfCsv ?? null,
+    addedSheets: args.addedSheets ?? null,
+    deletedRows: args.deletedRows ?? null,
+    addedRows: args.addedRows ?? null,
+    saveAsPath: args.saveAsPath ?? null,
+  });
+
+export const savePptx = (args: {
+  docId: string;
+  slides: PptxSlideEdit[];
+  saveAsPath?: string;
+}) =>
+  invoke<SaveResponse>("save_pptx", {
+    docId: args.docId,
+    slides: args.slides,
+    saveAsPath: args.saveAsPath ?? null,
+  });
+
+export const savePdfBytes = (args: {
+  docId: string;
+  bytesBase64: string;
+  saveAsPath?: string;
+}) =>
+  invoke<SaveResponse>("save_pdf_bytes", {
+    docId: args.docId,
+    bytesBase64: args.bytesBase64,
+    saveAsPath: args.saveAsPath ?? null,
+  });
+
+export const saveImageBytes = (args: {
+  docId: string;
+  bytesBase64: string;
+  saveAsPath?: string;
+}) =>
+  invoke<SaveResponse>("save_image_bytes", {
+    docId: args.docId,
+    bytesBase64: args.bytesBase64,
+    saveAsPath: args.saveAsPath ?? null,
+  });
+
+export const readPdfBytes = (docId: string) =>
+  invoke<string>("read_pdf_bytes", { docId });
+
+export async function promptSaveAs(args: {
+  defaultPath?: string;
+  filterName: string;
+  extensions: string[];
+}): Promise<string | null> {
+  const result = await save({
+    defaultPath: args.defaultPath,
+    filters: [{ name: args.filterName, extensions: args.extensions }],
+  });
+  return typeof result === "string" && result.trim().length > 0 ? result : null;
+}
 
 export const byokAvailable = () => invoke<boolean>("byok_available");
 

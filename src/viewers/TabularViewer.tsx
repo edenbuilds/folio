@@ -1,42 +1,156 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { readSheetPage } from "../lib/ipc";
-import type { SheetInfo } from "../types/document";
+import { columnIndexToLabel, formatError, isNumericString } from "../lib/format";
+import { readSheetPage, saveTabular } from "../lib/ipc";
+import type { CellEdit, DocKind, EditorSaveHandle, SheetInfo } from "../types/document";
 
 const PAGE_SIZE = 200;
 const ROW_HEIGHT = 30;
 
+interface EditSnapshot {
+  cellEdits: Record<string, string>; // key: `${sheetIndex}:${absRow}:${col}`
+  addedRows: Record<number, string[][]>; // sheetIndex -> appended rows
+  deletedRows: Record<number, number[]>; // sheetIndex -> sorted deleted absRow indices
+  addedSheets: string[];
+}
+
+function emptySnapshot(): EditSnapshot {
+  return {
+    cellEdits: {},
+    addedRows: {},
+    deletedRows: {},
+    addedSheets: [],
+  };
+}
+
+function cloneSnapshot(snap: EditSnapshot): EditSnapshot {
+  return {
+    cellEdits: { ...snap.cellEdits },
+    addedRows: Object.fromEntries(
+      Object.entries(snap.addedRows).map(([k, rows]) => [k, rows.map((r) => [...r])])
+    ),
+    deletedRows: Object.fromEntries(
+      Object.entries(snap.deletedRows).map(([k, arr]) => [k, [...arr]])
+    ),
+    addedSheets: [...snap.addedSheets],
+  };
+}
+
+function isSnapshotDirty(snap: EditSnapshot): boolean {
+  if (Object.keys(snap.cellEdits).length > 0) return true;
+  if (snap.addedSheets.length > 0) return true;
+  if (Object.values(snap.addedRows).some((rows) => rows.length > 0)) return true;
+  if (Object.values(snap.deletedRows).some((rows) => rows.length > 0)) return true;
+  return false;
+}
+
+interface SelectedCell {
+  absRow: number; // 0 = header row, >=1 = data rows
+  col: number;
+}
+
 interface Props {
   docId: string;
+  docKind: DocKind;
   sheets: SheetInfo[];
   activeSheetIndex: number;
   onSelectSheet: (index: number) => void;
   searchQuery: string;
+  editMode: boolean;
+  onDirtyChange: (dirty: boolean) => void;
   onScrollTopChange: (scrollTop: number) => void;
 }
 
-export function TabularViewer({
-  docId,
-  sheets,
-  activeSheetIndex,
-  onSelectSheet,
-  searchQuery,
-  onScrollTopChange,
-}: Props) {
+function highlightMatch(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q || !text) return text;
+  const lower = text.toLowerCase();
+  const qLower = q.toLowerCase();
+  const idx = lower.indexOf(qLower);
+  if (idx === -1) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="folio-find">{text.slice(idx, idx + q.length)}</mark>
+      {text.slice(idx + q.length)}
+    </>
+  );
+}
+
+export const TabularViewer = forwardRef<EditorSaveHandle, Props>(function TabularViewer(
+  {
+    docId,
+    docKind,
+    sheets,
+    activeSheetIndex,
+    onSelectSheet,
+    searchQuery,
+    editMode,
+    onDirtyChange,
+    onScrollTopChange,
+  },
+  ref
+) {
   const [headers, setHeaders] = useState<string[]>([]);
   const [colCount, setColCount] = useState(0);
   const [matchedRows, setMatchedRows] = useState(0);
   const [totalRows, setTotalRows] = useState(0);
   const [pages, setPages] = useState<Map<number, string[][]>>(() => new Map());
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const [snap, setSnap] = useState<EditSnapshot>(() => emptySnapshot());
+  const [undoStack, setUndoStack] = useState<EditSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<EditSnapshot[]>([]);
+  const [selected, setSelected] = useState<SelectedCell | null>(null);
+  const [editingCell, setEditingCell] = useState<SelectedCell | null>(null);
+  const [draftValue, setDraftValue] = useState("");
+  const [newSheetName, setNewSheetName] = useState("");
+  const [addingSheet, setAddingSheet] = useState(false);
 
   const inFlight = useRef<Set<number>>(new Set());
-  // Generation token invalidates stale async responses after sheet/filter/doc changes.
   const genRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inlineInputRef = useRef<HTMLInputElement>(null);
+
+  const isVirtualAddedSheet = activeSheetIndex >= sheets.length;
+
+  const allSheets = useMemo<SheetInfo[]>(() => {
+    const extras = snap.addedSheets.map((name, i) => ({
+      index: sheets.length + i,
+      name,
+      rowCount: (snap.addedRows[sheets.length + i] ?? []).length,
+      colCount: Math.max(colCount, 6),
+      hidden: false,
+      hasHeader: true,
+      frozenRows: 1,
+    }));
+    return [...sheets, ...extras];
+  }, [sheets, snap.addedSheets, snap.addedRows, colCount]);
+
+  useEffect(() => {
+    onDirtyChange(isSnapshotDirty(snap));
+  }, [snap, onDirtyChange]);
 
   const loadPage = useCallback(
     async (pageIdx: number, gen: number, isReset = false) => {
+      if (activeSheetIndex >= sheets.length) {
+        setHeaders(Array.from({ length: 6 }, (_, i) => columnIndexToLabel(i)));
+        setColCount(6);
+        setMatchedRows(0);
+        setTotalRows(0);
+        setPages(new Map());
+        return;
+      }
       if (!isReset && inFlight.current.has(pageIdx)) {
         return;
       }
@@ -62,18 +176,14 @@ export function TabularViewer({
         });
       } catch (err) {
         if (gen !== genRef.current) return;
-        const msg =
-          typeof err === "object" && err !== null && "message" in err
-            ? String((err as { message: unknown }).message)
-            : String(err);
-        setError(msg);
+        setError(formatError(err));
       } finally {
         if (gen === genRef.current) {
           inFlight.current.delete(pageIdx);
         }
       }
     },
-    [docId, activeSheetIndex, searchQuery]
+    [docId, activeSheetIndex, searchQuery, sheets.length]
   );
 
   useEffect(() => {
@@ -82,13 +192,39 @@ export function TabularViewer({
     inFlight.current.clear();
     setPages(new Map());
     setError(null);
+    setSelected(null);
+    setEditingCell(null);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     onScrollTopChange(0);
     void loadPage(0, currentGen, true);
   }, [docId, activeSheetIndex, searchQuery, loadPage, onScrollTopChange]);
 
+  const deletedSet = useMemo(
+    () => new Set(snap.deletedRows[activeSheetIndex] ?? []),
+    [snap.deletedRows, activeSheetIndex]
+  );
+
+  const extraRows = useMemo(
+    () => snap.addedRows[activeSheetIndex] ?? [],
+    [snap.addedRows, activeSheetIndex]
+  );
+
+  const displayCols = Math.max(colCount, headers.length, 1);
+
+  const visibleBaseRowIndices = useMemo(() => {
+    if (isVirtualAddedSheet) return [];
+    const list: number[] = [];
+    for (let i = 0; i < matchedRows; i++) {
+      const absRow = i + 1;
+      if (!deletedSet.has(absRow)) list.push(i);
+    }
+    return list;
+  }, [isVirtualAddedSheet, matchedRows, deletedSet]);
+
+  const totalVisibleRows = visibleBaseRowIndices.length + extraRows.length;
+
   const rowVirtualizer = useVirtualizer({
-    count: matchedRows,
+    count: totalVisibleRows,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 20,
@@ -97,22 +233,398 @@ export function TabularViewer({
   const virtualItems = rowVirtualizer.getVirtualItems();
 
   useEffect(() => {
-    if (virtualItems.length === 0) return;
+    if (virtualItems.length === 0 || isVirtualAddedSheet) return;
     const currentGen = genRef.current;
-    const firstPage = Math.floor(virtualItems[0].index / PAGE_SIZE);
-    const lastPage = Math.floor(virtualItems[virtualItems.length - 1].index / PAGE_SIZE);
+    const baseCount = visibleBaseRowIndices.length;
+    if (baseCount === 0) return;
+    const firstVis = virtualItems[0].index;
+    const lastVis = Math.min(virtualItems[virtualItems.length - 1].index, baseCount - 1);
+    if (firstVis >= baseCount) return;
+    const firstRaw = visibleBaseRowIndices[firstVis];
+    const lastRaw = visibleBaseRowIndices[lastVis];
+    const firstPage = Math.floor(firstRaw / PAGE_SIZE);
+    const lastPage = Math.floor(lastRaw / PAGE_SIZE);
     for (let p = firstPage; p <= lastPage; p++) {
       if (!pages.has(p) && !inFlight.current.has(p)) {
         void loadPage(p, currentGen);
       }
     }
-  }, [virtualItems, pages, loadPage]);
+  }, [virtualItems, pages, loadPage, isVirtualAddedSheet, visibleBaseRowIndices]);
 
-  const displayCols = Math.max(colCount, headers.length);
+  const getCellValue = useCallback(
+    (absRow: number, col: number): string => {
+      const key = `${activeSheetIndex}:${absRow}:${col}`;
+      if (key in snap.cellEdits) {
+        return snap.cellEdits[key];
+      }
+      if (absRow === 0) {
+        return headers[col] ?? "";
+      }
+      const dataIdx = absRow - 1;
+      if (!isVirtualAddedSheet && dataIdx < matchedRows) {
+        const page = pages.get(Math.floor(dataIdx / PAGE_SIZE));
+        const row = page?.[dataIdx % PAGE_SIZE];
+        return row?.[col] ?? "";
+      }
+      const extraIdx = isVirtualAddedSheet ? dataIdx : dataIdx - matchedRows;
+      return extraRows[extraIdx]?.[col] ?? "";
+    },
+    [activeSheetIndex, snap.cellEdits, headers, isVirtualAddedSheet, matchedRows, pages, extraRows]
+  );
+
+  const pushSnapshot = useCallback(
+    (updater: (next: EditSnapshot) => void) => {
+      setSnap((prev) => {
+        setUndoStack((u) => [...u.slice(-49), cloneSnapshot(prev)]);
+        setRedoStack([]);
+        const next = cloneSnapshot(prev);
+        updater(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const commitCellEdit = useCallback(
+    (cell: SelectedCell, nextVal: string) => {
+      const currentVal = getCellValue(cell.absRow, cell.col);
+      setEditingCell(null);
+      if (currentVal === nextVal) return;
+      pushSnapshot((next) => {
+        const key = `${activeSheetIndex}:${cell.absRow}:${cell.col}`;
+        next.cellEdits[key] = nextVal;
+      });
+    },
+    [activeSheetIndex, getCellValue, pushSnapshot]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setRedoStack((r) => [...r.slice(-49), cloneSnapshot(snap)]);
+      setSnap(last);
+      return prev.slice(0, -1);
+    });
+  }, [snap]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setUndoStack((u) => [...u.slice(-49), cloneSnapshot(snap)]);
+      setSnap(last);
+      return prev.slice(0, -1);
+    });
+  }, [snap]);
+
+  const startEditing = useCallback(
+    (cell: SelectedCell) => {
+      if (!editMode) return;
+      setSelected(cell);
+      setEditingCell(cell);
+      setDraftValue(getCellValue(cell.absRow, cell.col));
+      requestAnimationFrame(() => inlineInputRef.current?.focus());
+    },
+    [editMode, getCellValue]
+  );
+
+  const handleAddRow = () => {
+    pushSnapshot((next) => {
+      const rows = next.addedRows[activeSheetIndex] ?? [];
+      rows.push(Array.from({ length: displayCols }, () => ""));
+      next.addedRows[activeSheetIndex] = rows;
+    });
+    const newAbsRow = (isVirtualAddedSheet ? 0 : matchedRows) + extraRows.length + 1;
+    setSelected({ absRow: newAbsRow, col: 0 });
+    requestAnimationFrame(() => {
+      rowVirtualizer.scrollToIndex(Math.max(0, totalVisibleRows));
+    });
+  };
+
+  const handleDeleteRow = () => {
+    if (!selected || selected.absRow === 0) return;
+    const targetAbsRow = selected.absRow;
+    pushSnapshot((next) => {
+      const baseMax = isVirtualAddedSheet ? 0 : matchedRows;
+      if (targetAbsRow > baseMax) {
+        const extraIdx = targetAbsRow - baseMax - 1;
+        const arr = next.addedRows[activeSheetIndex] ?? [];
+        arr.splice(extraIdx, 1);
+        next.addedRows[activeSheetIndex] = arr;
+      } else {
+        const del = new Set(next.deletedRows[activeSheetIndex] ?? []);
+        del.add(targetAbsRow);
+        next.deletedRows[activeSheetIndex] = Array.from(del).sort((a, b) => a - b);
+      }
+    });
+    setSelected(null);
+  };
+
+  const handleAddSheet = () => {
+    const trimmed = newSheetName.trim();
+    if (!trimmed) return;
+    if (allSheets.some((s) => s.name.toLowerCase() === trimmed.toLowerCase())) {
+      setError(`Sheet "${trimmed}" already exists.`);
+      return;
+    }
+    const newIndex = allSheets.length;
+    pushSnapshot((next) => {
+      next.addedSheets.push(trimmed);
+    });
+    setNewSheetName("");
+    setAddingSheet(false);
+    onSelectSheet(newIndex);
+  };
+
+  useEffect(() => {
+    if (!editMode) return;
+    const onKeyDown = (e: KeyboardEvent | globalThis.KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if (selected && (e.key === "Enter" || e.key === "F2")) {
+        e.preventDefault();
+        startEditing(selected);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editMode, selected, handleUndo, handleRedo, startEditing]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      save: async (saveAsPath?: string) => {
+        setSaving(true);
+        setError(null);
+        try {
+          if (docKind === "csv" || docKind === "tsv") {
+            // Load full dataset cleanly for CSV/TSV atomic rewrite.
+            const fullRows: string[][] = [];
+            const firstPage = await readSheetPage({
+              docId,
+              sheetIndex: 0,
+              offset: 0,
+              limit: PAGE_SIZE,
+            });
+            fullRows.push(
+              firstPage.headers.map((h, c) =>
+                `0:0:${c}` in snap.cellEdits ? snap.cellEdits[`0:0:${c}`] : h
+              )
+            );
+            const total = firstPage.totalRows;
+            const deleted = new Set(snap.deletedRows[0] ?? []);
+            const appendRowIfNotDeleted = (absRow: number, row: string[]) => {
+              if (deleted.has(absRow)) return;
+              fullRows.push(
+                row.map((val, c) => {
+                  const key = `0:${absRow}:${c}`;
+                  return key in snap.cellEdits ? snap.cellEdits[key] : val;
+                })
+              );
+            };
+            firstPage.rows.forEach((r, idx) => appendRowIfNotDeleted(idx + 1, r));
+            for (let offset = PAGE_SIZE; offset < total; offset += PAGE_SIZE) {
+              const p = await readSheetPage({
+                docId,
+                sheetIndex: 0,
+                offset,
+                limit: PAGE_SIZE,
+              });
+              p.rows.forEach((r, idx) => appendRowIfNotDeleted(offset + idx + 1, r));
+            }
+            const extras = snap.addedRows[0] ?? [];
+            extras.forEach((row, idx) => {
+              const absRow = total + idx + 1;
+              fullRows.push(
+                row.map((val, c) => {
+                  const key = `0:${absRow}:${c}`;
+                  return key in snap.cellEdits ? snap.cellEdits[key] : val;
+                })
+              );
+            });
+            const res = await saveTabular({
+              docId,
+              sheetIndex: 0,
+              edits: [],
+              fullRowsIfCsv: fullRows,
+              saveAsPath,
+            });
+            setSnap(emptySnapshot());
+            setUndoStack([]);
+            setRedoStack([]);
+            genRef.current += 1;
+            inFlight.current.clear();
+            setPages(new Map());
+            void loadPage(0, genRef.current, true);
+            return res;
+          }
+
+          // Spreadsheet (XLSX / ODS / XLS) round-trip edits.
+          const edits: CellEdit[] = [];
+          for (const [key, value] of Object.entries(snap.cellEdits)) {
+            const [sStr, rStr, cStr] = key.split(":");
+            if (Number(sStr) === activeSheetIndex) {
+              edits.push({ row: Number(rStr), col: Number(cStr), value });
+            }
+          }
+          const deletedRows: [number, number][] = [];
+          for (const [sStr, rows] of Object.entries(snap.deletedRows)) {
+            for (const row of rows) deletedRows.push([Number(sStr), row]);
+          }
+          const addedRows: [number, string[]][] = [];
+          for (const [sStr, rows] of Object.entries(snap.addedRows)) {
+            for (const row of rows) addedRows.push([Number(sStr), row]);
+          }
+          const res = await saveTabular({
+            docId,
+            sheetIndex: activeSheetIndex,
+            edits,
+            addedSheets: snap.addedSheets.length > 0 ? snap.addedSheets : undefined,
+            deletedRows: deletedRows.length > 0 ? deletedRows : undefined,
+            addedRows: addedRows.length > 0 ? addedRows : undefined,
+            saveAsPath,
+          });
+          setSnap(emptySnapshot());
+          setUndoStack([]);
+          setRedoStack([]);
+          genRef.current += 1;
+          inFlight.current.clear();
+          setPages(new Map());
+          void loadPage(0, genRef.current, true);
+          return res;
+        } catch (err) {
+          setError(formatError(err));
+          return null;
+        } finally {
+          setSaving(false);
+        }
+      },
+    }),
+    [docId, docKind, activeSheetIndex, snap, loadPage]
+  );
+
+  const selectedAddress = selected
+    ? `${columnIndexToLabel(selected.col)}${selected.absRow + 1}`
+    : "--";
+  const formulaBarValue = selected ? getCellValue(selected.absRow, selected.col) : "";
+
+  const handleFormulaKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (!selected) return;
+    if (e.key === "Enter") {
+      commitCellEdit(selected, e.currentTarget.value);
+      e.currentTarget.blur();
+    } else if (e.key === "Escape") {
+      setDraftValue(getCellValue(selected.absRow, selected.col));
+      e.currentTarget.blur();
+    }
+  };
 
   return (
     <div className="tabular-shell">
+      {editMode && (
+        <div className="editor-toolbar">
+          <span className="cell-address-pill">{selectedAddress}</span>
+          <input
+            className="formula-bar-input"
+            aria-label="Cell value or formula"
+            placeholder={selected ? "Enter value or =FORMULA..." : "Select a cell to edit"}
+            disabled={!selected}
+            value={
+              selected
+                ? editingCell &&
+                  editingCell.absRow === selected.absRow &&
+                  editingCell.col === selected.col
+                  ? draftValue
+                  : formulaBarValue
+                : ""
+            }
+            onChange={(e) => {
+              if (!selected) return;
+              setEditingCell(selected);
+              setDraftValue(e.target.value);
+            }}
+            onBlur={(e) => {
+              if (
+                selected &&
+                editingCell &&
+                editingCell.absRow === selected.absRow &&
+                editingCell.col === selected.col
+              ) {
+                commitCellEdit(selected, e.currentTarget.value);
+              }
+            }}
+            onKeyDown={handleFormulaKeyDown}
+          />
+          <span className="toolbar-divider" />
+          <button className="mac-btn pill-tool" type="button" onClick={handleAddRow}>
+            + Row
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={!selected || selected.absRow === 0}
+            onClick={handleDeleteRow}
+          >
+            Delete Row
+          </button>
+          {docKind === "spreadsheet" && (
+            <>
+              {addingSheet ? (
+                <span className="inline-add-sheet">
+                  <input
+                    className="mac-search compact"
+                    placeholder="Sheet name"
+                    value={newSheetName}
+                    onChange={(e) => setNewSheetName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleAddSheet();
+                      if (e.key === "Escape") setAddingSheet(false);
+                    }}
+                    autoFocus
+                  />
+                  <button className="mac-btn pill-tool primary" type="button" onClick={handleAddSheet}>
+                    Add
+                  </button>
+                </span>
+              ) : (
+                <button
+                  className="mac-btn pill-tool"
+                  type="button"
+                  onClick={() => setAddingSheet(true)}
+                >
+                  + Sheet
+                </button>
+              )}
+            </>
+          )}
+          <span className="toolbar-divider" />
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={undoStack.length === 0}
+            onClick={handleUndo}
+          >
+            Undo
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={redoStack.length === 0}
+            onClick={handleRedo}
+          >
+            Redo
+          </button>
+          {saving && <span className="status-pill">Saving...</span>}
+        </div>
+      )}
+
       {error && <div className="viewer-inline-error">{error}</div>}
+
       <div
         className="tabular-viewport"
         ref={scrollRef}
@@ -123,21 +635,49 @@ export function TabularViewer({
           style={{ gridTemplateColumns: `60px repeat(${displayCols}, minmax(124px, 1fr))` }}
         >
           <div className="cell row-num">#</div>
-          {Array.from({ length: displayCols }, (_, c) => (
-            <div className="cell" key={c}>
-              {headers[c] || `Col ${c + 1}`}
-            </div>
-          ))}
+          {Array.from({ length: displayCols }, (_, c) => {
+            const val = getCellValue(0, c) || columnIndexToLabel(c);
+            const isSel = selected?.absRow === 0 && selected?.col === c;
+            const isEdit = editingCell?.absRow === 0 && editingCell?.col === c;
+            return (
+              <div
+                className={`cell tabular-header-cell ${isSel ? "cell-selected" : ""}`}
+                key={c}
+                onClick={() => setSelected({ absRow: 0, col: c })}
+                onDoubleClick={() => startEditing({ absRow: 0, col: c })}
+              >
+                {isEdit ? (
+                  <input
+                    ref={inlineInputRef}
+                    className="cell-inline-input"
+                    value={draftValue}
+                    onChange={(e) => setDraftValue(e.target.value)}
+                    onBlur={() => commitCellEdit({ absRow: 0, col: c }, draftValue)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitCellEdit({ absRow: 0, col: c }, draftValue);
+                      if (e.key === "Escape") setEditingCell(null);
+                    }}
+                  />
+                ) : (
+                  highlightMatch(val, searchQuery)
+                )}
+              </div>
+            );
+          })}
         </div>
 
         <div style={{ height: rowVirtualizer.getTotalSize(), position: "relative" }}>
           {virtualItems.map((item) => {
-            const page = pages.get(Math.floor(item.index / PAGE_SIZE));
-            const row = page?.[item.index % PAGE_SIZE];
+            const isExtra = item.index >= visibleBaseRowIndices.length;
+            const rawDataIdx = isExtra
+              ? matchedRows + (item.index - visibleBaseRowIndices.length)
+              : visibleBaseRowIndices[item.index];
+            const absRow = rawDataIdx + 1;
+
             return (
               <div
                 key={item.key}
-                className="tabular-row"
+                className={`tabular-row ${isExtra ? "tabular-row-added" : ""}`}
                 style={{
                   position: "absolute",
                   top: 0,
@@ -149,11 +689,43 @@ export function TabularViewer({
                 }}
               >
                 <div className="cell row-num">{item.index + 1}</div>
-                {Array.from({ length: displayCols }, (_, c) => (
-                  <div className="cell" key={c} title={row?.[c] ?? ""}>
-                    {row ? row[c] ?? "" : ""}
-                  </div>
-                ))}
+                {Array.from({ length: displayCols }, (_, c) => {
+                  const val = getCellValue(absRow, c);
+                  const numeric = isNumericString(val);
+                  const isSel = selected?.absRow === absRow && selected?.col === c;
+                  const isEdit = editingCell?.absRow === absRow && editingCell?.col === c;
+                  const edited = `${activeSheetIndex}:${absRow}:${c}` in snap.cellEdits;
+                  return (
+                    <div
+                      className={`cell ${numeric ? "cell-num" : ""} ${isSel ? "cell-selected" : ""} ${
+                        edited ? "cell-edited" : ""
+                      }`}
+                      key={c}
+                      title={val}
+                      onClick={() => setSelected({ absRow, col: c })}
+                      onDoubleClick={() => startEditing({ absRow, col: c })}
+                    >
+                      {isEdit ? (
+                        <input
+                          ref={inlineInputRef}
+                          className="cell-inline-input"
+                          value={draftValue}
+                          onChange={(e) => setDraftValue(e.target.value)}
+                          onBlur={() => commitCellEdit({ absRow, col: c }, draftValue)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              commitCellEdit({ absRow, col: c }, draftValue);
+                            } else if (e.key === "Escape") {
+                              setEditingCell(null);
+                            }
+                          }}
+                        />
+                      ) : (
+                        highlightMatch(val, searchQuery)
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
           })}
@@ -161,27 +733,26 @@ export function TabularViewer({
       </div>
 
       <div className="sheet-tabs" role="tablist">
-        {sheets.length > 1 &&
-          sheets.map((s) => (
-            <button
-              key={s.index}
-              role="tab"
-              type="button"
-              aria-selected={s.index === activeSheetIndex}
-              className={s.index === activeSheetIndex ? "mac-btn active" : "mac-btn"}
-              onClick={() => onSelectSheet(s.index)}
-            >
-              {s.name}
-              {s.hidden ? " (hidden)" : ""}
-            </button>
-          ))}
+        {allSheets.map((s) => (
+          <button
+            key={s.index}
+            role="tab"
+            type="button"
+            aria-selected={s.index === activeSheetIndex}
+            className={s.index === activeSheetIndex ? "mac-btn active" : "mac-btn"}
+            onClick={() => onSelectSheet(s.index)}
+          >
+            {s.name}
+            {s.hidden ? " (hidden)" : ""}
+          </button>
+        ))}
         <span className="toolbar-spacer" />
         <span className="status-pill">
           {searchQuery
-            ? `${matchedRows.toLocaleString()} / ${totalRows.toLocaleString()} rows`
-            : `${totalRows.toLocaleString()} rows`}
+            ? `${totalVisibleRows.toLocaleString()} / ${totalRows.toLocaleString()} rows`
+            : `${(totalRows + extraRows.length).toLocaleString()} rows`}
         </span>
       </div>
     </div>
   );
-}
+});

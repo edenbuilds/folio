@@ -1,4 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -6,11 +14,14 @@ import { AiDrawer } from "./components/AiDrawer";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { SplitSidebar } from "./components/SplitSidebar";
 import { copyStyledHtml } from "./lib/exportHtml";
+import { formatBytes, formatError } from "./lib/format";
 import {
   closeDocument,
   drainPendingOpens,
   getSamplesDir,
+  listSampleFiles,
   openDocument,
+  promptSaveAs,
   usesNativeVibrancy,
 } from "./lib/ipc";
 import {
@@ -19,8 +30,20 @@ import {
   saveThemeSettings,
   type UserThemeSettings,
 } from "./themes/presets";
-import type { OpenDocumentResponse } from "./types/document";
-import { PdfViewer } from "./viewers/PdfViewer";
+import type {
+  DocKind,
+  EditorSaveHandle,
+  FileChangedPayload,
+  OpenDocumentResponse,
+  SampleFileInfo,
+  SaveResponse,
+  SearchMatchState,
+  SearchNavigationHandle,
+} from "./types/document";
+import { ImageViewer } from "./viewers/ImageViewer";
+import { MarkdownEditor } from "./viewers/MarkdownEditor";
+import { PdfViewer, type PdfViewerHandle } from "./viewers/PdfViewer";
+import { PptxViewer } from "./viewers/PptxViewer";
 import { RichHtmlViewer } from "./viewers/RichHtmlViewer";
 import { TabularViewer } from "./viewers/TabularViewer";
 
@@ -42,14 +65,54 @@ const SUPPORTED_EXTENSIONS = [
   "ods",
   "docx",
   "pdf",
+  "pptx",
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "svg",
+  "bmp",
+  "tiff",
+  "tif",
+  "avif",
+  "ico",
 ] as const;
 
 const FORMAT_GROUPS = [
   { label: "Markdown", exts: ".md, .mdx" },
-  { label: "Spreadsheets", exts: ".csv, .tsv, .xlsx, .xls, .ods" },
   { label: "Word", exts: ".docx" },
   { label: "PDF", exts: ".pdf" },
+  { label: "Spreadsheets", exts: ".csv, .tsv, .xlsx, .xls, .ods" },
+  { label: "Presentations", exts: ".pptx" },
+  { label: "Images", exts: ".png, .jpg, .webp, .gif, .svg" },
 ] as const;
+
+function saveDialogConfig(kind: DocKind, currentPath: string | null): {
+  filterName: string;
+  extensions: string[];
+  defaultPath?: string;
+} {
+  const defaultPath = currentPath ?? undefined;
+  switch (kind) {
+    case "markdown":
+      return { filterName: "Markdown", extensions: ["md", "mdx", "markdown"], defaultPath };
+    case "docx":
+      return { filterName: "Word Document", extensions: ["docx"], defaultPath };
+    case "pdf":
+      return { filterName: "PDF Document", extensions: ["pdf"], defaultPath };
+    case "csv":
+      return { filterName: "CSV", extensions: ["csv"], defaultPath };
+    case "tsv":
+      return { filterName: "TSV", extensions: ["tsv"], defaultPath };
+    case "spreadsheet":
+      return { filterName: "Excel Workbook", extensions: ["xlsx"], defaultPath };
+    case "pptx":
+      return { filterName: "PowerPoint", extensions: ["pptx"], defaultPath };
+    case "image":
+      return { filterName: "Image", extensions: ["png", "jpg", "jpeg", "webp"], defaultPath };
+  }
+}
 
 function isSupportedFile(filePath: string): boolean {
   const dot = filePath.lastIndexOf(".");
@@ -95,35 +158,57 @@ function splitDisplayPath(fullPath: string): { name: string; dir: string } {
   return { name, dir };
 }
 
-function formatError(err: unknown): string {
-  if (typeof err === "object" && err !== null && "message" in err) {
-    return String((err as { message: unknown }).message);
-  }
-  return String(err);
+function shortBackupLabel(backupPath: string): string {
+  const idx = backupPath.indexOf(".folio-backups");
+  if (idx >= 0) return backupPath.slice(idx);
+  const { name } = splitDisplayPath(backupPath);
+  return `.folio-backups/${name}`;
 }
 
 export default function App() {
   const [doc, setDoc] = useState<OpenDocumentResponse | null>(null);
+  const [activePath, setActivePath] = useState<string | null>(null);
   const [activeSheetIndex, setActiveSheetIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [diskChangedBanner, setDiskChangedBanner] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [editMode, setEditMode] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [matchState, setMatchState] = useState<SearchMatchState>({
+    currentMatch: 0,
+    totalMatches: 0,
+  });
   const [scrolled, setScrolled] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [recentFiles, setRecentFiles] = useState<string[]>(() => loadRecentFiles());
+  const [sampleFiles, setSampleFiles] = useState<SampleFileInfo[]>([]);
   const [themeSettings, setThemeSettings] = useState<UserThemeSettings>(() => loadThemeSettings());
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const proseRef = useRef<HTMLElement>(null);
+  const richNavRef = useRef<SearchNavigationHandle>(null);
+  const editorRef = useRef<EditorSaveHandle>(null);
+  const pdfRef = useRef<PdfViewerHandle>(null);
   const activeDocId = useRef<string | null>(null);
+  const activePathRef = useRef<string | null>(null);
+  const isDirtyRef = useRef(false);
   const lastOpenedPath = useRef<{ path: string; ts: number } | null>(null);
   const pickingRef = useRef(false);
   const htmlDragDepth = useRef(0);
+
+  useEffect(() => {
+    activePathRef.current = activePath;
+  }, [activePath]);
+
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
 
   useEffect(() => {
     applyThemeSettings(themeSettings);
@@ -138,17 +223,24 @@ export default function App() {
       .catch(() => {
         // Plain Vite preview outside Tauri.
       });
+
+    void listSampleFiles()
+      .then((items) => setSampleFiles(items))
+      .catch(() => {
+        // Ignore when running outside Tauri.
+      });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const id = setTimeout(() => setToast(null), 2200);
+    const id = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(id);
   }, [toast]);
 
-  const loadPath = useCallback(async (path: string) => {
+  const loadPath = useCallback(async (path: string, forceReload = false) => {
     const now = Date.now();
     if (
+      !forceReload &&
       lastOpenedPath.current &&
       lastOpenedPath.current.path === path &&
       now - lastOpenedPath.current.ts < 500
@@ -158,9 +250,14 @@ export default function App() {
     lastOpenedPath.current = { path, ts: now };
 
     setError(null);
+    setDiskChangedBanner(false);
     setSearchQuery("");
+    setMatchState({ currentMatch: 0, totalMatches: 0 });
     setActiveSheetIndex(0);
-    setEditMode(false);
+    if (!forceReload) {
+      setEditMode(false);
+    }
+    setIsDirty(false);
     setScrolled(false);
     try {
       const next = await openDocument(path);
@@ -168,6 +265,7 @@ export default function App() {
         void closeDocument(activeDocId.current).catch(() => {});
       }
       activeDocId.current = next.metadata.docId;
+      setActivePath(path);
       setDoc(next);
       setRecentFiles((prev) => {
         const updated = [path, ...prev.filter((p) => p !== path)].slice(0, MAX_RECENT_FILES);
@@ -181,6 +279,48 @@ export default function App() {
       setError(formatError(err));
     }
   }, []);
+
+  const announceSave = useCallback((res: SaveResponse) => {
+    if (res.backupPath) {
+      setToast(`Saved, original backed up to ${shortBackupLabel(res.backupPath)}`);
+    } else {
+      const { name } = splitDisplayPath(res.savedPath);
+      setToast(`Saved ${name} (${formatBytes(res.bytesWritten)})`);
+    }
+  }, []);
+
+  const handleSave = useCallback(
+    async (saveAs = false) => {
+      if (!doc || saving) return;
+      const activeHandle =
+        doc.initial.kind === "pdf" ? pdfRef.current : editorRef.current;
+      if (!activeHandle) return;
+
+      let saveAsPath: string | undefined;
+      if (saveAs) {
+        const cfg = saveDialogConfig(doc.metadata.kind, activePathRef.current);
+        const chosen = await promptSaveAs(cfg);
+        if (!chosen) return;
+        saveAsPath = chosen;
+      }
+
+      setSaving(true);
+      setError(null);
+      try {
+        const res = await activeHandle.save(saveAsPath);
+        if (res) {
+          setIsDirty(false);
+          announceSave(res);
+          setDiskChangedBanner(false);
+        }
+      } catch (err) {
+        setError(formatError(err));
+      } finally {
+        setSaving(false);
+      }
+    },
+    [doc, saving, announceSave]
+  );
 
   const pickFile = useCallback(
     async (defaultPath?: string) => {
@@ -250,6 +390,16 @@ export default function App() {
     );
   }, []);
 
+  const handleNextMatch = useCallback(() => {
+    if (doc?.initial.kind === "pdf") pdfRef.current?.nextMatch();
+    else richNavRef.current?.nextMatch();
+  }, [doc]);
+
+  const handlePrevMatch = useCallback(() => {
+    if (doc?.initial.kind === "pdf") pdfRef.current?.prevMatch();
+    else richNavRef.current?.prevMatch();
+  }, [doc]);
+
   useEffect(() => {
     let cancelled = false;
     const unlisteners: Array<() => void> = [];
@@ -291,6 +441,23 @@ export default function App() {
     );
 
     register(
+      listen<FileChangedPayload>("folio://file-changed", (ev) => {
+        if (cancelled) return;
+        const payload = ev.payload;
+        if (!activeDocId.current) return;
+        if (payload.doc_id !== activeDocId.current && payload.path !== activePathRef.current) {
+          return;
+        }
+        if (isDirtyRef.current) {
+          setDiskChangedBanner(true);
+        } else if (activePathRef.current) {
+          void loadPath(activePathRef.current, true);
+          setToast("Reloaded updated file from disk.");
+        }
+      })
+    );
+
+    register(
       getCurrentWindow().onDragDropEvent((ev) => {
         if (cancelled) return;
         if (ev.payload.type === "enter" || ev.payload.type === "over") {
@@ -307,7 +474,7 @@ export default function App() {
           } else {
             const { name } = splitDisplayPath(dropped[dropped.length - 1]);
             setError(
-              `Unsupported file type: ${name}. Supported formats: Markdown, CSV, TSV, Excel, ODS, Word (.docx), and PDF.`
+              `Unsupported file type: ${name}. Supported formats: Markdown, Word (.docx), PDF, Spreadsheets, PPTX, and Images.`
             );
           }
         }
@@ -355,6 +522,9 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
+      const insideProseMirror =
+        e.target instanceof HTMLElement && Boolean(e.target.closest(".ProseMirror"));
+
       if (mod && key === "o") {
         e.preventDefault();
         void pickFile();
@@ -362,7 +532,7 @@ export default function App() {
         e.preventDefault();
         setShowSearch(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
-      } else if (mod && key === "b") {
+      } else if (mod && key === "b" && !insideProseMirror) {
         e.preventDefault();
         setSidebarOpen((v) => !v);
       } else if (mod && e.key === ",") {
@@ -373,24 +543,39 @@ export default function App() {
         e.preventDefault();
         setSettingsOpen(false);
         setAiOpen((v) => !v);
-      } else if (mod && key === "e" && doc?.initial.kind === "markdown") {
+      } else if (mod && key === "e" && doc) {
         e.preventDefault();
         setEditMode((v) => !v);
+      } else if (mod && key === "s" && doc && editMode) {
+        e.preventDefault();
+        void handleSave(e.shiftKey);
       } else if (e.key === "Escape") {
         setShowSearch(false);
         setSearchQuery("");
+        setMatchState({ currentMatch: 0, totalMatches: 0 });
         setSettingsOpen(false);
         setAiOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pickFile, doc]);
+  }, [pickFile, doc, editMode, handleSave]);
 
   const headings = doc?.metadata.headings ?? [];
   const sheets = doc?.metadata.sheets ?? [];
-  const canEditMarkdown = doc?.initial.kind === "markdown";
   const canExportHtml = doc?.initial.kind === "markdown" || doc?.initial.kind === "docx";
+  const isLockedPane =
+    doc?.initial.kind === "tabular" ||
+    doc?.initial.kind === "pdf" ||
+    doc?.initial.kind === "pptx" ||
+    doc?.initial.kind === "image" ||
+    (doc?.initial.kind === "markdown" && editMode);
+  const showMatchControls =
+    showSearch &&
+    searchQuery.trim().length > 0 &&
+    (doc?.initial.kind === "markdown" ||
+      doc?.initial.kind === "docx" ||
+      doc?.initial.kind === "pdf");
 
   return (
     <div
@@ -442,7 +627,9 @@ export default function App() {
           <div className="sidebar-empty">
             <div className="sidebar-section-label">Document</div>
             <p className="sidebar-hint">
-              {doc ? doc.metadata.fileName : "Open a Markdown, CSV, Excel, ODS, Word, or PDF file."}
+              {doc
+                ? `${doc.metadata.fileName} (${formatBytes(doc.metadata.sizeBytes)})`
+                : "Open a Markdown, Word, PDF, Spreadsheet, PPTX, or Image file."}
             </p>
           </div>
         )}
@@ -461,23 +648,83 @@ export default function App() {
           <button className="mac-btn" type="button" onClick={() => void pickFile()}>
             Open
           </button>
-          <span className="toolbar-title">{doc?.metadata.fileName ?? "Folio"}</span>
+          <span className="toolbar-title">
+            {doc?.metadata.fileName ?? "Folio"}
+            {isDirty && <span className="dirty-dot" title="Unsaved changes" />}
+          </span>
           <span className="toolbar-spacer" />
           {showSearch && (
-            <input
-              ref={searchInputRef}
-              className="mac-search"
-              placeholder="Filter or find..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+            <div className="search-cluster">
+              <input
+                ref={searchInputRef}
+                className="mac-search"
+                placeholder="Find or filter..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    if (e.shiftKey) handlePrevMatch();
+                    else handleNextMatch();
+                  }
+                }}
+              />
+              {showMatchControls && (
+                <>
+                  <span className="match-pill">
+                    {matchState.totalMatches > 0
+                      ? `${matchState.currentMatch} / ${matchState.totalMatches}`
+                      : "0"}
+                  </span>
+                  <button
+                    className="mac-btn pill-tool"
+                    type="button"
+                    disabled={matchState.totalMatches === 0}
+                    onClick={handlePrevMatch}
+                    title="Previous match (Shift+Enter)"
+                  >
+                    Prev
+                  </button>
+                  <button
+                    className="mac-btn pill-tool"
+                    type="button"
+                    disabled={matchState.totalMatches === 0}
+                    onClick={handleNextMatch}
+                    title="Next match (Enter)"
+                  >
+                    Next
+                  </button>
+                </>
+              )}
+            </div>
           )}
-          {canEditMarkdown && (
+          {doc && editMode && (
+            <>
+              <button
+                className="mac-btn"
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave(true)}
+                title="Save As (Cmd+Shift+S)"
+              >
+                Save As
+              </button>
+              <button
+                className={`mac-btn primary ${isDirty ? "has-dirty" : ""}`}
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave(false)}
+                title="Save (Cmd+S)"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+            </>
+          )}
+          {doc && (
             <button
               className={`mac-btn ${editMode ? "active" : ""}`}
               type="button"
               onClick={() => setEditMode((v) => !v)}
-              title="Toggle Draft Editor (Cmd+E)"
+              title="Toggle Edit Mode (Cmd+E)"
             >
               {editMode ? "Read" : "Edit"}
             </button>
@@ -507,12 +754,29 @@ export default function App() {
         </header>
 
         {error && <div className="error-banner">{error}</div>}
+        {diskChangedBanner && activePath && (
+          <div className="disk-changed-banner">
+            <span>File changed on disk.</span>
+            <button
+              className="mac-btn primary pill-tool"
+              type="button"
+              onClick={() => void loadPath(activePath, true)}
+            >
+              Reload
+            </button>
+            <button
+              className="mac-btn pill-tool"
+              type="button"
+              onClick={() => setDiskChangedBanner(false)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {toast && <div className="toast-banner">{toast}</div>}
 
         <div
-          className={`content-scroll ${
-            doc?.initial.kind === "tabular" || doc?.initial.kind === "pdf" ? "is-locked-pane" : ""
-          }`}
+          className={`content-scroll ${isLockedPane ? "is-locked-pane" : ""}`}
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
         >
           {!doc && (
@@ -520,7 +784,7 @@ export default function App() {
               <div className="welcome-inner">
                 <header className="welcome-header">
                   <h1>Folio</h1>
-                  <p>Fast, read-only macOS viewer for local documents.</p>
+                  <p>Fast local document viewer and editor.</p>
                 </header>
 
                 <div className={`welcome-dropzone ${isDragging ? "drag-active" : ""}`}>
@@ -533,7 +797,7 @@ export default function App() {
                       <kbd className="kbd-hint">Cmd+O</kbd>
                     </button>
                     <button className="mac-btn" type="button" onClick={() => void browseSamples()}>
-                      Browse Sample Files
+                      Browse Samples
                     </button>
                   </div>
                 </div>
@@ -571,6 +835,28 @@ export default function App() {
                   </div>
                 )}
 
+                {sampleFiles.length > 0 && (
+                  <div className="welcome-section">
+                    <span className="welcome-section-label">Sample Files</span>
+                    <ul className="recent-list">
+                      {sampleFiles.slice(0, 8).map((sample) => (
+                        <li key={sample.path}>
+                          <button
+                            className="recent-item"
+                            type="button"
+                            onClick={() => void loadPath(sample.path)}
+                          >
+                            <span className="recent-name">{sample.name}</span>
+                            <span className="recent-dir">
+                              {sample.kind.toUpperCase()} · {formatBytes(sample.sizeBytes)}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 <div className="welcome-section">
                   <span className="welcome-section-label">Supported Formats</span>
                   <div className="format-pills">
@@ -587,35 +873,114 @@ export default function App() {
           )}
 
           {doc?.initial.kind === "markdown" && editMode && (
-            <Suspense fallback={<div className="pdf-loading">Loading editor...</div>}>
-              <TiptapEditor initialHtml={doc.initial.html} onExit={() => setEditMode(false)} />
-            </Suspense>
+            <MarkdownEditor
+              ref={editorRef}
+              docId={doc.metadata.docId}
+              initialMarkdown={doc.initial.rawMarkdown}
+              initialHtml={doc.initial.html}
+              onDirtyChange={setIsDirty}
+              onSavedContent={(nextMarkdown, nextHtml) => {
+                setDoc((prev) =>
+                  prev && prev.initial.kind === "markdown"
+                    ? {
+                        ...prev,
+                        initial: {
+                          ...prev.initial,
+                          rawMarkdown: nextMarkdown,
+                          html: nextHtml,
+                        },
+                      }
+                    : prev
+                );
+              }}
+            />
           )}
           {doc?.initial.kind === "markdown" && !editMode && (
             <RichHtmlViewer
+              ref={richNavRef}
               html={doc.initial.html}
+              variant="markdown"
               searchQuery={searchQuery}
               articleRefOut={proseRef}
+              onMatchStateChange={setMatchState}
             />
           )}
-          {doc?.initial.kind === "docx" && (
+
+          {doc?.initial.kind === "docx" && editMode && (
+            <Suspense fallback={<div className="pdf-loading">Loading editor...</div>}>
+              <TiptapEditor
+                ref={editorRef}
+                docId={doc.metadata.docId}
+                initialHtml={doc.initial.html}
+                saveMode="docx"
+                onDirtyChange={setIsDirty}
+                onExit={() => setEditMode(false)}
+              />
+            </Suspense>
+          )}
+          {doc?.initial.kind === "docx" && !editMode && (
             <RichHtmlViewer
+              ref={richNavRef}
               html={doc.initial.html}
+              variant="docx"
               searchQuery={searchQuery}
               articleRefOut={proseRef}
+              onMatchStateChange={setMatchState}
             />
           )}
+
           {doc?.initial.kind === "tabular" && (
             <TabularViewer
+              ref={editorRef}
               docId={doc.metadata.docId}
+              docKind={doc.metadata.kind}
               sheets={doc.initial.sheets}
               activeSheetIndex={activeSheetIndex}
               onSelectSheet={setActiveSheetIndex}
               searchQuery={searchQuery}
+              editMode={editMode}
+              onDirtyChange={setIsDirty}
               onScrollTopChange={(top) => setScrolled(top > 4)}
             />
           )}
-          {doc?.initial.kind === "pdf" && <PdfViewer streamUrl={doc.initial.streamUrl} />}
+
+          {doc?.initial.kind === "pdf" && (
+            <PdfViewer
+              ref={pdfRef}
+              docId={doc.metadata.docId}
+              streamUrl={doc.initial.streamUrl}
+              editMode={editMode}
+              searchQuery={searchQuery}
+              onDirtyChange={setIsDirty}
+              onMatchStateChange={setMatchState}
+            />
+          )}
+
+          {doc?.initial.kind === "pptx" && (
+            <PptxViewer
+              ref={editorRef}
+              docId={doc.metadata.docId}
+              initialSlides={doc.initial.slides}
+              aspectRatio={doc.initial.aspectRatio}
+              editMode={editMode}
+              onDirtyChange={setIsDirty}
+            />
+          )}
+
+          {doc?.initial.kind === "image" && (
+            <ImageViewer
+              ref={editorRef}
+              docId={doc.metadata.docId}
+              streamUrl={doc.initial.streamUrl}
+              mimeType={doc.initial.mimeType}
+              width={doc.initial.width}
+              height={doc.initial.height}
+              formatLabel={doc.initial.formatLabel}
+              sizeBytes={doc.metadata.sizeBytes}
+              editMode={editMode}
+              onDirtyChange={setIsDirty}
+            />
+          )}
         </div>
 
         <SettingsDrawer

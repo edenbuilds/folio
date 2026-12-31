@@ -1,4 +1,12 @@
-export type DocKind = "markdown" | "csv" | "tsv" | "spreadsheet" | "docx" | "pdf";
+export type DocKind =
+  | "markdown"
+  | "csv"
+  | "tsv"
+  | "spreadsheet"
+  | "docx"
+  | "pdf"
+  | "pptx"
+  | "image";
 
 export interface HeadingItem {
   level: number;
@@ -12,6 +20,94 @@ export interface SheetInfo {
   rowCount: number;
   colCount: number;
   hidden: boolean;
+  hasHeader: boolean;
+  frozenRows: number;
+}
+
+export interface PptxRun {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  fontSizePt: number | null;
+  color: string | null;
+  bulletLevel: number | null;
+  align: string | null;
+}
+
+export interface PptxParagraph {
+  runs: PptxRun[];
+  bulletLevel: number | null;
+  align: string | null;
+}
+
+export interface PptxTextBox {
+  id: string;
+  xPct: number | null;
+  yPct: number | null;
+  wPct: number | null;
+  hPct: number | null;
+  isTitle: boolean;
+  paragraphs: PptxParagraph[];
+}
+
+export interface PptxTable {
+  rows: string[][];
+  xPct: number | null;
+  yPct: number | null;
+  wPct: number | null;
+  hPct: number | null;
+}
+
+export interface PptxImage {
+  dataUri: string;
+  xPct: number | null;
+  yPct: number | null;
+  wPct: number | null;
+  hPct: number | null;
+  alt: string | null;
+}
+
+export interface PptxSlide {
+  index: number;
+  sourcePath: string;
+  title: string;
+  backgroundColor: string | null;
+  textBoxes: PptxTextBox[];
+  tables: PptxTable[];
+  images: PptxImage[];
+  notes: string;
+}
+
+export interface PptxSlideEdit {
+  sourceIndex: number | null;
+  title: string;
+  bodyParagraphs: string[];
+  notes: string;
+  backgroundColor: string | null;
+}
+
+export interface CellEdit {
+  row: number;
+  col: number;
+  value: string;
+}
+
+export interface SaveResponse {
+  savedPath: string;
+  backupPath: string | null;
+  bytesWritten: number;
+}
+
+export interface SampleFileInfo {
+  name: string;
+  path: string;
+  kind: DocKind;
+  sizeBytes: number;
+}
+
+export interface FileChangedPayload {
+  doc_id: string;
+  path: string;
 }
 
 export interface DocumentMetadata {
@@ -25,10 +121,39 @@ export interface DocumentMetadata {
 }
 
 export type InitialContent =
-  | { kind: "markdown"; html: string; headings: HeadingItem[] }
-  | { kind: "docx"; html: string; headings: HeadingItem[] }
-  | { kind: "tabular"; sheets: SheetInfo[] }
-  | { kind: "pdf"; streamUrl: string; sizeBytes: number };
+  | {
+      kind: "markdown";
+      html: string;
+      rawMarkdown: string;
+      headings: HeadingItem[];
+    }
+  | {
+      kind: "docx";
+      html: string;
+      headings: HeadingItem[];
+    }
+  | {
+      kind: "tabular";
+      sheets: SheetInfo[];
+    }
+  | {
+      kind: "pdf";
+      streamUrl: string;
+      sizeBytes: number;
+    }
+  | {
+      kind: "pptx";
+      slides: PptxSlide[];
+      aspectRatio: number;
+    }
+  | {
+      kind: "image";
+      streamUrl: string;
+      mimeType: string;
+      width: number | null;
+      height: number | null;
+      formatLabel: string;
+    };
 
 export interface OpenDocumentResponse {
   metadata: DocumentMetadata;
@@ -43,4 +168,18 @@ export interface SheetPage {
   colCount: number;
   headers: string[];
   rows: string[][];
+}
+
+export interface EditorSaveHandle {
+  save: (saveAsPath?: string) => Promise<SaveResponse | null>;
+}
+
+export interface SearchMatchState {
+  currentMatch: number;
+  totalMatches: number;
+}
+
+export interface SearchNavigationHandle {
+  nextMatch: () => void;
+  prevMatch: () => void;
 }
