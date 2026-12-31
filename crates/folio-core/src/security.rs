@@ -13,6 +13,8 @@ pub const MAX_EMBEDDED_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_SHEET_ROWS: usize = 1_000_000;
 pub const MAX_PAGE_SIZE: usize = 500;
 pub const MAX_PDF_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_PPTX_EMBEDDED_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Reject non-files and broken symlinks before opening.
 pub fn validate_input_file(path: &Path) -> Result<PathBuf> {

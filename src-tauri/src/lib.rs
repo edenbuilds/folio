@@ -9,12 +9,24 @@ mod commands;
 mod state;
 
 use crate::state::{AppState, SessionBackend};
+use folio_core::image::mime_for_image_ext;
 use folio_core::pdf::read_pdf_range;
-use std::path::PathBuf;
+use folio_core::security::MAX_IMAGE_BYTES;
+use serde::Serialize;
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{Emitter, Manager, RunEvent};
 
 const MENU_OPEN_ID: &str = "file-open";
+const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(1200);
+const WATCH_SELF_SAVE_IGNORE: Duration = Duration::from_millis(2500);
+
+#[derive(Clone, Serialize)]
+struct FileChangedPayload {
+    doc_id: String,
+    path: String,
+}
 
 #[cfg(target_os = "macos")]
 fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
@@ -60,6 +72,251 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .build()
 }
 
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn mime_for_asset_path(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if let Some((mime, _)) = mime_for_image_ext(&ext) {
+        return mime;
+    }
+    match ext.as_str() {
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+fn empty_response(status: StatusCode) -> Response<Vec<u8>> {
+    Response::builder().status(status).body(Vec::new()).unwrap()
+}
+
+fn handle_docstream_request(app_handle: &tauri::AppHandle, request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let uri_path = request.uri().path();
+    let state = app_handle.state::<AppState>();
+
+    // 1. PDF byte-range stream: docstream://localhost/pdf/{doc_id}
+    if let Some(doc_id) = uri_path.strip_prefix("/pdf/") {
+        let pdf_path: Option<PathBuf> = state
+            .sessions
+            .lock()
+            .ok()
+            .and_then(|map| match &map.get(doc_id)?.backend {
+                SessionBackend::Pdf { path } => Some(path.clone()),
+                _ => None,
+            });
+        let Some(path) = pdf_path else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        let range_hdr = request
+            .headers()
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok());
+
+        return match read_pdf_range(&path, range_hdr) {
+            Ok((status, _total, content_range, bytes)) => {
+                let mut resp = Response::builder()
+                    .status(status)
+                    .header(header::CONTENT_TYPE, "application/pdf")
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CONTENT_LENGTH, bytes.len().to_string())
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost");
+                if !content_range.is_empty() {
+                    resp = resp.header(header::CONTENT_RANGE, content_range);
+                }
+                resp.body(bytes).unwrap()
+            }
+            Err(_) => empty_response(StatusCode::INTERNAL_SERVER_ERROR),
+        };
+    }
+
+    // 2. Image raw stream: docstream://localhost/image/{doc_id}
+    if let Some(doc_id) = uri_path.strip_prefix("/image/") {
+        let entry: Option<(PathBuf, String)> = state
+            .sessions
+            .lock()
+            .ok()
+            .and_then(|map| match &map.get(doc_id)?.backend {
+                SessionBackend::Image { path, mime_type } => Some((path.clone(), mime_type.clone())),
+                _ => None,
+            });
+        let Some((path, mime)) = entry else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
+            return empty_response(StatusCode::FORBIDDEN);
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            return empty_response(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CONTENT_LENGTH, bytes.len().to_string())
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost")
+            .body(bytes)
+            .unwrap();
+    }
+
+    // 3. Relative document asset stream: docstream://localhost/asset/{doc_id}/{rel_path}
+    if let Some(rest) = uri_path.strip_prefix("/asset/") {
+        let Some((doc_id, raw_rel)) = rest.split_once('/') else {
+            return empty_response(StatusCode::BAD_REQUEST);
+        };
+        let Some(decoded_rel) = percent_decode(raw_rel) else {
+            return empty_response(StatusCode::BAD_REQUEST);
+        };
+        if decoded_rel.is_empty()
+            || decoded_rel.contains('\0')
+            || decoded_rel.contains('\\')
+        {
+            return empty_response(StatusCode::FORBIDDEN);
+        }
+        let rel_path = Path::new(&decoded_rel);
+        for comp in rel_path.components() {
+            if matches!(
+                comp,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            ) {
+                return empty_response(StatusCode::FORBIDDEN);
+            }
+        }
+
+        let doc_path: Option<PathBuf> = state
+            .sessions
+            .lock()
+            .ok()
+            .and_then(|map| map.get(doc_id).map(|d| d.path.clone()));
+        let Some(doc_path) = doc_path else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        let Some(base_dir) = doc_path.parent().and_then(|p| std::fs::canonicalize(p).ok()) else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        let candidate = base_dir.join(rel_path);
+        let Ok(canonical_target) = std::fs::canonicalize(&candidate) else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        // Strict containment check: resolved asset must stay inside open document's parent dir.
+        if !canonical_target.starts_with(&base_dir) {
+            return empty_response(StatusCode::FORBIDDEN);
+        }
+        let Ok(meta) = std::fs::metadata(&canonical_target) else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
+            return empty_response(StatusCode::FORBIDDEN);
+        }
+        let Ok(bytes) = std::fs::read(&canonical_target) else {
+            return empty_response(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        let mime = mime_for_asset_path(&canonical_target);
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CONTENT_LENGTH, bytes.len().to_string())
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost")
+            .body(bytes)
+            .unwrap();
+    }
+
+    empty_response(StatusCode::NOT_FOUND)
+}
+
+fn spawn_file_watcher(app_handle: tauri::AppHandle) {
+    let state = app_handle.state::<AppState>();
+    let sessions = state.sessions.clone();
+    let last_saved_at = state.last_saved_at.clone();
+
+    std::thread::spawn(move || loop {
+        std::thread::sleep(WATCH_POLL_INTERVAL);
+        let snapshot: Vec<(String, PathBuf, Option<std::time::SystemTime>)> = sessions
+            .lock()
+            .ok()
+            .map(|map| {
+                map.iter()
+                    .map(|(id, doc)| (id.clone(), doc.path.clone(), doc.last_mtime))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if snapshot.is_empty() {
+            continue;
+        }
+
+        let now = Instant::now();
+        let mut updates: Vec<(String, PathBuf, std::time::SystemTime)> = Vec::new();
+        for (doc_id, path, prev_mtime) in snapshot {
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            let Ok(cur_mtime) = meta.modified() else {
+                continue;
+            };
+            if prev_mtime == Some(cur_mtime) {
+                continue;
+            }
+            let recently_saved = last_saved_at
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&path).copied())
+                .map(|t| now.duration_since(t) < WATCH_SELF_SAVE_IGNORE)
+                .unwrap_or(false);
+            if recently_saved {
+                continue;
+            }
+            updates.push((doc_id, path, cur_mtime));
+        }
+
+        if updates.is_empty() {
+            continue;
+        }
+
+        if let Ok(mut map) = sessions.lock() {
+            for (doc_id, _path, cur_mtime) in &updates {
+                if let Some(doc) = map.get_mut(doc_id) {
+                    doc.last_mtime = Some(*cur_mtime);
+                }
+            }
+        }
+        for (doc_id, path, _) in updates {
+            let _ = app_handle.emit(
+                "folio://file-changed",
+                FileChangedPayload {
+                    doc_id,
+                    path: path.to_string_lossy().into_owned(),
+                },
+            );
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg_attr(not(feature = "oss"), allow(unused_mut))]
@@ -74,55 +331,7 @@ pub fn run() {
 
     let app = builder
         .register_uri_scheme_protocol("docstream", |ctx, request| {
-            let uri_path = request.uri().path();
-            let Some(doc_id) = uri_path.strip_prefix("/pdf/") else {
-                return Response::builder()
-                    .status(StatusCode::NOT_FOUND)
-                    .body(Vec::new())
-                    .unwrap();
-            };
-
-            let app_handle = ctx.app_handle();
-            let state = app_handle.state::<AppState>();
-            let pdf_path: Option<PathBuf> = state
-                .sessions
-                .lock()
-                .ok()
-                .and_then(|map| match &map.get(doc_id)?.backend {
-                    SessionBackend::Pdf { path } => Some(path.clone()),
-                    _ => None,
-                });
-
-            let Some(path) = pdf_path else {
-                return Response::builder()
-                    .status(StatusCode::NOT_FOUND)
-                    .body(Vec::new())
-                    .unwrap();
-            };
-
-            let range_hdr = request
-                .headers()
-                .get(header::RANGE)
-                .and_then(|v| v.to_str().ok());
-
-            match read_pdf_range(&path, range_hdr) {
-                Ok((status, _total, content_range, bytes)) => {
-                    let mut resp = Response::builder()
-                        .status(status)
-                        .header(header::CONTENT_TYPE, "application/pdf")
-                        .header(header::ACCEPT_RANGES, "bytes")
-                        .header(header::CONTENT_LENGTH, bytes.len().to_string())
-                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost");
-                    if !content_range.is_empty() {
-                        resp = resp.header(header::CONTENT_RANGE, content_range);
-                    }
-                    resp.body(bytes).unwrap()
-                }
-                Err(_) => Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .body(Vec::new())
-                    .unwrap(),
-            }
+            handle_docstream_request(ctx.app_handle(), &request)
         })
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -146,6 +355,8 @@ pub fn run() {
                     state.push_pending(path);
                 }
             }
+
+            spawn_file_watcher(app.handle().clone());
             Ok(())
         })
         .on_menu_event(|app_handle, event| {
@@ -156,11 +367,19 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::uses_native_vibrancy,
             commands::get_samples_dir,
+            commands::list_sample_files,
             commands::drain_pending_opens,
             commands::open_document,
             commands::get_metadata,
             commands::read_sheet_page,
             commands::close_document,
+            commands::save_markdown,
+            commands::save_docx,
+            commands::save_tabular,
+            commands::save_pptx,
+            commands::save_pdf_bytes,
+            commands::save_image_bytes,
+            commands::read_pdf_bytes,
             byok::byok_available,
             byok::byok_set_key,
             byok::byok_has_key,

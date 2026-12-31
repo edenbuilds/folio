@@ -9,10 +9,15 @@ use std::path::Path;
 
 pub struct ParsedMarkdown {
     pub html: String,
+    pub raw_markdown: String,
     pub headings: Vec<HeadingItem>,
 }
 
 pub fn parse_markdown_file(path: &Path) -> Result<ParsedMarkdown> {
+    parse_markdown_file_with_doc_id(path, None)
+}
+
+pub fn parse_markdown_file_with_doc_id(path: &Path, doc_id: Option<&str>) -> Result<ParsedMarkdown> {
     let mut raw = Vec::new();
     File::open(path)?
         .take(MAX_MARKDOWN_BYTES + 1)
@@ -22,8 +27,12 @@ pub fn parse_markdown_file(path: &Path) -> Result<ParsedMarkdown> {
             "Markdown file exceeds 25 MiB limit".into(),
         ));
     }
-    let text = String::from_utf8_lossy(&raw);
-    parse_markdown_str(&text)
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let mut parsed = parse_markdown_str(&text)?;
+    if let Some(id) = doc_id {
+        parsed.html = rewrite_relative_image_urls(&parsed.html, id);
+    }
+    Ok(parsed)
 }
 
 pub fn parse_markdown_str(text: &str) -> Result<ParsedMarkdown> {
@@ -64,7 +73,91 @@ pub fn parse_markdown_str(text: &str) -> Result<ParsedMarkdown> {
     format_html(root, &options, &mut html)
         .map_err(|e| ViewerError::Parse(format!("Markdown render failed: {e}")))?;
 
-    Ok(ParsedMarkdown { html, headings })
+    Ok(ParsedMarkdown {
+        html,
+        raw_markdown: text.to_string(),
+        headings,
+    })
+}
+
+/// Rewrites relative local image `<img src="...">` attributes into
+/// `docstream://localhost/asset/{doc_id}/{encoded_rel_path}` while leaving
+/// `http://`, `https://`, `data:`, `blob:`, and `docstream://` URLs untouched.
+pub fn rewrite_relative_image_urls(html: &str, doc_id: &str) -> String {
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut rest = html;
+
+    while let Some(img_idx) = rest.find("<img ") {
+        out.push_str(&rest[..img_idx]);
+        let after_img = &rest[img_idx..];
+        let Some(tag_end) = after_img.find('>') else {
+            out.push_str(after_img);
+            return out;
+        };
+        let tag = &after_img[..=tag_end];
+        out.push_str(&rewrite_img_tag_src(tag, doc_id));
+        rest = &after_img[tag_end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn rewrite_img_tag_src(tag: &str, doc_id: &str) -> String {
+    let marker = "src=\"";
+    let Some(src_start) = tag.find(marker) else {
+        return tag.to_string();
+    };
+    let val_start = src_start + marker.len();
+    let Some(val_end_rel) = tag[val_start..].find('"') else {
+        return tag.to_string();
+    };
+    let val = &tag[val_start..val_start + val_end_rel];
+    let lower = val.trim().to_ascii_lowercase();
+    if val.is_empty()
+        || lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("data:")
+        || lower.starts_with("blob:")
+        || lower.starts_with("docstream://")
+        || lower.starts_with('/')
+    {
+        return tag.to_string();
+    }
+    let trimmed = val.trim().strip_prefix("./").unwrap_or(val.trim());
+    let encoded = percent_encode_path(trimmed);
+    let mut out = String::with_capacity(tag.len() + 48);
+    out.push_str(&tag[..val_start]);
+    out.push_str(&format!("docstream://localhost/asset/{doc_id}/{encoded}"));
+    out.push_str(&tag[val_start + val_end_rel..]);
+    out
+}
+
+pub fn percent_encode_path(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%'
+            && i + 2 < bytes.len()
+            && bytes[i + 1].is_ascii_hexdigit()
+            && bytes[i + 2].is_ascii_hexdigit()
+        {
+            out.push('%');
+            out.push(bytes[i + 1] as char);
+            out.push(bytes[i + 2] as char);
+            i += 3;
+            continue;
+        }
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+        i += 1;
+    }
+    out
 }
 
 fn slugify(input: &str) -> String {
@@ -92,6 +185,7 @@ mod tests {
         let parsed = parse_markdown_str(md).unwrap();
         assert_eq!(parsed.headings.len(), 1);
         assert_eq!(parsed.headings[0].id, "heading-hello-world");
+        assert_eq!(parsed.raw_markdown, md);
         assert!(!parsed.html.contains("<script>"));
         assert!(parsed.html.contains("<table>"));
         assert!(
@@ -99,5 +193,23 @@ mod tests {
             "HTML heading id mismatch: {}",
             parsed.html
         );
+    }
+
+    #[test]
+    fn rewrites_only_relative_image_sources() {
+        let md = "![local](<./img/my pic.png>)\n![rel](logo.svg)\n![ext](https://example.com/a.png)\n![data](data:image/png;base64,AAAA)\n";
+        let parsed = parse_markdown_str(md).unwrap();
+        let rewritten = rewrite_relative_image_urls(&parsed.html, "doc-123");
+        assert!(rewritten.contains("docstream://localhost/asset/doc-123/img/my%20pic.png"), "{rewritten}");
+        assert!(rewritten.contains("docstream://localhost/asset/doc-123/logo.svg"), "{rewritten}");
+        assert!(rewritten.contains("https://example.com/a.png"), "{rewritten}");
+        assert!(rewritten.contains("data:image/png;base64,AAAA"), "{rewritten}");
+    }
+
+    #[test]
+    fn handles_empty_markdown_cleanly() {
+        let parsed = parse_markdown_str("").unwrap();
+        assert_eq!(parsed.raw_markdown, "");
+        assert!(parsed.headings.is_empty());
     }
 }

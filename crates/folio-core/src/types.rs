@@ -1,10 +1,10 @@
 use crate::error::{Result, ViewerError};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DocKind {
     Markdown,
@@ -13,9 +13,11 @@ pub enum DocKind {
     Spreadsheet,
     Docx,
     Pdf,
+    Pptx,
+    Image,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeadingItem {
     pub level: u8,
@@ -23,7 +25,7 @@ pub struct HeadingItem {
     pub id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SheetInfo {
     pub index: usize,
@@ -31,6 +33,96 @@ pub struct SheetInfo {
     pub row_count: usize,
     pub col_count: usize,
     pub hidden: bool,
+    pub has_header: bool,
+    pub frozen_rows: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxRun {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub font_size_pt: Option<f64>,
+    pub color: Option<String>,
+    pub bullet_level: Option<u8>,
+    pub align: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxParagraph {
+    pub runs: Vec<PptxRun>,
+    pub bullet_level: Option<u8>,
+    pub align: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxTextBox {
+    pub id: String,
+    pub x_pct: Option<f64>,
+    pub y_pct: Option<f64>,
+    pub w_pct: Option<f64>,
+    pub h_pct: Option<f64>,
+    pub is_title: bool,
+    pub paragraphs: Vec<PptxParagraph>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxTable {
+    pub rows: Vec<Vec<String>>,
+    pub x_pct: Option<f64>,
+    pub y_pct: Option<f64>,
+    pub w_pct: Option<f64>,
+    pub h_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxImage {
+    pub data_uri: String,
+    pub x_pct: Option<f64>,
+    pub y_pct: Option<f64>,
+    pub w_pct: Option<f64>,
+    pub h_pct: Option<f64>,
+    pub alt: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxSlide {
+    pub index: usize,
+    pub source_path: String,
+    pub title: String,
+    pub background_color: Option<String>,
+    pub text_boxes: Vec<PptxTextBox>,
+    pub tables: Vec<PptxTable>,
+    pub images: Vec<PptxImage>,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxSlideEdit {
+    /// 0-based index into the source presentation's slide order, or None for a newly added slide.
+    pub source_index: Option<usize>,
+    pub title: String,
+    /// Plain text paragraphs for the slide body.
+    pub body_paragraphs: Vec<String>,
+    pub notes: String,
+    pub background_color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellEdit {
+    /// 0-based absolute sheet row index (0 = first row / header row).
+    pub row: usize,
+    /// 0-based column index.
+    pub col: usize,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -48,8 +140,10 @@ pub struct DocumentMetadata {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum InitialContent {
+    #[serde(rename_all = "camelCase")]
     Markdown {
         html: String,
+        raw_markdown: String,
         headings: Vec<HeadingItem>,
     },
     Docx {
@@ -63,6 +157,19 @@ pub enum InitialContent {
     Pdf {
         stream_url: String,
         size_bytes: u64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Pptx {
+        slides: Vec<PptxSlide>,
+        aspect_ratio: f64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Image {
+        stream_url: String,
+        mime_type: String,
+        width: Option<u32>,
+        height: Option<u32>,
+        format_label: String,
     },
 }
 
@@ -85,6 +192,8 @@ pub struct SheetPage {
     pub rows: Vec<Vec<String>>,
 }
 
+pub const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
 /// Detect format using magic bytes and extension fallback.
 pub fn detect_doc_kind(path: &Path) -> Result<DocKind> {
     let mut header = [0u8; 8];
@@ -101,8 +210,24 @@ pub fn detect_doc_kind(path: &Path) -> Result<DocKind> {
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
 
-    if slice.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) && ext == "xls" {
-        return Ok(DocKind::Spreadsheet);
+    if slice.starts_with(&OLE2_MAGIC) {
+        return match ext.as_str() {
+            "xls" => Ok(DocKind::Spreadsheet),
+            "docx" => Err(ViewerError::Parse(
+                "This DOCX file is encrypted or password-protected. Remove protection in Word and try again.".into(),
+            )),
+            "xlsx" | "xlsm" => Err(ViewerError::Parse(
+                "This spreadsheet is encrypted or password-protected. Remove protection in Excel and try again.".into(),
+            )),
+            "pptx" => Err(ViewerError::Parse(
+                "This PPTX presentation is encrypted or password-protected. Remove protection in PowerPoint and try again.".into(),
+            )),
+            _ => Err(ViewerError::UnsupportedFormat(if ext.is_empty() {
+                "ole2".into()
+            } else {
+                ext
+            })),
+        };
     }
 
     match ext.as_str() {
@@ -111,8 +236,11 @@ pub fn detect_doc_kind(path: &Path) -> Result<DocKind> {
         "tsv" => Ok(DocKind::Tsv),
         "xlsx" | "xlsm" | "xls" | "ods" => Ok(DocKind::Spreadsheet),
         "docx" => Ok(DocKind::Docx),
+        "pptx" => Ok(DocKind::Pptx),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "tiff" | "tif" | "avif"
+        | "ico" => Ok(DocKind::Image),
         "pdf" => Err(ViewerError::Parse(
-            "File has .pdf extension but invalid PDF header".into(),
+            "File has .pdf extension but invalid or corrupt PDF header.".into(),
         )),
         other => Err(ViewerError::UnsupportedFormat(if other.is_empty() {
             "unknown".into()

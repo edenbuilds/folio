@@ -34,3 +34,4 @@ security-framework = { version = "3", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+base64.workspace = true

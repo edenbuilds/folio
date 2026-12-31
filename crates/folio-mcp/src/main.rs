@@ -1,5 +1,5 @@
 use folio_core::security::validate_input_file;
-use folio_core::{detect_doc_kind, docx, markdown, pdf, tabular, DocKind};
+use folio_core::{detect_doc_kind, docx, image, markdown, pdf, pptx, tabular, DocKind};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -266,6 +266,24 @@ fn tool_open_summary(args: &Value) -> Result<Value, String> {
             let _ = pdf::validate_pdf_size(&path).map_err(|e| e.to_string())?;
             (json!([]), json!([]), false)
         }
+        DocKind::Pptx => {
+            let deck = pptx::parse_pptx_file(&path).map_err(|e| e.to_string())?;
+            let slide_headings: Vec<_> = deck
+                .slides
+                .iter()
+                .enumerate()
+                .map(|(i, s)| json!({
+                    "level": 1,
+                    "text": if s.title.is_empty() { format!("Slide {}", i + 1) } else { s.title.clone() },
+                    "id": format!("slide-{}", i + 1),
+                }))
+                .collect();
+            (json!(slide_headings), json!([]), deck.has_media)
+        }
+        DocKind::Image => {
+            let _ = image::inspect_image_file(&path).map_err(|e| e.to_string())?;
+            (json!([]), json!([]), true)
+        }
     };
 
     Ok(json!({
@@ -379,6 +397,37 @@ fn tool_search_document(args: &Value) -> Result<Value, String> {
             }))
         }
         DocKind::Pdf => Err("PDF text search is handled in the PDF.js viewer layer".into()),
+        DocKind::Pptx => {
+            let deck = pptx::parse_pptx_file(&path).map_err(|e| e.to_string())?;
+            let mut matches = Vec::new();
+            for slide in deck.slides {
+                let mut text = slide.title.clone();
+                for tb in &slide.text_boxes {
+                    for p in &tb.paragraphs {
+                        for r in &p.runs {
+                            text.push(' ');
+                            text.push_str(&r.text);
+                        }
+                    }
+                }
+                if !slide.notes.is_empty() {
+                    text.push(' ');
+                    text.push_str(&slide.notes);
+                }
+                if text.to_ascii_lowercase().contains(&q_lower) {
+                    matches.push(json!({
+                        "slide": slide.index + 1,
+                        "title": slide.title,
+                        "text": text.trim().chars().take(240).collect::<String>(),
+                    }));
+                    if matches.len() >= max_matches {
+                        break;
+                    }
+                }
+            }
+            Ok(json!({ "query": query, "count": matches.len(), "matches": matches }))
+        }
+        DocKind::Image => Err("Image files do not contain searchable text".into()),
     }
 }
 

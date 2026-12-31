@@ -87,6 +87,37 @@
         <string>com.adobe.pdf</string>
       </array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Microsoft PowerPoint Presentation</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>org.openxmlformats.presentationml.presentation</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Image Document</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.png</string>
+        <string>public.jpeg</string>
+        <string>org.webmproject.webp</string>
+        <string>com.compuserve.gif</string>
+        <string>public.svg-image</string>
+        <string>com.microsoft.bmp</string>
+        <string>public.tiff</string>
+        <string>com.microsoft.ico</string>
+      </array>
+    </dict>
   </array>
 
   <key>UTImportedTypeDeclarations</key>
@@ -181,6 +212,45 @@
         <key>public.filename-extension</key>
         <array>
           <string>ods</string>
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>org.openxmlformats.presentationml.presentation</string>
+      <key>UTTypeDescription</key>
+      <string>Microsoft PowerPoint Presentation (OOXML)</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.data</string>
+        <string>org.openxmlformats.openxml</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>pptx</string>
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>org.webmproject.webp</string>
+      <key>UTTypeDescription</key>
+      <string>WebP Image</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.image</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>webp</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>image/webp</string>
         </array>
       </dict>
     </dict>
