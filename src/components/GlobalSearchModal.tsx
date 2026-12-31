@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { fileBadgeFromDocKind, formatError } from "../lib/format";
 import { searchFolder, searchOpenDocuments } from "../lib/ipc";
@@ -6,6 +6,25 @@ import type { GlobalSearchHit } from "../types/document";
 import { CloseIcon, FolderOpenIcon, KindBadge, SearchIcon } from "./Icons";
 
 type SearchScope = "tabs" | "folder";
+type SearchTypeFilter = "ALL" | "MD" | "DOCX" | "PDF" | "XLSX" | "CSV" | "PPTX";
+type SearchSortKey = "matches" | "name" | "path" | "type";
+
+const TYPE_FILTER_PILLS: Array<{ id: SearchTypeFilter; label: string }> = [
+  { id: "ALL", label: "All" },
+  { id: "MD", label: "MD" },
+  { id: "DOCX", label: "DOCX" },
+  { id: "PDF", label: "PDF" },
+  { id: "XLSX", label: "XLSX" },
+  { id: "CSV", label: "CSV" },
+  { id: "PPTX", label: "PPTX" },
+];
+
+function matchesTypeFilter(hit: GlobalSearchHit, filter: SearchTypeFilter): boolean {
+  if (filter === "ALL") return true;
+  const badge = fileBadgeFromDocKind(hit.kind, hit.fileName);
+  if (filter === "CSV") return badge === "CSV" || badge === "TSV";
+  return badge === filter;
+}
 
 interface Props {
   open: boolean;
@@ -62,6 +81,8 @@ export function GlobalSearchModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [typeFilter, setTypeFilter] = useState<SearchTypeFilter>("ALL");
+  const [sortBy, setSortBy] = useState<SearchSortKey>("matches");
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -194,13 +215,33 @@ export function GlobalSearchModal({
     }
   };
 
+  const visibleHits = useMemo(() => {
+    const filtered = hits.filter((h) => matchesTypeFilter(h, typeFilter));
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (sortBy === "name") return a.fileName.localeCompare(b.fileName);
+      if (sortBy === "path") return a.path.localeCompare(b.path);
+      if (sortBy === "type") {
+        const ba = fileBadgeFromDocKind(a.kind, a.fileName);
+        const bb = fileBadgeFromDocKind(b.kind, b.fileName);
+        return ba.localeCompare(bb) || b.matchCount - a.matchCount || a.fileName.localeCompare(b.fileName);
+      }
+      return b.matchCount - a.matchCount || a.fileName.localeCompare(b.fileName);
+    });
+    return sorted;
+  }, [hits, typeFilter, sortBy]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [typeFilter, sortBy]);
+
   const handleSelect = (hit: GlobalSearchHit) => {
     const q = query.trim();
     onClose();
     onSelectHit(hit, q);
   };
 
-  const totalMatches = hits.reduce((sum, h) => sum + h.matchCount, 0);
+  const totalMatches = visibleHits.reduce((sum, h) => sum + h.matchCount, 0);
 
   return (
     <div
@@ -306,18 +347,18 @@ export function GlobalSearchModal({
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                if (hits.length > 0) {
-                  setActiveIndex((i) => (i + 1) % hits.length);
+                if (visibleHits.length > 0) {
+                  setActiveIndex((i) => (i + 1) % visibleHits.length);
                 }
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                if (hits.length > 0) {
-                  setActiveIndex((i) => (i - 1 + hits.length) % hits.length);
+                if (visibleHits.length > 0) {
+                  setActiveIndex((i) => (i - 1 + visibleHits.length) % visibleHits.length);
                 }
               } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (hits.length > 0 && hits[activeIndex] && !loading) {
-                  handleSelect(hits[activeIndex]);
+                if (visibleHits.length > 0 && visibleHits[activeIndex] && !loading) {
+                  handleSelect(visibleHits[activeIndex]);
                 } else {
                   void runSearch(scope, query, folderPath);
                 }
@@ -346,18 +387,54 @@ export function GlobalSearchModal({
           </div>
         )}
 
+        <div className="filter-pill-bar" role="toolbar" aria-label="Filter and sort search results">
+          <div className="filter-pills-scroll" role="group" aria-label="File type filter">
+            {TYPE_FILTER_PILLS.map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                aria-pressed={typeFilter === pill.id}
+                className={`filter-pill ${typeFilter === pill.id ? "is-active" : ""}`}
+                onClick={() => setTypeFilter(pill.id)}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+          <label className="sort-select-wrap">
+            <span className="sort-select-label">Sort</span>
+            <select
+              className="sort-select"
+              aria-label="Sort search results"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SearchSortKey)}
+            >
+              <option value="matches">Matches</option>
+              <option value="name">Name</option>
+              <option value="path">Path</option>
+              <option value="type">Type</option>
+            </select>
+          </label>
+        </div>
+
         <div className="global-search-meta" role="status">
           {scope === "folder" && scannedFiles !== null ? (
             <span>
-              {hits.length} {hits.length === 1 ? "file" : "files"} ({totalMatches}{" "}
-              {totalMatches === 1 ? "match" : "matches"}) · Scanned {scannedFiles}{" "}
-              {scannedFiles === 1 ? "file" : "files"}
+              {visibleHits.length} {visibleHits.length === 1 ? "file" : "files"} ({totalMatches}{" "}
+              {totalMatches === 1 ? "match" : "matches"})
+              {typeFilter !== "ALL" && hits.length !== visibleHits.length
+                ? ` · Filtered from ${hits.length}`
+                : ""}
+              {" · "}Scanned {scannedFiles} {scannedFiles === 1 ? "file" : "files"}
               {truncated ? " (results truncated)" : ""}
             </span>
           ) : query.trim() && !loading ? (
             <span>
-              {hits.length} {hits.length === 1 ? "file" : "files"} ({totalMatches}{" "}
+              {visibleHits.length} {visibleHits.length === 1 ? "file" : "files"} ({totalMatches}{" "}
               {totalMatches === 1 ? "match" : "matches"})
+              {typeFilter !== "ALL" && hits.length !== visibleHits.length
+                ? ` · Filtered from ${hits.length}`
+                : ""}
             </span>
           ) : scope === "folder" && !folderPath ? (
             <span>Select a folder to search Markdown, DOCX, PPTX, CSV, TSV, and spreadsheets.</span>
@@ -377,12 +454,14 @@ export function GlobalSearchModal({
             </div>
           ) : loading && hits.length === 0 ? (
             <div className="palette-empty">Searching documents...</div>
-          ) : hits.length === 0 ? (
+          ) : visibleHits.length === 0 ? (
             <div className="palette-empty">
-              No matches found for &quot;{query.trim()}&quot;.
+              {hits.length > 0 && typeFilter !== "ALL"
+                ? `No ${typeFilter} matches for "${query.trim()}".`
+                : `No matches found for "${query.trim()}".`}
             </div>
           ) : (
-            hits.map((hit, idx) => {
+            visibleHits.map((hit, idx) => {
               const isSelected = idx === activeIndex;
               return (
                 <button

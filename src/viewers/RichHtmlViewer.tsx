@@ -14,6 +14,7 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import { isDarkColorScheme } from "../lib/format";
 import { sanitizeHtml } from "../lib/sanitize";
+import { compareCellValues } from "../lib/sortFilter";
 import type { SearchMatchState, SearchNavigationHandle } from "../types/document";
 
 hljs.registerLanguage("javascript", javascript);
@@ -135,6 +136,119 @@ function highlightCodeBlocks(root: HTMLElement): void {
   });
 }
 
+function enhanceSortableTables(root: HTMLElement): () => void {
+  const cleanups: Array<() => void> = [];
+  const tables = root.querySelectorAll<HTMLTableElement>("table");
+
+  tables.forEach((table) => {
+    const tbody = table.tBodies[0];
+    if (!tbody) return;
+
+    let headerRow: HTMLTableRowElement | null = table.tHead?.rows[0] ?? null;
+    const bodyRows = Array.from(tbody.rows);
+    if (!headerRow && bodyRows.length > 1) {
+      const firstRowCells = Array.from(bodyRows[0].cells);
+      if (firstRowCells.length > 0 && firstRowCells.every((c) => c.tagName === "TH")) {
+        headerRow = bodyRows.shift() ?? null;
+      }
+    }
+    if (!headerRow || bodyRows.length < 2) return;
+
+    const headerCells = Array.from(headerRow.querySelectorAll<HTMLTableCellElement>("th"));
+    if (headerCells.length === 0) return;
+
+    const originalRows = [...bodyRows];
+    let sortCol: number | null = null;
+    let sortDir: "asc" | "desc" | null = null;
+
+    const setIndicator = (th: HTMLTableCellElement, dir: "asc" | "desc" | null) => {
+      th.setAttribute(
+        "aria-sort",
+        dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"
+      );
+      th.classList.toggle("is-sorted", dir !== null);
+      const indicator = th.querySelector<HTMLElement>(".table-sort-indicator");
+      if (!indicator) return;
+      indicator.dataset.dir = dir ?? "none";
+      indicator.innerHTML =
+        dir === "asc"
+          ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>'
+          : dir === "desc"
+            ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>'
+            : '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 9 4-4 4 4"/><path d="m8 15 4 4 4-4"/></svg>';
+    };
+
+    const applySort = (colIdx: number) => {
+      if (sortCol !== colIdx) {
+        sortCol = colIdx;
+        sortDir = "asc";
+      } else if (sortDir === "asc") {
+        sortDir = "desc";
+      } else {
+        sortCol = null;
+        sortDir = null;
+      }
+
+      headerCells.forEach((cell, idx) => {
+        setIndicator(cell, idx === sortCol ? sortDir : null);
+      });
+
+      const nextOrder =
+        sortCol === null || sortDir === null
+          ? originalRows
+          : [...originalRows].sort((rowA, rowB) => {
+              const textA = rowA.cells[colIdx]?.textContent ?? "";
+              const textB = rowB.cells[colIdx]?.textContent ?? "";
+              const cmp = compareCellValues(textA, textB, sortDir!);
+              if (cmp !== 0) return cmp;
+              return originalRows.indexOf(rowA) - originalRows.indexOf(rowB);
+            });
+
+      const frag = document.createDocumentFragment();
+      nextOrder.forEach((row) => frag.appendChild(row));
+      tbody.appendChild(frag);
+    };
+
+    headerCells.forEach((th, colIdx) => {
+      if (th.dataset.folioSortable === "1") return;
+      th.dataset.folioSortable = "1";
+      th.tabIndex = 0;
+      th.setAttribute("role", "button");
+      th.classList.add("table-sortable-th");
+
+      let indicator = th.querySelector<HTMLElement>(".table-sort-indicator");
+      if (!indicator) {
+        indicator = document.createElement("span");
+        indicator.className = "table-sort-indicator";
+        indicator.setAttribute("aria-hidden", "true");
+        th.appendChild(indicator);
+      }
+      setIndicator(th, null);
+
+      const onClick = () => applySort(colIdx);
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          applySort(colIdx);
+        }
+      };
+
+      th.addEventListener("click", onClick);
+      th.addEventListener("keydown", onKeyDown);
+
+      cleanups.push(() => {
+        th.removeEventListener("click", onClick);
+        th.removeEventListener("keydown", onKeyDown);
+        delete th.dataset.folioSortable;
+      });
+    });
+  });
+
+  return () => {
+    cleanups.forEach((fn) => fn());
+  };
+}
+
 export const RichHtmlViewer = forwardRef<SearchNavigationHandle, Props>(function RichHtmlViewer(
   {
     html,
@@ -233,8 +347,11 @@ export const RichHtmlViewer = forwardRef<SearchNavigationHandle, Props>(function
       });
     }
 
+    const cleanupTables = enhanceSortableTables(root);
+
     return () => {
       cancelled = true;
+      cleanupTables();
     };
   }, [safeHtml, ref]);
 

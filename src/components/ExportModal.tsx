@@ -9,10 +9,12 @@ import {
   FileTextIcon,
   KindBadge,
   PrinterIcon,
+  SearchIcon,
 } from "./Icons";
 
 type ExportOptionId = "markdown" | "text" | "html" | "csv" | "json" | "print";
 type CsvDelimiter = "," | ";" | "\t";
+type ExportSortMode = "recommended" | "name";
 
 interface ExportOption {
   id: ExportOptionId;
@@ -133,6 +135,8 @@ export function ExportModal({
   const options = useMemo(() => optionsForKind(docKind), [docKind]);
   const [selectedId, setSelectedId] = useState<ExportOptionId>("markdown");
   const [delimiter, setDelimiter] = useState<CsvDelimiter>(",");
+  const [filterQuery, setFilterQuery] = useState("");
+  const [sortMode, setSortMode] = useState<ExportSortMode>("recommended");
   const [exporting, setExporting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +146,8 @@ export function ExportModal({
     if (!open) return;
     setSelectedId(options[0]?.id ?? "print");
     setDelimiter(docKind === "tsv" ? "\t" : ",");
+    setFilterQuery("");
+    setSortMode("recommended");
     setExporting(false);
     setStatusMessage(null);
     setError(null);
@@ -152,6 +158,22 @@ export function ExportModal({
       }
     };
   }, [open, docKind, options]);
+
+  const visibleOptions = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    const filtered = q
+      ? options.filter(
+          (o) =>
+            o.label.toLowerCase().includes(q) ||
+            o.description.toLowerCase().includes(q) ||
+            (o.extension ?? "").toLowerCase().includes(q)
+        )
+      : options;
+    if (sortMode === "name") {
+      return [...filtered].sort((a, b) => a.label.localeCompare(b.label));
+    }
+    return filtered;
+  }, [options, filterQuery, sortMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -167,7 +189,7 @@ export function ExportModal({
   }, [open, onClose]);
 
   const isOpen = open && Boolean(docKind && docId);
-  const selectedOption = options.find((o) => o.id === selectedId) ?? options[0];
+  const selectedOption = visibleOptions.find((o) => o.id === selectedId) ?? visibleOptions[0];
 
   const handleExport = async () => {
     if (!isOpen || !docId || !selectedOption || exporting) return;
@@ -260,8 +282,54 @@ export function ExportModal({
           </button>
         </div>
 
+        <div className="export-filter-row">
+          <div className="export-filter-input-wrap">
+            <SearchIcon size={13} />
+            <input
+              type="text"
+              className="export-filter-input"
+              aria-label="Filter export formats"
+              placeholder="Filter formats..."
+              value={filterQuery}
+              onChange={(e) => setFilterQuery(e.target.value)}
+            />
+            {filterQuery && (
+              <button
+                type="button"
+                className="sidebar-filter-clear"
+                aria-label="Clear format filter"
+                onClick={() => setFilterQuery("")}
+              >
+                <CloseIcon size={11} />
+              </button>
+            )}
+          </div>
+          <div className="export-sort-toggle" role="group" aria-label="Sort export formats">
+            <button
+              type="button"
+              aria-pressed={sortMode === "recommended"}
+              className={`filter-pill ${sortMode === "recommended" ? "is-active" : ""}`}
+              onClick={() => setSortMode("recommended")}
+            >
+              Recommended
+            </button>
+            <button
+              type="button"
+              aria-pressed={sortMode === "name"}
+              className={`filter-pill ${sortMode === "name" ? "is-active" : ""}`}
+              onClick={() => setSortMode("name")}
+            >
+              Name
+            </button>
+          </div>
+        </div>
+
         <div className="export-options-list" role="radiogroup" aria-label="Export format">
-          {options.map((option) => {
+          {visibleOptions.length === 0 ? (
+            <div className="palette-empty">
+              No export formats match &quot;{filterQuery.trim()}&quot;.
+            </div>
+          ) : visibleOptions.map((option) => {
             const isActive = option.id === selectedOption?.id;
             return (
               <button
@@ -359,7 +427,7 @@ export function ExportModal({
             <button
               className="mac-btn primary"
               type="button"
-              disabled={exporting || Boolean(statusMessage)}
+              disabled={exporting || Boolean(statusMessage) || !selectedOption}
               onClick={() => void handleExport()}
             >
               {selectedOption?.isPrint ? <PrinterIcon size={14} /> : <ExportIcon size={14} />}

@@ -3,10 +3,14 @@ import { fuzzyScore } from "../lib/navigation";
 import { SearchIcon } from "./Icons";
 
 export type PaletteMode = "commands" | "switcher";
+export type PaletteCategory = "All" | "Actions" | "View" | "Tools" | "Export" | "Files";
+
+const PALETTE_CATEGORIES: PaletteCategory[] = ["All", "Actions", "View", "Tools", "Export", "Files"];
 
 export interface PaletteItem {
   id: string;
   group: string;
+  category?: Exclude<PaletteCategory, "All">;
   label: string;
   hint?: string;
   keywords?: string;
@@ -14,6 +18,22 @@ export interface PaletteItem {
   shortcut?: string[];
   active?: boolean;
   onSelect: () => void;
+}
+
+function inferCategory(item: PaletteItem): Exclude<PaletteCategory, "All"> {
+  if (item.category) return item.category;
+  if (item.group === "Open Tabs" || item.group === "Recent Files" || item.group === "Sample Files") {
+    return "Files";
+  }
+  const id = item.id.toLowerCase();
+  if (id.includes("export") || id.includes("print") || id.includes("html")) return "Export";
+  if (id.includes("split") || id.includes("focus") || id.includes("sidebar") || id.includes("appearance") || id.includes("zoom") || id.includes("thumbs")) {
+    return "View";
+  }
+  if (id.includes("settings") || id.includes("shortcuts") || id.includes("ai") || id.includes("global-search")) {
+    return "Tools";
+  }
+  return "Actions";
 }
 
 interface Props {
@@ -29,6 +49,7 @@ const GROUP_ORDER_SWITCHER = ["Open Tabs", "Recent Files", "Sample Files"];
 
 export function CommandPalette({ open, mode, items, onClose, onSwitchMode }: Props) {
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<PaletteCategory>("All");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -36,6 +57,7 @@ export function CommandPalette({ open, mode, items, onClose, onSwitchMode }: Pro
   useEffect(() => {
     if (!open) return;
     setQuery("");
+    setCategory(mode === "switcher" ? "Files" : "All");
     setActiveIndex(0);
     const raf = requestAnimationFrame(() => {
       inputRef.current?.focus();
@@ -49,6 +71,9 @@ export function CommandPalette({ open, mode, items, onClose, onSwitchMode }: Pro
 
     const scored: Array<{ item: PaletteItem; score: number }> = [];
     for (const item of items) {
+      if (category !== "All" && inferCategory(item) !== category) {
+        continue;
+      }
       if (!q) {
         scored.push({ item, score: 1 });
         continue;
@@ -86,7 +111,7 @@ export function CommandPalette({ open, mode, items, onClose, onSwitchMode }: Pro
       sections.push({ title: g, items: entries.map((e) => e.item) });
     }
     return sections;
-  }, [items, query, mode]);
+  }, [items, query, mode, category]);
 
   const flatItems = useMemo(
     () => grouped.flatMap((section) => section.items),
@@ -97,7 +122,7 @@ export function CommandPalette({ open, mode, items, onClose, onSwitchMode }: Pro
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [query, mode]);
+  }, [query, mode, category]);
 
   useEffect(() => {
     if (!open) return;
@@ -197,10 +222,29 @@ export function CommandPalette({ open, mode, items, onClose, onSwitchMode }: Pro
           )}
         </div>
 
+        <div className="palette-category-bar" role="group" aria-label="Filter by category">
+          {PALETTE_CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              aria-pressed={category === cat}
+              className={`filter-pill ${category === cat ? "is-active" : ""}`}
+              onClick={() => {
+                setCategory(cat);
+                inputRef.current?.focus();
+              }}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
         <div ref={listRef} className="palette-list" role="listbox" aria-label={title}>
           {grouped.length === 0 ? (
             <div className="palette-empty">
-              No matching {mode === "commands" ? "commands or files" : "files"} for "{query.trim()}"
+              {query.trim()
+                ? `No matching ${mode === "commands" ? "commands or files" : "files"} for "${query.trim()}"`
+                : `No items in ${category}.`}
             </div>
           ) : (
             grouped.map((section) => (

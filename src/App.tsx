@@ -31,6 +31,7 @@ import {
   ExportIcon,
   FileEmptyIcon,
   FileTextIcon,
+  FilterIcon,
   FocusModeIcon,
   FolderOpenIcon,
   FolioMark,
@@ -112,7 +113,16 @@ import { TabularViewer } from "./viewers/TabularViewer";
 const TiptapEditor = lazy(() => import("./viewers/TiptapEditor"));
 
 const RECENT_FILES_KEY = "folio.recentFiles";
+const RECENT_FILES_META_KEY = "folio.recentFilesMeta.v1";
 const MAX_RECENT_FILES = 8;
+
+type RecentSortKey = "date" | "name" | "type" | "size";
+
+interface RecentFileMeta {
+  openedAt?: number;
+  sizeBytes?: number;
+  kind?: DocKind;
+}
 
 const SUPPORTED_EXTENSIONS = [
   "md",
@@ -275,6 +285,26 @@ function loadRecentFiles(): string[] {
 function saveRecentFiles(paths: string[]): void {
   try {
     localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(paths));
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+function loadRecentFilesMeta(): Record<string, RecentFileMeta> {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_META_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, RecentFileMeta>;
+  } catch {
+    return {};
+  }
+}
+
+function saveRecentFilesMeta(meta: Record<string, RecentFileMeta>): void {
+  try {
+    localStorage.setItem(RECENT_FILES_META_KEY, JSON.stringify(meta));
   } catch {
     // Ignore storage quota or sandbox restrictions.
   }
@@ -479,6 +509,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const [dropTargetTab, setDropTargetTab] = useState<{ id: string; side: "before" | "after" } | null>(null);
   const [recentFiles, setRecentFiles] = useState<string[]>(() => loadRecentFiles());
+  const [recentMeta, setRecentMeta] = useState<Record<string, RecentFileMeta>>(() =>
+    loadRecentFilesMeta()
+  );
+  const [outlineFilter, setOutlineFilter] = useState("");
+  const [outlineFilterOpen, setOutlineFilterOpen] = useState(false);
+  const [sidebarListFilter, setSidebarListFilter] = useState("");
+  const [recentFilter, setRecentFilter] = useState("");
+  const [recentSort, setRecentSort] = useState<RecentSortKey>("date");
   const [sampleFiles, setSampleFiles] = useState<SampleFileInfo[]>([]);
   const [showAllSamples, setShowAllSamples] = useState(false);
   const [themeSettings, setThemeSettings] = useState<UserThemeSettings>(() => loadThemeSettings());
@@ -931,6 +969,18 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           saveRecentFiles(updated);
           return updated;
         });
+        setRecentMeta((prev) => {
+          const updated = {
+            ...prev,
+            [path]: {
+              openedAt: Date.now(),
+              sizeBytes: next.metadata.sizeBytes,
+              kind: next.metadata.kind,
+            },
+          };
+          saveRecentFilesMeta(updated);
+          return updated;
+        });
       } catch (err) {
         if (!mountedRef.current || !liveTabIdsRef.current.has(targetId)) return;
         if (prevDocIdToClose) void closeDocument(prevDocIdToClose).catch(() => {});
@@ -1226,6 +1276,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const clearRecentFiles = useCallback(() => {
     setRecentFiles([]);
     saveRecentFiles([]);
+    setRecentMeta({});
+    saveRecentFilesMeta({});
   }, []);
 
   const cycleTheme = useCallback(() => {
@@ -2055,6 +2107,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       return {
         id: `tab:${tab.id}`,
         group: "Open Tabs",
+        category: "Files",
         label: title,
         hint,
         keywords: tab.path ?? "welcome home new tab",
@@ -2082,6 +2135,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       return {
         id: `recent:${filePath}`,
         group: "Recent Files",
+        category: "Files",
         label: name,
         hint: dir,
         keywords: filePath,
@@ -2097,6 +2151,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       const sampleItems: PaletteItem[] = sampleFiles.map((sample) => ({
         id: `sample:${sample.path}`,
         group: "Sample Files",
+        category: "Files",
         label: sample.name,
         hint: formatBytes(sample.sizeBytes),
         keywords: `${sample.kind} ${sample.name} sample`,
@@ -2113,6 +2168,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:open-file",
         group: "Actions",
+        category: "Actions",
         label: "Open File...",
         keywords: "browse disk pick document",
         shortcut: ["Cmd", "O"],
@@ -2122,6 +2178,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:new-tab",
         group: "Actions",
+        category: "Actions",
         label: "New Welcome Tab",
         keywords: "create tab home",
         shortcut: ["Cmd", "T"],
@@ -2131,6 +2188,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:toggle-split",
         group: "Actions",
+        category: "View",
         label: isSplitActive ? "Close Split View" : "Toggle Split View",
         keywords: "side by side dual compare pane",
         shortcut: ["Cmd", "\\"],
@@ -2140,6 +2198,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:toggle-focus",
         group: "Actions",
+        category: "View",
         label: focusMode ? "Exit Focus Mode" : "Toggle Focus / Zen Mode",
         keywords: "zen distraction free hide chrome fullscreen",
         shortcut: ["Cmd", "Opt", "F"],
@@ -2149,6 +2208,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:toggle-edit",
         group: "Actions",
+        category: "Actions",
         label: effectiveActiveTab.editMode ? "Exit Edit Mode" : "Toggle Edit Mode",
         keywords: "write read done editor",
         shortcut: ["Cmd", "E"],
@@ -2158,6 +2218,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:toggle-sidebar",
         group: "Actions",
+        category: "View",
         label: sidebarOpen ? "Hide Sidebar" : "Show Sidebar",
         keywords: "outline navigation recents panel",
         shortcut: ["Cmd", "Ctrl", "S"],
@@ -2167,6 +2228,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:toggle-appearance",
         group: "Actions",
+        category: "View",
         label: `Toggle Appearance (${themeModeLabel(themeSettings.themeMode)})`,
         keywords: "theme light dark system mode",
         shortcut: ["Cmd", "Shift", "D"],
@@ -2176,6 +2238,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:find",
         group: "Actions",
+        category: "Actions",
         label: "Find in Document",
         keywords: "search text highlight",
         shortcut: ["Cmd", "F"],
@@ -2185,6 +2248,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:global-search",
         group: "Actions",
+        category: "Tools",
         label: "Search Across Files",
         keywords: "global search multi file folder open tabs find",
         shortcut: ["Cmd", "Shift", "F"],
@@ -2194,6 +2258,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:export",
         group: "Actions",
+        category: "Export",
         label: "Export Document...",
         keywords: "export convert markdown txt csv json html pdf",
         shortcut: ["Cmd", "Shift", "E"],
@@ -2203,6 +2268,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:zoom-in",
         group: "Actions",
+        category: "View",
         label: "Zoom In",
         keywords: "scale larger",
         shortcut: ["Cmd", "+"],
@@ -2212,6 +2278,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:zoom-out",
         group: "Actions",
+        category: "View",
         label: "Zoom Out",
         keywords: "scale smaller",
         shortcut: ["Cmd", "-"],
@@ -2221,6 +2288,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:zoom-reset",
         group: "Actions",
+        category: "View",
         label: "Reset Zoom",
         keywords: "actual size 100%",
         shortcut: ["Cmd", "0"],
@@ -2230,6 +2298,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:settings",
         group: "Actions",
+        category: "Tools",
         label: "Settings",
         keywords: "preferences theme autosave guides font",
         shortcut: ["Cmd", ","],
@@ -2242,6 +2311,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:shortcuts",
         group: "Actions",
+        category: "Tools",
         label: "Keyboard Shortcuts",
         keywords: "help keys hotkeys",
         shortcut: ["Cmd", "/"],
@@ -2251,6 +2321,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:ai",
         group: "Actions",
+        category: "Tools",
         label: "Toggle AI Assistant (BYOK)",
         keywords: "summarize prompt ollama openai",
         shortcut: ["Cmd", "J"],
@@ -2263,6 +2334,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       {
         id: "act:print",
         group: "Actions",
+        category: "Export",
         label: "Print / Save as PDF...",
         keywords: "export pdf print",
         shortcut: ["Cmd", "Shift", "P"],
@@ -2277,6 +2349,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       actions.push({
         id: "act:copy-styled-html",
         group: "Actions",
+        category: "Export",
         label: "Copy Styled HTML",
         keywords: "copy html inline styles clipboard mail notion substack",
         icon: <FileTextIcon size={14} />,
@@ -2288,6 +2361,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       actions.push({
         id: "act:export-html",
         group: "Actions",
+        category: "Export",
         label: "Export Styled HTML...",
         keywords: "save html standalone webpage export",
         icon: <ExportIcon size={14} />,
@@ -2299,6 +2373,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       actions.push({
         id: "act:toggle-thumbs",
         group: "Actions",
+        category: "View",
         label: docKind === "pdf" ? "Toggle PDF Thumbnails" : "Toggle Slide Thumbnails",
         keywords: "pages slides sidebar thumbnails",
         icon: <SidebarIcon size={14} />,
@@ -2334,6 +2409,88 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
   const effectiveSidebarOpen = sidebarOpen && !focusMode;
 
+  useEffect(() => {
+    setOutlineFilter("");
+    setOutlineFilterOpen(false);
+    setSidebarListFilter("");
+  }, [currentTabId, activeDoc?.metadata.docId]);
+
+  const filteredHeadings = useMemo(() => {
+    const q = outlineFilter.trim().toLowerCase();
+    if (!q) return headings;
+    return headings.filter((h) => h.text.toLowerCase().includes(q));
+  }, [headings, outlineFilter]);
+
+  const filteredSheets = useMemo(() => {
+    const q = sidebarListFilter.trim().toLowerCase();
+    if (!q) return sheets;
+    return sheets.filter((s) => s.name.toLowerCase().includes(q));
+  }, [sheets, sidebarListFilter]);
+
+  const filteredPdfPages = useMemo(() => {
+    const count = effectiveActiveTab.pdfMeta?.pageCount ?? 0;
+    const all = Array.from({ length: count }, (_, i) => i + 1);
+    const q = sidebarListFilter.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((p) => String(p).includes(q) || `page ${p}`.includes(q));
+  }, [effectiveActiveTab.pdfMeta?.pageCount, sidebarListFilter]);
+
+  const filteredPptxSlides = useMemo(() => {
+    const titles = effectiveActiveTab.pptxMeta?.titles ?? [];
+    const items = titles.map((title, idx) => ({ idx, title }));
+    const q = sidebarListFilter.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (item) =>
+        String(item.idx + 1).includes(q) ||
+        `slide ${item.idx + 1}`.includes(q) ||
+        item.title.toLowerCase().includes(q)
+    );
+  }, [effectiveActiveTab.pptxMeta?.titles, sidebarListFilter]);
+
+  const visibleRecentFiles = useMemo(() => {
+    const q = recentFilter.trim().toLowerCase();
+    const list = recentFiles
+      .map((filePath, idx) => {
+        const { name, dir } = splitDisplayPath(filePath);
+        const meta = recentMeta[filePath];
+        const badge = meta?.kind
+          ? fileBadgeFromDocKind(meta.kind, name)
+          : fileBadgeFromPath(filePath);
+        return {
+          path: filePath,
+          name,
+          dir,
+          badge,
+          openedAt: meta?.openedAt ?? (recentFiles.length - idx),
+          sizeBytes: meta?.sizeBytes,
+          idx,
+        };
+      })
+      .filter((item) => {
+        if (!q) return true;
+        return (
+          item.name.toLowerCase().includes(q) ||
+          item.dir.toLowerCase().includes(q) ||
+          item.badge.toLowerCase().includes(q)
+        );
+      });
+
+    list.sort((a, b) => {
+      if (recentSort === "name") return a.name.localeCompare(b.name);
+      if (recentSort === "type") return a.badge.localeCompare(b.badge) || a.name.localeCompare(b.name);
+      if (recentSort === "size") {
+        if (a.sizeBytes === undefined && b.sizeBytes === undefined) return a.idx - b.idx;
+        if (a.sizeBytes === undefined) return 1;
+        if (b.sizeBytes === undefined) return -1;
+        return b.sizeBytes - a.sizeBytes || a.name.localeCompare(b.name);
+      }
+      return b.openedAt - a.openedAt || a.idx - b.idx;
+    });
+
+    return list;
+  }, [recentFiles, recentMeta, recentFilter, recentSort]);
+
   return (
     <div
       className={`window-frame ${effectiveSidebarOpen && !isCompactViewport ? "" : "sidebar-collapsed"} ${showTabStrip && !focusMode ? "has-tab-strip" : ""} ${isDragging ? "is-dragging" : ""} ${focusMode ? "is-focus-mode" : ""} ${themeSettings.compactToolbar ? "is-compact-toolbar" : ""} ${themeSettings.readingGuides ? "has-reading-guides" : ""} ${isCompactViewport ? "is-compact-viewport" : ""}`}
@@ -2349,24 +2506,69 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       >
         {(docKind === "markdown" || docKind === "docx") && (
           <div className="sidebar-group">
-            <div className="sidebar-section-label">Outline</div>
+            <div className="sidebar-section-label">
+              <span>Outline</span>
+              <span className="sidebar-label-actions">
+                {headings.length > 0 && (
+                  <span className="sidebar-section-count">{headings.length}</span>
+                )}
+                {headings.length > 0 && headings.length <= 3 && (
+                  <button
+                    type="button"
+                    className={`sidebar-mini-icon-btn ${outlineFilterOpen ? "is-active" : ""}`}
+                    aria-label="Filter outline"
+                    title="Filter headings"
+                    onClick={() => setOutlineFilterOpen((v) => !v)}
+                  >
+                    <FilterIcon size={11} />
+                  </button>
+                )}
+              </span>
+            </div>
+            {(headings.length > 3 || outlineFilterOpen) && (
+              <div className="sidebar-filter-wrap">
+                <SearchIcon size={11} />
+                <input
+                  type="text"
+                  className="sidebar-filter-input"
+                  aria-label="Filter outline headings"
+                  placeholder="Filter headings..."
+                  value={outlineFilter}
+                  onChange={(e) => setOutlineFilter(e.target.value)}
+                />
+                {outlineFilter && (
+                  <button
+                    type="button"
+                    className="sidebar-filter-clear"
+                    aria-label="Clear outline filter"
+                    onClick={() => setOutlineFilter("")}
+                  >
+                    <CloseIcon size={10} />
+                  </button>
+                )}
+              </div>
+            )}
             {headings.length > 0 ? (
-              headings.map((h) => (
-                <a
-                  key={h.id}
-                  className={`sidebar-item sidebar-outline-item ${activeHeadingId === h.id ? "active" : ""}`}
-                  href={`#${h.id}`}
-                  title={h.text}
-                  style={{ paddingLeft: `${(h.level - 1) * 12 + 12}px` }}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    handleSelectHeading(h.id);
-                    dismissOverlaySidebar();
-                  }}
-                >
-                  <span className="sidebar-item-label">{h.text}</span>
-                </a>
-              ))
+              filteredHeadings.length > 0 ? (
+                filteredHeadings.map((h) => (
+                  <a
+                    key={h.id}
+                    className={`sidebar-item sidebar-outline-item ${activeHeadingId === h.id ? "active" : ""}`}
+                    href={`#${h.id}`}
+                    title={h.text}
+                    style={{ paddingLeft: `${(h.level - 1) * 12 + 12}px` }}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleSelectHeading(h.id);
+                      dismissOverlaySidebar();
+                    }}
+                  >
+                    <span className="sidebar-item-label">{h.text}</span>
+                  </a>
+                ))
+              ) : (
+                <p className="sidebar-hint">No headings match.</p>
+              )
             ) : (
               <p className="sidebar-hint">No headings in this document.</p>
             )}
@@ -2376,38 +2578,62 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         {docKind === "pdf" && (
           <div className="sidebar-group">
             <div className="sidebar-section-label">
-              Pages
+              <span>Pages</span>
               {effectiveActiveTab.pdfMeta && effectiveActiveTab.pdfMeta.pageCount > 0 && (
                 <span className="sidebar-section-count">
                   {effectiveActiveTab.pdfMeta.pageCount}
                 </span>
               )}
             </div>
-            {effectiveActiveTab.pdfMeta && effectiveActiveTab.pdfMeta.pageCount > 0 ? (
-              <div className="sidebar-page-list" role="listbox" aria-label="PDF pages">
-                {Array.from(
-                  { length: effectiveActiveTab.pdfMeta.pageCount },
-                  (_, i) => i + 1
-                ).map((p) => {
-                  const isCurrent = p === effectiveActiveTab.pdfMeta?.pageNum;
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      role="option"
-                      aria-selected={isCurrent}
-                      className={`sidebar-item ${isCurrent ? "active" : ""}`}
-                      onClick={() => {
-                        pdfRefs.current[currentTabId]?.jumpToPage(p);
-                        dismissOverlaySidebar();
-                      }}
-                    >
-                      <span className="sidebar-num-badge">{p}</span>
-                      <span className="sidebar-item-label">Page {p}</span>
-                    </button>
-                  );
-                })}
+            {effectiveActiveTab.pdfMeta && effectiveActiveTab.pdfMeta.pageCount > 1 && (
+              <div className="sidebar-filter-wrap">
+                <SearchIcon size={11} />
+                <input
+                  type="text"
+                  className="sidebar-filter-input"
+                  aria-label="Filter PDF pages"
+                  placeholder="Filter pages..."
+                  value={sidebarListFilter}
+                  onChange={(e) => setSidebarListFilter(e.target.value)}
+                />
+                {sidebarListFilter && (
+                  <button
+                    type="button"
+                    className="sidebar-filter-clear"
+                    aria-label="Clear page filter"
+                    onClick={() => setSidebarListFilter("")}
+                  >
+                    <CloseIcon size={10} />
+                  </button>
+                )}
               </div>
+            )}
+            {effectiveActiveTab.pdfMeta && effectiveActiveTab.pdfMeta.pageCount > 0 ? (
+              filteredPdfPages.length > 0 ? (
+                <div className="sidebar-page-list" role="listbox" aria-label="PDF pages">
+                  {filteredPdfPages.map((p) => {
+                    const isCurrent = p === effectiveActiveTab.pdfMeta?.pageNum;
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        role="option"
+                        aria-selected={isCurrent}
+                        className={`sidebar-item ${isCurrent ? "active" : ""}`}
+                        onClick={() => {
+                          pdfRefs.current[currentTabId]?.jumpToPage(p);
+                          dismissOverlaySidebar();
+                        }}
+                      >
+                        <span className="sidebar-num-badge">{p}</span>
+                        <span className="sidebar-item-label">Page {p}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="sidebar-hint">No pages match.</p>
+              )
             ) : (
               <p className="sidebar-hint">Loading pages...</p>
             )}
@@ -2417,65 +2643,119 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         {docKind === "tabular" && sheets.length > 0 && (
           <div className="sidebar-group">
             <div className="sidebar-section-label">
-              Sheets
+              <span>Sheets</span>
               <span className="sidebar-section-count">{sheets.length}</span>
             </div>
-            {sheets.map((s) => (
-              <button
-                key={s.index}
-                type="button"
-                className={`sidebar-item ${s.index === effectiveActiveTab.activeSheetIndex ? "active" : ""}`}
-                onClick={() => {
-                  updateTab(currentTabId, (t) => ({ ...t, activeSheetIndex: s.index }));
-                  dismissOverlaySidebar();
-                }}
-              >
-                <span className="sidebar-item-label">
-                  {s.name}
-                  {s.hidden ? " (hidden)" : ""}
-                </span>
-                {s.rowCount > 0 && s.colCount > 0 && (
-                  <span className="sidebar-item-meta">
-                    {s.rowCount.toLocaleString()}x{s.colCount}
-                  </span>
+            {sheets.length > 1 && (
+              <div className="sidebar-filter-wrap">
+                <SearchIcon size={11} />
+                <input
+                  type="text"
+                  className="sidebar-filter-input"
+                  aria-label="Filter sheets"
+                  placeholder="Filter sheets..."
+                  value={sidebarListFilter}
+                  onChange={(e) => setSidebarListFilter(e.target.value)}
+                />
+                {sidebarListFilter && (
+                  <button
+                    type="button"
+                    className="sidebar-filter-clear"
+                    aria-label="Clear sheet filter"
+                    onClick={() => setSidebarListFilter("")}
+                  >
+                    <CloseIcon size={10} />
+                  </button>
                 )}
-              </button>
-            ))}
+              </div>
+            )}
+            {filteredSheets.length > 0 ? (
+              filteredSheets.map((s) => (
+                <button
+                  key={s.index}
+                  type="button"
+                  className={`sidebar-item ${s.index === effectiveActiveTab.activeSheetIndex ? "active" : ""}`}
+                  onClick={() => {
+                    updateTab(currentTabId, (t) => ({ ...t, activeSheetIndex: s.index }));
+                    dismissOverlaySidebar();
+                  }}
+                >
+                  <span className="sidebar-item-label">
+                    {s.name}
+                    {s.hidden ? " (hidden)" : ""}
+                  </span>
+                  {s.rowCount > 0 && s.colCount > 0 && (
+                    <span className="sidebar-item-meta">
+                      {s.rowCount.toLocaleString()}x{s.colCount}
+                    </span>
+                  )}
+                </button>
+              ))
+            ) : (
+              <p className="sidebar-hint">No sheets match.</p>
+            )}
           </div>
         )}
 
         {docKind === "pptx" && (
           <div className="sidebar-group">
             <div className="sidebar-section-label">
-              Slides
+              <span>Slides</span>
               {effectiveActiveTab.pptxMeta && (
                 <span className="sidebar-section-count">
                   {effectiveActiveTab.pptxMeta.slideCount}
                 </span>
               )}
             </div>
-            {effectiveActiveTab.pptxMeta && effectiveActiveTab.pptxMeta.slideCount > 0 ? (
-              <div className="sidebar-page-list" role="listbox" aria-label="Presentation slides">
-                {effectiveActiveTab.pptxMeta.titles.map((title, idx) => {
-                  const isCurrent = idx === effectiveActiveTab.pptxMeta?.slideIndex;
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      role="option"
-                      aria-selected={isCurrent}
-                      className={`sidebar-item ${isCurrent ? "active" : ""}`}
-                      onClick={() => {
-                        pptxRefs.current[currentTabId]?.jumpToSlide(idx + 1);
-                        dismissOverlaySidebar();
-                      }}
-                    >
-                      <span className="sidebar-num-badge">{idx + 1}</span>
-                      <span className="sidebar-item-label">{title}</span>
-                    </button>
-                  );
-                })}
+            {effectiveActiveTab.pptxMeta && effectiveActiveTab.pptxMeta.slideCount > 1 && (
+              <div className="sidebar-filter-wrap">
+                <SearchIcon size={11} />
+                <input
+                  type="text"
+                  className="sidebar-filter-input"
+                  aria-label="Filter slides"
+                  placeholder="Filter slides..."
+                  value={sidebarListFilter}
+                  onChange={(e) => setSidebarListFilter(e.target.value)}
+                />
+                {sidebarListFilter && (
+                  <button
+                    type="button"
+                    className="sidebar-filter-clear"
+                    aria-label="Clear slide filter"
+                    onClick={() => setSidebarListFilter("")}
+                  >
+                    <CloseIcon size={10} />
+                  </button>
+                )}
               </div>
+            )}
+            {effectiveActiveTab.pptxMeta && effectiveActiveTab.pptxMeta.slideCount > 0 ? (
+              filteredPptxSlides.length > 0 ? (
+                <div className="sidebar-page-list" role="listbox" aria-label="Presentation slides">
+                  {filteredPptxSlides.map(({ idx, title }) => {
+                    const isCurrent = idx === effectiveActiveTab.pptxMeta?.slideIndex;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        role="option"
+                        aria-selected={isCurrent}
+                        className={`sidebar-item ${isCurrent ? "active" : ""}`}
+                        onClick={() => {
+                          pptxRefs.current[currentTabId]?.jumpToSlide(idx + 1);
+                          dismissOverlaySidebar();
+                        }}
+                      >
+                        <span className="sidebar-num-badge">{idx + 1}</span>
+                        <span className="sidebar-item-label">{title}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="sidebar-hint">No slides match.</p>
+              )
             ) : (
               <p className="sidebar-hint">No slides found.</p>
             )}
@@ -2528,28 +2808,73 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           </button>
           {recentExpanded && (
             recentFiles.length > 0 ? (
-              <div className="sidebar-recents-list">
-                {recentFiles.map((filePath) => {
-                  const { name } = splitDisplayPath(filePath);
-                  const isOpenHere = Boolean(effectiveActiveTab.path) && effectiveActiveTab.path === filePath;
-                  return (
-                    <button
-                      key={filePath}
-                      type="button"
-                      className={`sidebar-item sidebar-recent-item ${isOpenHere ? "active" : ""}`}
-                      aria-current={isOpenHere ? "page" : undefined}
-                      onClick={() => {
-                        void loadPath(filePath);
-                        dismissOverlaySidebar();
-                      }}
-                      title={filePath}
-                    >
-                      <KindBadge kind={fileBadgeFromPath(filePath)} compact />
-                      <span className="sidebar-item-label">{name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <>
+                <div className="sidebar-recents-controls">
+                  <div className="sidebar-filter-wrap">
+                    <SearchIcon size={11} />
+                    <input
+                      type="text"
+                      className="sidebar-filter-input"
+                      aria-label="Filter recent files"
+                      placeholder="Filter recents..."
+                      value={recentFilter}
+                      onChange={(e) => setRecentFilter(e.target.value)}
+                    />
+                    {recentFilter && (
+                      <button
+                        type="button"
+                        className="sidebar-filter-clear"
+                        aria-label="Clear recent files filter"
+                        onClick={() => setRecentFilter("")}
+                      >
+                        <CloseIcon size={10} />
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    className="sort-select compact-sort-select"
+                    aria-label="Sort recent files"
+                    value={recentSort}
+                    onChange={(e) => setRecentSort(e.target.value as RecentSortKey)}
+                  >
+                    <option value="date">Date</option>
+                    <option value="name">Name</option>
+                    <option value="type">Type</option>
+                    <option value="size">Size</option>
+                  </select>
+                </div>
+                {visibleRecentFiles.length > 0 ? (
+                  <div className="sidebar-recents-list">
+                    {visibleRecentFiles.map((item) => {
+                      const isOpenHere =
+                        Boolean(effectiveActiveTab.path) && effectiveActiveTab.path === item.path;
+                      return (
+                        <button
+                          key={item.path}
+                          type="button"
+                          className={`sidebar-item sidebar-recent-item ${isOpenHere ? "active" : ""}`}
+                          aria-current={isOpenHere ? "page" : undefined}
+                          onClick={() => {
+                            void loadPath(item.path);
+                            dismissOverlaySidebar();
+                          }}
+                          title={item.path}
+                        >
+                          <KindBadge kind={item.badge} compact />
+                          <span className="sidebar-item-label">{item.name}</span>
+                          {recentSort === "size" && item.sizeBytes !== undefined && (
+                            <span className="sidebar-item-meta">
+                              {formatBytes(item.sizeBytes)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="sidebar-hint">No recent files match.</p>
+                )}
+              </>
             ) : (
               <p className="sidebar-hint">Opened files will appear here.</p>
             )
@@ -3193,38 +3518,83 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         <div className="welcome-section">
                           <div className="welcome-section-head">
                             <span className="welcome-section-label">Recent Files</span>
-                            {recentFiles.length > 0 && (
-                              <button
-                                className="welcome-clear-btn"
-                                type="button"
-                                onClick={clearRecentFiles}
-                              >
-                                Clear
-                              </button>
-                            )}
+                            <div className="welcome-section-head-actions">
+                              {recentFiles.length > 0 && (
+                                <select
+                                  className="sort-select compact-sort-select"
+                                  aria-label="Sort recent files"
+                                  value={recentSort}
+                                  onChange={(e) => setRecentSort(e.target.value as RecentSortKey)}
+                                >
+                                  <option value="date">Date</option>
+                                  <option value="name">Name</option>
+                                  <option value="type">Type</option>
+                                  <option value="size">Size</option>
+                                </select>
+                              )}
+                              {recentFiles.length > 0 && (
+                                <button
+                                  className="welcome-clear-btn"
+                                  type="button"
+                                  onClick={clearRecentFiles}
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
                           </div>
+                          {recentFiles.length > 1 && (
+                            <div className="welcome-filter-wrap">
+                              <SearchIcon size={12} />
+                              <input
+                                type="text"
+                                className="sidebar-filter-input"
+                                aria-label="Filter recent files on welcome screen"
+                                placeholder="Filter recent files..."
+                                value={recentFilter}
+                                onChange={(e) => setRecentFilter(e.target.value)}
+                              />
+                              {recentFilter && (
+                                <button
+                                  type="button"
+                                  className="sidebar-filter-clear"
+                                  aria-label="Clear recent files filter"
+                                  onClick={() => setRecentFilter("")}
+                                >
+                                  <CloseIcon size={10} />
+                                </button>
+                              )}
+                            </div>
+                          )}
                           {recentFiles.length > 0 ? (
-                            <ul className="recent-list">
-                              {recentFiles.slice(0, 6).map((filePath) => {
-                                const { name, dir } = splitDisplayPath(filePath);
-                                return (
-                                  <li key={filePath}>
+                            visibleRecentFiles.length > 0 ? (
+                              <ul className="recent-list">
+                                {visibleRecentFiles.slice(0, 6).map((item) => (
+                                  <li key={item.path}>
                                     <button
                                       className="recent-item"
                                       type="button"
-                                      onClick={() => void loadPath(filePath)}
-                                      title={filePath}
+                                      onClick={() => void loadPath(item.path)}
+                                      title={item.path}
                                     >
                                       <span className="recent-item-left">
-                                        <KindBadge kind={fileBadgeFromPath(filePath)} compact />
-                                        <span className="recent-name">{name}</span>
+                                        <KindBadge kind={item.badge} compact />
+                                        <span className="recent-name">{item.name}</span>
                                       </span>
-                                      {dir && <span className="recent-dir">{dir}</span>}
+                                      <span className="recent-dir">
+                                        {recentSort === "size" && item.sizeBytes !== undefined
+                                          ? formatBytes(item.sizeBytes)
+                                          : item.dir}
+                                      </span>
                                     </button>
                                   </li>
-                                );
-                              })}
-                            </ul>
+                                ))}
+                              </ul>
+                            ) : (
+                              <div className="welcome-empty-card">
+                                <p>No recent files match "{recentFilter.trim()}".</p>
+                              </div>
+                            )
                           ) : (
                             <div className="welcome-empty-card">
                               <p>No recent files yet. Open a document to see it listed here.</p>

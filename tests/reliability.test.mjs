@@ -3,6 +3,7 @@ import test from "node:test";
 import { describeOpenError } from "../src/lib/format.ts";
 import { renderMarkdownPreviewHtml } from "../src/lib/markdownLite.ts";
 import { fuzzyScore, reorderTabs, shortcutAction } from "../src/lib/navigation.ts";
+import { compareCellValues, cycleMultiSort } from "../src/lib/sortFilter.ts";
 
 test("corruption takes priority over the word extension", () => {
   const message = "Parse failed: File has .pdf extension but invalid or corrupt PDF header.";
@@ -107,4 +108,38 @@ test("fuzzyScore ranks exact, prefix, and boundary matches properly", () => {
   assert.ok(fuzzyScore("open", "Open File...") > fuzzyScore("open", "Reopen Recent"));
   assert.equal(fuzzyScore("zzz", "Settings"), -1);
   assert.ok(fuzzyScore("", "Anything") > 0);
+});
+
+test("compareCellValues sorts numbers, currency, dates, text, and pins empties to bottom", () => {
+  assert.ok(compareCellValues("2", "10", "asc") < 0);
+  assert.ok(compareCellValues("$1,250.50", "$900", "asc") > 0);
+  assert.ok(compareCellValues("(50)", "10", "asc") < 0);
+  assert.ok(compareCellValues("2024-01-10", "2024-02-01", "asc") < 0);
+  assert.ok(compareCellValues("2024-01-10", "2024-02-01", "desc") > 0);
+  assert.ok(compareCellValues("alpha", "Beta", "asc") < 0);
+  assert.ok(compareCellValues("", "alpha", "asc") > 0);
+  assert.ok(compareCellValues("", "alpha", "desc") > 0);
+  assert.ok(compareCellValues("   ", "10", "desc") > 0);
+  assert.equal(compareCellValues("", "  ", "asc"), 0);
+});
+
+test("cycleMultiSort cycles asc -> desc -> none and supports Shift multi-sort", () => {
+  let s = cycleMultiSort([], 0, false);
+  assert.deepEqual(s, [{ col: 0, dir: "asc" }]);
+  s = cycleMultiSort(s, 0, false);
+  assert.deepEqual(s, [{ col: 0, dir: "desc" }]);
+  s = cycleMultiSort(s, 0, false);
+  assert.deepEqual(s, []);
+
+  // Multi-sort with Shift+Click
+  s = cycleMultiSort([{ col: 0, dir: "asc" }], 2, true);
+  assert.deepEqual(s, [{ col: 0, dir: "asc" }, { col: 2, dir: "asc" }]);
+  s = cycleMultiSort(s, 2, true);
+  assert.deepEqual(s, [{ col: 0, dir: "asc" }, { col: 2, dir: "desc" }]);
+  s = cycleMultiSort(s, 2, true);
+  assert.deepEqual(s, [{ col: 0, dir: "asc" }]);
+
+  // Plain click replaces multi-sort
+  s = cycleMultiSort([{ col: 0, dir: "asc" }, { col: 2, dir: "desc" }], 1, false);
+  assert.deepEqual(s, [{ col: 1, dir: "asc" }]);
 });
