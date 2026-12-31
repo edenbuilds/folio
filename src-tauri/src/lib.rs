@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{Emitter, Manager, RunEvent};
 
-const MENU_OPEN_ID: &str = "file-open";
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(1200);
 const WATCH_SELF_SAVE_IGNORE: Duration = Duration::from_millis(2500);
 
@@ -30,26 +29,45 @@ struct FileChangedPayload {
 
 #[cfg(target_os = "macos")]
 fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+    use tauri::menu::{
+        HELP_SUBMENU_ID, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder,
+        WINDOW_SUBMENU_ID,
+    };
 
+    let action = |id: &str, title: &str, shortcut: &str| {
+        let item = MenuItemBuilder::with_id(format!("folio-{id}"), title);
+        if shortcut.is_empty() {
+            item.build(app)
+        } else {
+            item.accelerator(shortcut).build(app)
+        }
+    };
     let app_menu = SubmenuBuilder::new(app, "Folio")
-        .about(None)
+        .about_with_text("About Folio", None)
         .separator()
-        .hide()
+        .item(&action("settings", "Settings...", "Cmd+,")?)
+        .separator()
+        .hide_with_text("Hide Folio")
         .hide_others()
         .show_all()
         .separator()
-        .quit()
+        .item(&action("quit", "Quit Folio", "Cmd+Q")?)
         .build()?;
 
-    let open_item = MenuItemBuilder::with_id(MENU_OPEN_ID, "Open...")
-        .accelerator("CmdOrCtrl+O")
-        .build(app)?;
-
+    // The predefined close_window item owns Cmd+W in AppKit. Keep both
+    // close commands in Folio so the active editor can guard dirty tabs.
     let file_menu = SubmenuBuilder::new(app, "File")
-        .item(&open_item)
+        .item(&action("new-tab", "New Tab", "Cmd+T")?)
+        .item(&action("open-file", "Open...", "Cmd+O")?)
         .separator()
-        .close_window()
+        .item(&action("save", "Save", "Cmd+S")?)
+        .item(&action("save-as", "Save As...", "Cmd+Shift+S")?)
+        .item(&action("export-html", "Export HTML...", "")?)
+        .separator()
+        .item(&action("close-tab", "Close Tab", "Cmd+W")?)
+        .item(&action("close-window", "Close Window", "Cmd+Shift+W")?)
+        .separator()
+        .item(&action("print", "Print...", "Cmd+P")?)
         .build()?;
 
     let edit_menu = SubmenuBuilder::new(app, "Edit")
@@ -60,15 +78,39 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .copy()
         .paste()
         .select_all()
+        .separator()
+        .item(&action("find", "Find...", "Cmd+F")?)
+        .item(&action("find-next", "Find Next", "Cmd+G")?)
+        .item(&action("find-previous", "Find Previous", "Cmd+Shift+G")?)
+        .separator()
+        .item(&action("toggle-edit", "Toggle Edit Mode", "Cmd+E")?)
         .build()?;
 
-    let window_menu = SubmenuBuilder::new(app, "Window")
+    let view_menu = SubmenuBuilder::new(app, "View")
+        .item(&action("toggle-sidebar", "Toggle Sidebar", "Cmd+B")?)
+        .separator()
+        .item(&action("zoom-in", "Zoom In", "Cmd+=")?)
+        .item(&action("zoom-out", "Zoom Out", "Cmd+-")?)
+        .item(&action("actual-size", "Actual Size", "Cmd+0")?)
+        .separator()
+        .item(&action("appearance", "Toggle Appearance", "Cmd+Shift+D")?)
+        .item(&action("shortcuts", "Keyboard Shortcuts", "Cmd+/")?)
+        .build()?;
+
+    let window_menu = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, "Window")
         .minimize()
-        .maximize()
+        .item(&PredefinedMenuItem::zoom(app, Some("Zoom"))?)
+        .separator()
+        .item(&action("previous-tab", "Previous Tab", "Cmd+Shift+[")?)
+        .item(&action("next-tab", "Next Tab", "Cmd+Shift+]")?)
+        .build()?;
+
+    let help_menu = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "Help")
+        .item(&action("help-shortcuts", "Keyboard Shortcuts", "")?)
         .build()?;
 
     MenuBuilder::new(app)
-        .items(&[&app_menu, &file_menu, &edit_menu, &window_menu])
+        .items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu, &help_menu])
         .build()
 }
 
@@ -362,8 +404,12 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app_handle, event| {
-            if event.id().as_ref() == MENU_OPEN_ID {
-                let _ = app_handle.emit_to("main", "menu-open-file", ());
+            if let Some(action) = event.id().as_ref().strip_prefix("folio-") {
+                if action == "close-tab" {
+                    let _ = app_handle.emit_to("main", "close-tab", ());
+                } else {
+                    let _ = app_handle.emit_to("main", "folio://menu", action);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -375,6 +421,7 @@ pub fn run() {
             commands::get_metadata,
             commands::read_sheet_page,
             commands::close_document,
+            commands::export_html,
             commands::save_markdown,
             commands::save_docx,
             commands::save_tabular,

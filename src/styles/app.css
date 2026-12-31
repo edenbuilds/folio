@@ -1047,7 +1047,7 @@ mark.folio-find {
   flex: 1;
   overflow: auto;
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   padding: 24px;
   background: var(--control-bg);
 }
@@ -1117,10 +1117,34 @@ mark.folio-find {
   vertical-align: middle;
 }
 
+.empty-document {
+  margin: 36px auto;
+  text-align: center;
+  font-size: 13px;
+}
+
+.empty-document h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+}
+
 .search-cluster {
-  display: inline-flex;
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--chrome-height) + 8px);
+  right: 10px;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--toolbar-bg);
+  max-width: calc(100% - 20px);
+  display: flex;
   align-items: center;
   gap: 5px;
+}
+
+.search-cluster .mac-search {
+  min-width: 60px;
 }
 
 .match-pill {
@@ -1462,6 +1486,7 @@ mark.folio-find.folio-find-active {
 }
 
 .pdf-page-container {
+  flex: none;
   position: relative;
   display: inline-block;
   border: 1px solid var(--hairline);
@@ -1479,7 +1504,17 @@ mark.folio-find.folio-find-active {
   cursor: crosshair;
 }
 
+.pdf-page-container canvas {
+  display: block;
+}
+
 .pdf-text-layer {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  transform-origin: 0 0;
+  -webkit-user-select: text;
+  -webkit-text-size-adjust: none;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -1493,7 +1528,14 @@ mark.folio-find.folio-find-active {
   pointer-events: none;
 }
 
-.pdf-text-layer span {
+.pdf-text-layer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-text-layer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-text-layer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+
+.pdf-text-layer :is(span, br) {
+  cursor: text;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
   position: absolute;
   white-space: pre;
   color: transparent;
@@ -1507,6 +1549,10 @@ mark.folio-find.folio-find-active {
 .pdf-text-layer span.pdf-match {
   background: rgba(210, 252, 89, 0.55);
   border-radius: 2px;
+}
+
+.pdf-text-layer span.pdf-match-active {
+  background: rgba(255, 166, 33, 0.62);
 }
 
 .pdf-drag-rect {

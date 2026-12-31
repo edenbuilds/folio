@@ -512,6 +512,24 @@ fn finalize_save_state(state: &AppState, source_path: &Path, dest_path: &Path, r
 }
 
 #[tauri::command]
+pub async fn export_html(app: tauri::AppHandle, html: String) -> Result<Option<SaveResponse>> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let Some(file) = app.dialog().file()
+        .add_filter("HTML", &["html"])
+        .set_file_name("Document.html")
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|err| ViewerError::Parse(err.to_string()))?;
+    atomic_save_with_backup(None, &path, false, |tmp| {
+        std::fs::write(tmp, html)?;
+        Ok(())
+    }).map(Some)
+}
+
+#[tauri::command]
 pub async fn save_markdown(
     doc_id: String,
     markdown: String,

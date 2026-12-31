@@ -2,6 +2,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -11,7 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { columnIndexToLabel, formatError, isNumericString } from "../lib/format";
 import { readSheetPage, saveTabular } from "../lib/ipc";
-import type { CellEdit, DocKind, SheetInfo, TabularViewerHandle } from "../types/document";
+import type { CellEdit, DocKind, SearchMatchState, SheetInfo, TabularViewerHandle } from "../types/document";
 
 const PAGE_SIZE = 200;
 const ROW_HEIGHT = 30;
@@ -65,6 +66,8 @@ interface Props {
   activeSheetIndex: number;
   onSelectSheet: (index: number) => void;
   searchQuery: string;
+  zoomPercent: number;
+  onMatchStateChange: (state: SearchMatchState) => void;
   editMode: boolean;
   isActive?: boolean;
   onDirtyChange: (dirty: boolean) => void;
@@ -95,6 +98,8 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
     activeSheetIndex,
     onSelectSheet,
     searchQuery,
+    zoomPercent,
+    onMatchStateChange,
     editMode,
     isActive = true,
     onDirtyChange,
@@ -119,6 +124,9 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
   const [newSheetName, setNewSheetName] = useState("");
   const [addingSheet, setAddingSheet] = useState(false);
 
+  const [hits, setHits] = useState<SelectedCell[]>([]);
+  const [hitIndex, setHitIndex] = useState(0);
+  const resetScroll = useEffectEvent(() => onScrollTopChange(0));
   const inFlight = useRef<Set<number>>(new Set());
   const genRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -140,8 +148,8 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
   }, [sheets, snap.addedSheets, snap.addedRows, colCount]);
 
   useEffect(() => {
-    onDirtyChange(isSnapshotDirty(snap));
-  }, [snap, onDirtyChange]);
+    onDirtyChange(isSnapshotDirty(snap) || editingCell !== null);
+  }, [snap, editingCell, onDirtyChange]);
 
   const loadPage = useCallback(
     async (pageIdx: number, gen: number, isReset = false) => {
@@ -163,7 +171,6 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
           sheetIndex: activeSheetIndex,
           offset: pageIdx * PAGE_SIZE,
           limit: PAGE_SIZE,
-          filter: searchQuery || undefined,
         });
         if (gen !== genRef.current) return;
         setError(null);
@@ -185,7 +192,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
         }
       }
     },
-    [docId, activeSheetIndex, searchQuery, sheets.length]
+    [docId, activeSheetIndex, sheets.length]
   );
 
   useEffect(() => {
@@ -197,9 +204,9 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
     setSelected(null);
     setEditingCell(null);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-    onScrollTopChange(0);
+    resetScroll();
     void loadPage(0, currentGen, true);
-  }, [docId, activeSheetIndex, searchQuery, loadPage, onScrollTopChange]);
+  }, [docId, activeSheetIndex, loadPage]);
 
   const deletedSet = useMemo(
     () => new Set(snap.deletedRows[activeSheetIndex] ?? []),
@@ -274,6 +281,54 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
     [activeSheetIndex, snap.cellEdits, headers, isVirtualAddedSheet, matchedRows, pages, extraRows]
   );
 
+  // Search unfiltered pages. Filtered offsets are not absolute row numbers
+  // and would send edits to a different cell after Find.
+  useEffect(() => {
+    const query = searchQuery.trim().toLowerCase();
+    setHits([]);
+    setHitIndex(0);
+    if (!query) return;
+    let cancelled = false;
+    const find = async () => {
+      const matches: SelectedCell[] = [];
+      const scan = (row: string[], absRow: number) => {
+        if (deletedSet.has(absRow)) return;
+        for (let col = 0; col < displayCols; col++) {
+          const value = snap.cellEdits[`${activeSheetIndex}:${absRow}:${col}`] ?? row[col];
+          if (value?.toLowerCase().includes(query)) matches.push({ absRow, col });
+        }
+      };
+      scan(headers, 0);
+      for (let offset = 0; offset < totalRows; offset += 500) {
+        const page = await readSheetPage({ docId, sheetIndex: activeSheetIndex, offset, limit: 500 });
+        if (cancelled) return;
+        page.rows.forEach((row, i) => scan(row, offset + i + 1));
+      }
+      extraRows.forEach((row, i) => scan(row, totalRows + i + 1));
+      if (!cancelled) setHits(matches);
+    };
+    const timer = setTimeout(() => void find().catch((err) => {
+      if (!cancelled) setError(formatError(err));
+    }), 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [docId, activeSheetIndex, searchQuery, totalRows, headers, displayCols, deletedSet, extraRows, snap.cellEdits]);
+
+  useEffect(() => {
+    const hit = hits[hitIndex];
+    onMatchStateChange({ currentMatch: hit ? hitIndex + 1 : 0, totalMatches: hits.length });
+    if (!hit || !isActive) return;
+    setSelected(hit);
+    const row = hit.absRow > totalRows
+      ? visibleBaseRowIndices.length + hit.absRow - totalRows - 1
+      : visibleBaseRowIndices.indexOf(hit.absRow - 1);
+    if (row >= 0) rowVirtualizer.scrollToIndex(row, { align: "center" });
+    const header = scrollRef.current?.querySelector(".tabular-header");
+    header?.children[hit.col + 1]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [hits, hitIndex, isActive, onMatchStateChange, totalRows, visibleBaseRowIndices, rowVirtualizer]);
+
   const pushSnapshot = useCallback(
     (updater: (next: EditSnapshot) => void) => {
       setSnap((prev) => {
@@ -293,11 +348,12 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
       setEditingCell(null);
       if (currentVal === nextVal) return;
       pushSnapshot((next) => {
-        const key = `${activeSheetIndex}:${cell.absRow}:${cell.col}`;
-        next.cellEdits[key] = nextVal;
+        const extra = next.addedRows[activeSheetIndex]?.[cell.absRow - totalRows - 1];
+        if (extra) extra[cell.col] = nextVal;
+        else next.cellEdits[`${activeSheetIndex}:${cell.absRow}:${cell.col}`] = nextVal;
       });
     },
-    [activeSheetIndex, getCellValue, pushSnapshot]
+    [activeSheetIndex, getCellValue, pushSnapshot, totalRows]
   );
 
   const handleUndo = useCallback(() => {
@@ -400,7 +456,17 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
   useImperativeHandle(
     ref,
     () => ({
+      nextMatch: () => setHitIndex((i) => hits.length ? (i + 1) % hits.length : 0),
+      prevMatch: () => setHitIndex((i) => hits.length ? (i - 1 + hits.length) % hits.length : 0),
       save: async (saveAsPath?: string) => {
+        // A native shortcut can arrive before the inline input blurs.
+        const pending = cloneSnapshot(snap);
+        if (editingCell) {
+          const { absRow, col } = editingCell;
+          const extra = pending.addedRows[activeSheetIndex]?.[absRow - totalRows - 1];
+          if (extra) extra[col] = draftValue;
+          else pending.cellEdits[`${activeSheetIndex}:${absRow}:${col}`] = draftValue;
+        }
         setSaving(true);
         setError(null);
         try {
@@ -413,19 +479,18 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
               offset: 0,
               limit: PAGE_SIZE,
             });
-            fullRows.push(
-              firstPage.headers.map((h, c) =>
-                `0:0:${c}` in snap.cellEdits ? snap.cellEdits[`0:0:${c}`] : h
-              )
-            );
+            if (firstPage.headers.length || "0:0:0" in pending.cellEdits) {
+              const header = firstPage.headers.length ? firstPage.headers : [""];
+              fullRows.push(header.map((h, c) => pending.cellEdits[`0:0:${c}`] ?? h));
+            }
             const total = firstPage.totalRows;
-            const deleted = new Set(snap.deletedRows[0] ?? []);
+            const deleted = new Set(pending.deletedRows[0] ?? []);
             const appendRowIfNotDeleted = (absRow: number, row: string[]) => {
               if (deleted.has(absRow)) return;
               fullRows.push(
                 row.map((val, c) => {
                   const key = `0:${absRow}:${c}`;
-                  return key in snap.cellEdits ? snap.cellEdits[key] : val;
+                  return key in pending.cellEdits ? pending.cellEdits[key] : val;
                 })
               );
             };
@@ -439,16 +504,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
               });
               p.rows.forEach((r, idx) => appendRowIfNotDeleted(offset + idx + 1, r));
             }
-            const extras = snap.addedRows[0] ?? [];
-            extras.forEach((row, idx) => {
-              const absRow = total + idx + 1;
-              fullRows.push(
-                row.map((val, c) => {
-                  const key = `0:${absRow}:${c}`;
-                  return key in snap.cellEdits ? snap.cellEdits[key] : val;
-                })
-              );
-            });
+            for (const row of pending.addedRows[0] ?? []) fullRows.push(row);
             const res = await saveTabular({
               docId,
               sheetIndex: 0,
@@ -456,48 +512,32 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
               fullRowsIfCsv: fullRows,
               saveAsPath,
             });
-            setSnap(emptySnapshot());
-            setUndoStack([]);
-            setRedoStack([]);
-            genRef.current += 1;
-            inFlight.current.clear();
-            setPages(new Map());
-            void loadPage(0, genRef.current, true);
             return res;
           }
 
           // Spreadsheet (XLSX / ODS / XLS) round-trip edits.
           const edits: CellEdit[] = [];
-          for (const [key, value] of Object.entries(snap.cellEdits)) {
+          for (const [key, value] of Object.entries(pending.cellEdits)) {
             const [sStr, rStr, cStr] = key.split(":");
-            if (Number(sStr) === activeSheetIndex) {
-              edits.push({ row: Number(rStr), col: Number(cStr), value });
-            }
+            edits.push({ sheetIndex: Number(sStr), row: Number(rStr), col: Number(cStr), value });
           }
           const deletedRows: [number, number][] = [];
-          for (const [sStr, rows] of Object.entries(snap.deletedRows)) {
+          for (const [sStr, rows] of Object.entries(pending.deletedRows)) {
             for (const row of rows) deletedRows.push([Number(sStr), row]);
           }
           const addedRows: [number, string[]][] = [];
-          for (const [sStr, rows] of Object.entries(snap.addedRows)) {
+          for (const [sStr, rows] of Object.entries(pending.addedRows)) {
             for (const row of rows) addedRows.push([Number(sStr), row]);
           }
           const res = await saveTabular({
             docId,
             sheetIndex: activeSheetIndex,
             edits,
-            addedSheets: snap.addedSheets.length > 0 ? snap.addedSheets : undefined,
+            addedSheets: pending.addedSheets.length > 0 ? pending.addedSheets : undefined,
             deletedRows: deletedRows.length > 0 ? deletedRows : undefined,
             addedRows: addedRows.length > 0 ? addedRows : undefined,
             saveAsPath,
           });
-          setSnap(emptySnapshot());
-          setUndoStack([]);
-          setRedoStack([]);
-          genRef.current += 1;
-          inFlight.current.clear();
-          setPages(new Map());
-          void loadPage(0, genRef.current, true);
           return res;
         } catch (err) {
           setError(formatError(err));
@@ -518,7 +558,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
       },
       getTotalRows: () => totalVisibleRows,
     }),
-    [docId, docKind, activeSheetIndex, snap, loadPage, totalVisibleRows, rowVirtualizer, visibleBaseRowIndices, totalRows]
+    [docId, docKind, activeSheetIndex, snap, editingCell, draftValue, hits.length, totalVisibleRows, rowVirtualizer, visibleBaseRowIndices, totalRows]
   );
 
   const selectedAddress = selected
@@ -640,6 +680,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
 
       <div
         className="tabular-viewport"
+        style={{ zoom: zoomPercent / 100 }}
         ref={scrollRef}
         onScroll={(e) => onScrollTopChange(e.currentTarget.scrollTop)}
       >
@@ -679,6 +720,16 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
           })}
         </div>
 
+        {pages.has(0) && !colCount && !totalVisibleRows && !isSnapshotDirty(snap) && (
+          <div className="empty-document">
+            <h2>This sheet is empty</h2>
+            {editMode ? (
+              <button className="mac-btn primary" type="button" onClick={() => startEditing({ absRow: 0, col: 0 })}>
+                Edit first cell
+              </button>
+            ) : <p>Press Cmd+E to add a column heading or a row.</p>}
+          </div>
+        )}
         <div style={{ height: rowVirtualizer.getTotalSize(), position: "relative" }}>
           {virtualItems.map((item) => {
             const isExtra = item.index >= visibleBaseRowIndices.length;
@@ -761,9 +812,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
         ))}
         <span className="toolbar-spacer" />
         <span className="status-pill">
-          {searchQuery
-            ? `${totalVisibleRows.toLocaleString()} / ${totalRows.toLocaleString()} rows`
-            : `${(totalRows + extraRows.length).toLocaleString()} rows`}
+          {totalVisibleRows.toLocaleString()} rows
         </span>
       </div>
     </div>

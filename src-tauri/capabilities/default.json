@@ -1,11 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimal read-only viewer permissions",
+  "description": "Document window, print and file dialogs",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-set-title",
-    "dialog:allow-open"
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:webview:allow-print",
+    "dialog:allow-open",
+    "dialog:allow-save"
   ]
 }

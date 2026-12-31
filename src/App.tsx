@@ -3,6 +3,8 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,7 +28,7 @@ import { JumpPopover } from "./components/JumpPopover";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SplitSidebar } from "./components/SplitSidebar";
-import { copyStyledHtml } from "./lib/exportHtml";
+import { buildInlineStyledHtml, copyStyledHtml } from "./lib/exportHtml";
 import {
   describeOpenError,
   fileBadgeFromDocKind,
@@ -38,6 +40,7 @@ import {
 import {
   closeDocument,
   drainPendingOpens,
+  exportHtml,
   getSamplesDir,
   listSampleFiles,
   openDocument,
@@ -303,9 +306,27 @@ function tabBadgeKind(tab: FolioTab) {
   return fileBadgeFromPath(tab.path);
 }
 
+function shortcutAction(e: KeyboardEvent): string | undefined {
+  const key = e.key.toLowerCase();
+  if (key === "tab" && e.ctrlKey) return e.shiftKey ? "previous-tab" : "next-tab";
+  if (e.shiftKey) {
+    return ({
+      w: "close-window", s: "save-as", g: "find-previous", d: "appearance",
+      "[": "previous-tab", "{": "previous-tab", "]": "next-tab", "}": "next-tab",
+      "+": "zoom-in", "=": "zoom-in",
+    } as Record<string, string>)[key];
+  }
+  return ({
+    t: "new-tab", w: "close-tab", o: "open-file", s: "save", p: "print",
+    f: "find", g: "find-next", e: "toggle-edit", b: "toggle-sidebar",
+    "=": "zoom-in", "+": "zoom-in", "-": "zoom-out", "0": "actual-size",
+    ",": "settings", "/": "shortcuts",
+  } as Record<string, string>)[key];
+}
+
 export default function App() {
-  const [tabs, setTabs] = useState<FolioTab[]>(() => [createWelcomeTab()]);
-  const [activeTabId, setActiveTabId] = useState<string>(() => "");
+  const [tabs, renderTabs] = useState<FolioTab[]>(() => [createWelcomeTab()]);
+  const [activeTabId, renderActiveTabId] = useState(tabs[0].id);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
@@ -338,14 +359,27 @@ export default function App() {
 
   const tabsRef = useRef<FolioTab[]>(tabs);
   const activeTabIdRef = useRef<string>(activeTabId);
-  const lastOpenedRef = useRef<{ path: string; ts: number } | null>(null);
+  const liveTabIdsRef = useRef(new Set(tabs.map((tab) => tab.id)));
+  const closingWindowRef = useRef(false);
+  const savingRef = useRef(false);
   const pickingRef = useRef(false);
   const htmlDragDepth = useRef(0);
   const mountedRef = useRef(true);
 
-  useEffect(() => {
-    tabsRef.current = tabs;
-  }, [tabs]);
+  // Finder can deliver a whole batch before the next React commit. Publish
+  // reservations, removals and activation synchronously, including Welcome.
+  const setTabs = useCallback((change: (prev: FolioTab[]) => FolioTab[]) => {
+    const next = change(tabsRef.current);
+    tabsRef.current = next;
+    liveTabIdsRef.current = new Set(next.map((tab) => tab.id));
+    renderTabs(next);
+  }, []);
+
+  const setActiveTabId = useCallback((id: string) => {
+    if (!liveTabIdsRef.current.has(id)) return;
+    activeTabIdRef.current = id;
+    renderActiveTabId(id);
+  }, []);
 
   // Ensure activeTabId always points to an existing tab.
   const effectiveActiveTab = useMemo(() => {
@@ -355,15 +389,9 @@ export default function App() {
   const currentTabId = effectiveActiveTab.id;
   const activeDoc = effectiveActiveTab.doc;
 
-  useEffect(() => {
-    activeTabIdRef.current = currentTabId;
+  useLayoutEffect(() => {
+    document.querySelector(".doc-tab.is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [currentTabId]);
-
-  useEffect(() => {
-    if (!activeTabId && tabs[0]) {
-      setActiveTabId(tabs[0].id);
-    }
-  }, [activeTabId, tabs]);
 
   // Listen to macOS system Light/Dark changes live.
   useEffect(() => {
@@ -428,8 +456,12 @@ export default function App() {
   }, [bannerError]);
 
   const updateTab = useCallback((tabId: string, updater: (tab: FolioTab) => FolioTab) => {
-    setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
-  }, []);
+    const prev = tabsRef.current;
+    const index = prev.findIndex((tab) => tab.id === tabId);
+    if (index < 0) return;
+    const next = updater(prev[index]);
+    if (next !== prev[index]) setTabs(() => prev.map((t, i) => i === index ? next : t));
+  }, [setTabs]);
 
   const cleanupTabRefs = useCallback((tabId: string) => {
     delete editorRefs.current[tabId];
@@ -498,22 +530,11 @@ export default function App() {
     setActiveTabId(next.id);
     setJumpOpen(false);
     setShowSearch(false);
-  }, []);
+  }, [setTabs, setActiveTabId]);
 
   const loadPath = useCallback(
     async (path: string, opts?: { forceReload?: boolean; targetTabId?: string }) => {
       const forceReload = Boolean(opts?.forceReload);
-      const now = Date.now();
-      if (
-        !forceReload &&
-        lastOpenedRef.current &&
-        lastOpenedRef.current.path === path &&
-        now - lastOpenedRef.current.ts < 350
-      ) {
-        return;
-      }
-      lastOpenedRef.current = { path, ts: now };
-
       setBannerError(null);
 
       // Focus existing tab if this file is already open and we are not forcing reload.
@@ -525,75 +546,39 @@ export default function App() {
         }
       }
 
-      let targetId = opts?.targetTabId;
-      let prevDocIdToClose: string | null = null;
-
-      if (targetId) {
-        const existing = tabsRef.current.find((t) => t.id === targetId);
-        if (existing?.doc) prevDocIdToClose = existing.doc.metadata.docId;
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.id === targetId
-              ? {
-                  ...t,
-                  path,
-                  loading: true,
-                  loadingPath: path,
-                  error: null,
-                  errorPath: null,
-                  diskChanged: false,
-                  isDirty: false,
-                  searchQuery: "",
-                  matchState: { currentMatch: 0, totalMatches: 0 },
-                  activeSheetIndex: 0,
-                  scrolled: false,
-                  ...(forceReload ? {} : { editMode: false }),
-                }
-              : t
-          )
-        );
-        setActiveTabId(targetId);
-      } else {
-        const active =
-          tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? tabsRef.current[0];
-        if (active && !active.doc && !active.loading && !active.error) {
-          // Reuse empty Welcome tab.
-          targetId = active.id;
-          setTabs((prev) =>
-            prev.map((t) =>
-              t.id === active.id
-                ? {
-                    ...t,
-                    path,
-                    loading: true,
-                    loadingPath: path,
-                    error: null,
-                    errorPath: null,
-                    diskChanged: false,
-                  }
-                : t
-            )
-          );
-          setActiveTabId(active.id);
-        } else {
-          // Open in a brand-new tab without clobbering existing docs.
-          const newTab: FolioTab = {
-            ...createWelcomeTab(),
-            path,
-            loading: true,
-            loadingPath: path,
-          };
-          targetId = newTab.id;
-          setTabs((prev) => [...prev, newTab]);
-          setActiveTabId(newTab.id);
-        }
-      }
-
+      const active = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+      const target = opts?.targetTabId
+        ? tabsRef.current.find((t) => t.id === opts.targetTabId)
+        : active && !active.path && !active.doc && !active.loading && !active.error
+          ? active
+          : undefined;
+      if (opts?.targetTabId && (!target || target.loading)) return;
+      const loadingTab: FolioTab = {
+        ...(target ?? createWelcomeTab()),
+        path,
+        loading: true,
+        loadingPath: path,
+        error: null,
+        errorPath: null,
+        diskChanged: false,
+        isDirty: false,
+        searchQuery: "",
+        matchState: { currentMatch: 0, totalMatches: 0 },
+        activeSheetIndex: 0,
+        scrolled: false,
+        editMode: forceReload && Boolean(target?.editMode),
+      };
+      const targetId = loadingTab.id;
+      const prevDocIdToClose = target?.doc?.metadata.docId;
+      if (target) updateTab(targetId, () => loadingTab);
+      else setTabs((prev) => [...prev, loadingTab]);
+      // Activate in request order. A slower open must not steal focus back.
+      if (!forceReload || active?.id === targetId) setActiveTabId(targetId);
       setJumpOpen(false);
 
       try {
         const next = await openDocument(path);
-        const stillExists = tabsRef.current.some((t) => t.id === targetId);
+        const stillExists = liveTabIdsRef.current.has(targetId);
         if (!stillExists || !mountedRef.current) {
           void closeDocument(next.metadata.docId).catch(() => {});
           return;
@@ -626,7 +611,8 @@ export default function App() {
           return updated;
         });
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || !liveTabIdsRef.current.has(targetId)) return;
+        if (prevDocIdToClose) void closeDocument(prevDocIdToClose).catch(() => {});
         const friendly = describeOpenError(err);
         setTabs((prev) =>
           prev.map((t) =>
@@ -644,8 +630,12 @@ export default function App() {
         );
       }
     },
-    []
+    [setTabs, setActiveTabId, updateTab]
   );
+
+  const closeWindow = useCallback(() => {
+    void getCurrentWindow().close().catch((err) => setBannerError(formatError(err)));
+  }, []);
 
   const performCloseTab = useCallback(
     (tabId: string) => {
@@ -655,31 +645,29 @@ export default function App() {
       }
       cleanupTabRefs(tabId);
 
-      setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.id === tabId);
-        if (idx === -1) return prev;
-        const remaining = prev.filter((t) => t.id !== tabId);
-        if (remaining.length === 0) {
-          const welcome = createWelcomeTab();
-          setActiveTabId(welcome.id);
-          return [welcome];
-        }
-        if (activeTabIdRef.current === tabId) {
-          const nextIdx = Math.min(idx, remaining.length - 1);
-          setActiveTabId(remaining[nextIdx].id);
-        }
-        return remaining;
-      });
+      const index = tabsRef.current.findIndex((t) => t.id === tabId);
+      if (index < 0) return;
+      const remaining = tabsRef.current.filter((t) => t.id !== tabId);
+      if (!remaining.length) remaining.push(createWelcomeTab());
+      setTabs(() => remaining);
+      if (activeTabIdRef.current === tabId) {
+        setActiveTabId(remaining[Math.min(index, remaining.length - 1)].id);
+      }
       setPendingCloseTabId(null);
       setJumpOpen(false);
+      if (closingWindowRef.current) closeWindow();
     },
-    [cleanupTabRefs]
+    [cleanupTabRefs, setTabs, setActiveTabId, closeWindow]
   );
 
   const requestCloseTab = useCallback(
     (tabId: string) => {
       const target = tabsRef.current.find((t) => t.id === tabId);
-      if (!target) return;
+      if (!target || savingRef.current) return;
+      if (tabsRef.current.length === 1 && !target.path && !target.doc && !target.error && !target.loading) {
+        closeWindow();
+        return;
+      }
       if (target.isDirty && target.doc) {
         setActiveTabId(tabId);
         setPendingCloseTabId(tabId);
@@ -687,7 +675,7 @@ export default function App() {
       }
       performCloseTab(tabId);
     },
-    [performCloseTab]
+    [performCloseTab, setActiveTabId, closeWindow]
   );
 
   const announceSave = useCallback((res: SaveResponse) => {
@@ -719,7 +707,7 @@ export default function App() {
     async (saveAs = false, tabIdOverride?: string): Promise<boolean> => {
       const targetId = tabIdOverride ?? activeTabIdRef.current;
       const tab = tabsRef.current.find((t) => t.id === targetId);
-      if (!tab?.doc || saving) return false;
+      if (!tab?.doc || tab.loading || savingRef.current) return false;
 
       const handle = getSaveHandle(tab);
       if (!handle) {
@@ -729,20 +717,25 @@ export default function App() {
         return false;
       }
 
-      let saveAsPath: string | undefined;
-      if (saveAs) {
-        const cfg = saveDialogConfig(tab.doc.metadata.kind, tab.path);
-        const chosen = await promptSaveAs(cfg);
-        if (!chosen) return false;
-        saveAsPath = chosen;
-      }
-
+      savingRef.current = true;
       setSaving(true);
       setBannerError(null);
       try {
+        let saveAsPath: string | undefined;
+        if (saveAs) {
+          const cfg = saveDialogConfig(tab.doc.metadata.kind, tab.path);
+          const chosen = await promptSaveAs(cfg);
+          if (!chosen) return false;
+          saveAsPath = chosen;
+        }
         const res = await handle.save(saveAsPath);
         if (res) {
           updateTab(tab.id, (t) => ({ ...t, isDirty: false, diskChanged: false }));
+          // A rewrite invalidates CSV offsets, workbook caches and DOCX HTML.
+          // Save As also needs a fresh session rooted at the chosen destination.
+          if (saveAsPath || tab.doc.initial.kind === "tabular" || tab.doc.initial.kind === "docx") {
+            await loadPath(res.savedPath, { targetTabId: tab.id, forceReload: true });
+          }
           announceSave(res);
           return true;
         }
@@ -751,10 +744,11 @@ export default function App() {
         setBannerError(formatError(err));
         return false;
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
     },
-    [saving, getSaveHandle, updateTab, announceSave]
+    [getSaveHandle, updateTab, announceSave, loadPath]
   );
 
   const pickFile = useCallback(
@@ -767,15 +761,17 @@ export default function App() {
         let selected: string | string[] | null;
         try {
           selected = await open({
-            multiple: false,
+            multiple: !targetTabId,
             ...(defaultPath ? { defaultPath } : {}),
             filters,
           });
         } catch {
           if (!defaultPath) throw new Error("Unable to open file picker.");
-          selected = await open({ multiple: false, filters });
+          selected = await open({ multiple: !targetTabId, filters });
         }
-        if (typeof selected === "string") {
+        if (Array.isArray(selected)) {
+          await Promise.all(selected.map((path) => loadPath(path)));
+        } else if (selected) {
           await loadPath(selected, targetTabId ? { targetTabId } : undefined);
         }
       } catch (err) {
@@ -827,19 +823,41 @@ export default function App() {
     );
   }, [currentTabId]);
 
-  const handleNextMatch = useCallback(() => {
-    const kind = effectiveActiveTab.doc?.initial.kind;
-    if (kind === "pdf") pdfRefs.current[effectiveActiveTab.id]?.nextMatch();
-    else if (kind === "pptx") pptxRefs.current[effectiveActiveTab.id]?.nextMatch();
-    else richNavRefs.current[effectiveActiveTab.id]?.nextMatch();
-  }, [effectiveActiveTab]);
+  const showFind = () => {
+    setJumpOpen(false);
+    setAiOpen(false);
+    setSettingsOpen(false);
+    setShowSearch(true);
+    searchInputRef.current?.focus();
+    searchInputRef.current?.select();
+  };
 
-  const handlePrevMatch = useCallback(() => {
-    const kind = effectiveActiveTab.doc?.initial.kind;
-    if (kind === "pdf") pdfRefs.current[effectiveActiveTab.id]?.prevMatch();
-    else if (kind === "pptx") pptxRefs.current[effectiveActiveTab.id]?.prevMatch();
-    else richNavRefs.current[effectiveActiveTab.id]?.prevMatch();
-  }, [effectiveActiveTab]);
+  const dismissFind = useCallback(() => {
+    setShowSearch(false);
+    updateTab(activeTabIdRef.current, (tab) => ({
+      ...tab, searchQuery: "", matchState: { currentMatch: 0, totalMatches: 0 },
+    }));
+  }, [updateTab]);
+
+  const navigateMatch = (previous: boolean) => {
+    const id = activeTabIdRef.current;
+    const nav = pdfRefs.current[id] ?? pptxRefs.current[id] ??
+      tabularRefs.current[id] ?? richNavRefs.current[id];
+    if (previous) nav?.prevMatch();
+    else nav?.nextMatch();
+  };
+  const handleNextMatch = () => navigateMatch(false);
+  const handlePrevMatch = () => navigateMatch(true);
+
+  const toggleEdit = () => {
+    const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    if (!tab?.doc || savingRef.current) return;
+    if (tab.editMode && tab.isDirty) {
+      setToast("Save your changes before switching to Read mode.");
+      return;
+    }
+    updateTab(tab.id, (t) => ({ ...t, editMode: !t.editMode }));
+  };
 
   const handleZoom = useCallback(
     (action: "in" | "out" | "reset") => {
@@ -861,7 +879,7 @@ export default function App() {
         if (action === "in") handle?.zoomIn();
         else if (action === "out") handle?.zoomOut();
         else handle?.resetZoom();
-      } else if (kind === "markdown" || kind === "docx") {
+      } else {
         updateTab(tab.id, (t) => {
           const next =
             action === "reset"
@@ -888,6 +906,56 @@ export default function App() {
     }
   }, []);
 
+  // Keep the native listeners installed while React state changes.
+  const runAction = useEffectEvent((action: string) => {
+    if (pendingCloseTabId || (shortcutsOpen && !action.endsWith("shortcuts"))) return;
+    const id = activeTabIdRef.current;
+    const list = tabsRef.current;
+    switch (action) {
+      case "new-tab": openWelcomeTab(); break;
+      case "open-file": void pickFile(); break;
+      case "save": case "save-as": void handleSave(action === "save-as"); break;
+      case "close-tab": requestCloseTab(id); break;
+      case "close-window": case "quit": closeWindow(); break;
+      case "print":
+        if (activeDoc) void Promise.resolve(window.print()).catch((err) => setBannerError(formatError(err)));
+        break;
+      case "export-html": {
+        const prose = proseRefs.current[id] ?? scrollRefs.current[id]?.querySelector<HTMLElement>(
+          ".md-preview-col article, .ProseMirror"
+        );
+        if (!prose) {
+          setToast("Open a Markdown or Word document to export HTML.");
+          break;
+        }
+        const html = '<!doctype html><meta charset="utf-8">' + buildInlineStyledHtml(prose);
+        void exportHtml(html).then((res) => {
+          if (res) announceSave(res);
+        }).catch((err) => setBannerError(formatError(err)));
+        break;
+      }
+      case "settings": setAiOpen(false); setSettingsOpen(true); break;
+      case "find": showFind(); break;
+      case "find-next": case "find-previous":
+        if (!showSearch || !effectiveActiveTab.searchQuery) showFind();
+        else navigateMatch(action === "find-previous");
+        break;
+      case "toggle-edit": toggleEdit(); break;
+      case "toggle-sidebar": setSidebarOpen((v) => !v); break;
+      case "zoom-in": handleZoom("in"); break;
+      case "zoom-out": handleZoom("out"); break;
+      case "actual-size": handleZoom("reset"); break;
+      case "appearance": cycleTheme(); break;
+      case "shortcuts": case "help-shortcuts": setShortcutsOpen((v) => !v); break;
+      case "previous-tab": case "next-tab": {
+        const index = list.findIndex((t) => t.id === id);
+        const step = action === "next-tab" ? 1 : -1;
+        setActiveTabId(list[(index + step + list.length) % list.length].id);
+        break;
+      }
+    }
+  });
+
   // Listen to Tauri file-open, menu, live-reload, and drag-drop events.
   useEffect(() => {
     let cancelled = false;
@@ -912,38 +980,38 @@ export default function App() {
       }
     };
 
-    void drainPendingOpens()
-      .then((paths) => {
-        if (!cancelled && paths.length > 0) {
-          openMany(paths);
-        }
-      })
-      .catch(() => {
-        // Plain browser preview.
-      });
-
+    // Subscribe first. A StrictMode cleanup must never consume the launch queue.
+    const drain = async () => {
+      if (cancelled) return;
+      const paths = await drainPendingOpens().catch(() => []);
+      if (!cancelled) openMany(paths);
+    };
+    const opened = listen<string[]>("documents-opened", ({ payload }) => {
+      if (cancelled) return;
+      if (Array.isArray(payload)) openMany(payload);
+      void drain();
+    });
+    register(opened);
     register(
-      listen<string[]>("documents-opened", (ev) => {
-        if (Array.isArray(ev.payload) && ev.payload.length > 0) {
-          openMany(ev.payload);
-          void drainPendingOpens().catch(() => {});
-        }
+      listen<string | string[]>("folio://open-file", ({ payload }) => {
+        if (!cancelled) openMany(Array.isArray(payload) ? payload : [payload]);
       })
     );
+    void opened.then(drain, drain);
 
-    register(
-      listen<string | string[]>("folio://open-file", (ev) => {
-        if (Array.isArray(ev.payload)) openMany(ev.payload);
-        else if (typeof ev.payload === "string") openMany([ev.payload]);
-        void drainPendingOpens().catch(() => {});
-      })
-    );
-
-    register(
-      listen("menu-open-file", () => {
-        void pickFile();
-      })
-    );
+    register(listen<string>("folio://menu", ({ payload }) => {
+      if (!cancelled) runAction(payload);
+    }));
+    register(listen("close-tab", () => {
+      if (!cancelled) runAction("close-tab");
+    }));
+    register(getCurrentWindow().onCloseRequested((event) => {
+      const dirty = tabsRef.current.find((tab) => tab.isDirty);
+      if (cancelled || savingRef.current || dirty) event.preventDefault();
+      if (cancelled || savingRef.current || !dirty) return;
+      closingWindowRef.current = true;
+      requestCloseTab(dirty.id);
+    }));
 
     register(
       listen<FileChangedPayload>("folio://file-changed", (ev) => {
@@ -997,7 +1065,7 @@ export default function App() {
         }
       }
     };
-  }, [loadPath, pickFile, updateTab]);
+  }, [loadPath, requestCloseTab, updateTab]);
 
   const handleHtmlDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
     if (!e.dataTransfer?.types?.includes("Files")) return;
@@ -1039,41 +1107,13 @@ export default function App() {
       // Allow modals to handle Escape themselves via capture listeners.
       if (pendingCloseTabId || shortcutsOpen) return;
 
-      // Tab management
-      if (mod && key === "t") {
-        e.preventDefault();
-        openWelcomeTab();
-        return;
-      }
-      if (mod && key === "w") {
-        e.preventDefault();
-        if (active) requestCloseTab(active.id);
-        return;
-      }
-      if (e.ctrlKey && !e.metaKey && e.key === "Tab") {
-        e.preventDefault();
-        const list = tabsRef.current;
-        if (list.length <= 1) return;
-        const idx = list.findIndex((t) => t.id === activeTabIdRef.current);
-        const nextIdx = (idx + (e.shiftKey ? -1 : 1) + list.length) % list.length;
-        setActiveTabId(list[nextIdx].id);
-        return;
-      }
-      if (mod && e.shiftKey && (e.key === "]" || e.key === "}")) {
-        e.preventDefault();
-        const list = tabsRef.current;
-        if (list.length <= 1) return;
-        const idx = list.findIndex((t) => t.id === activeTabIdRef.current);
-        setActiveTabId(list[(idx + 1) % list.length].id);
-        return;
-      }
-      if (mod && e.shiftKey && (e.key === "[" || e.key === "{")) {
-        e.preventDefault();
-        const list = tabsRef.current;
-        if (list.length <= 1) return;
-        const idx = list.findIndex((t) => t.id === activeTabIdRef.current);
-        setActiveTabId(list[(idx - 1 + list.length) % list.length].id);
-        return;
+      if (mod && !e.altKey) {
+        const action = shortcutAction(e);
+        if (action) {
+          e.preventDefault();
+          runAction(action);
+          return;
+        }
       }
       if (mod && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
         const targetIdx = parseInt(e.key, 10) - 1;
@@ -1085,49 +1125,12 @@ export default function App() {
         return;
       }
 
-      // Theme cycling (Cmd+Shift+D)
-      if (mod && e.shiftKey && key === "d") {
-        e.preventDefault();
-        cycleTheme();
-        return;
-      }
-
-      // Open / Find / Edit / Save / Jump / Sidebar / Zoom / Drawers / Help
-      if (mod && key === "o") {
-        e.preventDefault();
-        void pickFile();
-      } else if (mod && key === "f") {
-        e.preventDefault();
-        setShowSearch(true);
-        requestAnimationFrame(() => searchInputRef.current?.focus());
-      } else if (mod && key === "e" && active?.doc) {
-        e.preventDefault();
-        updateTab(active.id, (t) => ({ ...t, editMode: !t.editMode }));
-      } else if (mod && key === "s" && active?.doc) {
-        e.preventDefault();
-        void handleSave(e.shiftKey);
-      } else if (mod && key === "g" && active?.doc) {
+      if (mod && e.altKey && key === "g" && active?.doc) {
         e.preventDefault();
         setJumpOpen((v) => !v);
       } else if (mod && e.key === "\\") {
         e.preventDefault();
         toggleFormatSidebar();
-      } else if (mod && key === "b" && !editable) {
-        e.preventDefault();
-        setSidebarOpen((v) => !v);
-      } else if (mod && (e.key === "=" || e.key === "+") && active?.doc) {
-        e.preventDefault();
-        handleZoom("in");
-      } else if (mod && e.key === "-" && active?.doc) {
-        e.preventDefault();
-        handleZoom("out");
-      } else if (mod && e.key === "0" && active?.doc) {
-        e.preventDefault();
-        handleZoom("reset");
-      } else if (mod && e.key === ",") {
-        e.preventDefault();
-        setAiOpen(false);
-        setSettingsOpen((v) => !v);
       } else if (mod && key === "j") {
         e.preventDefault();
         setSettingsOpen(false);
@@ -1136,17 +1139,10 @@ export default function App() {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
       } else if (e.key === "Escape") {
-        setShowSearch(false);
+        dismissFind();
         setJumpOpen(false);
         setSettingsOpen(false);
         setAiOpen(false);
-        if (active) {
-          updateTab(active.id, (t) => ({
-            ...t,
-            searchQuery: "",
-            matchState: { currentMatch: 0, totalMatches: 0 },
-          }));
-        }
       } else if (
         e.key === " " &&
         !mod &&
@@ -1185,14 +1181,9 @@ export default function App() {
   }, [
     pendingCloseTabId,
     shortcutsOpen,
-    openWelcomeTab,
-    requestCloseTab,
-    cycleTheme,
-    pickFile,
-    updateTab,
-    handleSave,
+    dismissFind,
+    setActiveTabId,
     toggleFormatSidebar,
-    handleZoom,
   ]);
 
   const headings = activeDoc?.metadata.headings ?? [];
@@ -1205,7 +1196,8 @@ export default function App() {
     (activeDoc?.initial.kind === "markdown" ||
       activeDoc?.initial.kind === "docx" ||
       activeDoc?.initial.kind === "pdf" ||
-      activeDoc?.initial.kind === "pptx");
+      activeDoc?.initial.kind === "pptx" ||
+      activeDoc?.initial.kind === "tabular");
 
   const featuredSamples = useMemo(
     () => (showAllSamples ? sampleFiles : pickFeaturedSamples(sampleFiles)),
@@ -1374,9 +1366,11 @@ export default function App() {
               )}
             <span className="toolbar-spacer" />
             {showSearch && (
-              <div className="search-cluster">
+              <div className="search-cluster" role="search">
                 <input
                   ref={searchInputRef}
+                  autoFocus
+                  aria-label="Find in document"
                   className="mac-search"
                   placeholder="Find in document..."
                   value={effectiveActiveTab.searchQuery}
@@ -1384,7 +1378,8 @@ export default function App() {
                     updateTab(currentTabId, (t) => ({ ...t, searchQuery: e.target.value }))
                   }
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
                       if (e.shiftKey) handlePrevMatch();
                       else handleNextMatch();
                     }
@@ -1392,7 +1387,7 @@ export default function App() {
                 />
                 {showMatchControls && (
                   <>
-                    <span className="match-pill">
+                    <span className="match-pill" role="status">
                       {effectiveActiveTab.matchState.totalMatches > 0
                         ? `${effectiveActiveTab.matchState.currentMatch} / ${effectiveActiveTab.matchState.totalMatches}`
                         : "0"}
@@ -1417,6 +1412,9 @@ export default function App() {
                     </button>
                   </>
                 )}
+                <button type="button" className="mac-btn icon-btn" onClick={dismissFind} aria-label="Close Find">
+                  <CloseIcon size={12} />
+                </button>
               </div>
             )}
             {activeDoc && effectiveActiveTab.editMode && (
@@ -1445,9 +1443,7 @@ export default function App() {
               <button
                 className={`mac-btn ${effectiveActiveTab.editMode ? "active" : ""}`}
                 type="button"
-                onClick={() =>
-                  updateTab(currentTabId, (t) => ({ ...t, editMode: !t.editMode }))
-                }
+                onClick={toggleEdit}
                 title="Toggle Edit Mode (Cmd+E)"
               >
                 {effectiveActiveTab.editMode ? "Read" : "Edit"}
@@ -1631,6 +1627,7 @@ export default function App() {
                 }}
                 className={`content-scroll tab-panel ${isLockedPane ? "is-locked-pane" : ""} ${isActive ? "is-active" : "is-hidden"}`}
                 aria-hidden={!isActive}
+                inert={saving}
                 onScroll={(e) => {
                   const nextScrolled = e.currentTarget.scrollTop > 4;
                   if (tab.scrolled !== nextScrolled) {
@@ -1861,7 +1858,16 @@ export default function App() {
                   />
                 )}
                 {!tab.loading && !tab.error && doc?.initial.kind === "markdown" && !tab.editMode && (
-                  <RichHtmlViewer
+                  doc.initial.rawMarkdown.length === 0 ? (
+                    <section className="state-stage">
+                      <div className="empty-document">
+                        <h2>This Markdown file is empty</h2>
+                        <button type="button" className="mac-btn primary" onClick={toggleEdit}>
+                          Start writing
+                        </button>
+                      </div>
+                    </section>
+                  ) : <RichHtmlViewer
                     ref={(instance) => {
                       richNavRefs.current[tab.id] = instance;
                     }}
@@ -1898,7 +1904,7 @@ export default function App() {
                       initialHtml={doc.initial.html}
                       saveMode="docx"
                       onDirtyChange={getDirtyHandler(tab.id)}
-                      onExit={() => updateTab(tab.id, (t) => ({ ...t, editMode: false }))}
+                      onExit={toggleEdit}
                     />
                   </Suspense>
                 )}
@@ -1924,6 +1930,8 @@ export default function App() {
                     docId={doc.metadata.docId}
                     docKind={doc.metadata.kind}
                     sheets={doc.initial.sheets}
+                    zoomPercent={tab.zoomPercent}
+                    onMatchStateChange={getMatchHandler(tab.id)}
                     activeSheetIndex={tab.activeSheetIndex}
                     onSelectSheet={(index) =>
                       updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
@@ -2014,7 +2022,10 @@ export default function App() {
       <ConfirmCloseModal
         fileName={pendingCloseTab ? tabDisplayTitle(pendingCloseTab) : null}
         saving={saving}
-        onCancel={() => setPendingCloseTabId(null)}
+        onCancel={() => {
+          closingWindowRef.current = false;
+          setPendingCloseTabId(null);
+        }}
         onDiscard={() => {
           if (pendingCloseTabId) performCloseTab(pendingCloseTabId);
         }}

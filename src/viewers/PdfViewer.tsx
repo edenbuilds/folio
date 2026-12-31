@@ -11,6 +11,7 @@ import {
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { base64ToUint8, formatError, uint8ToBase64 } from "../lib/format";
+import { readPageText } from "../lib/pdfText";
 import { readPdfBytes, savePdfBytes } from "../lib/ipc";
 import type {
   PdfViewerHandle,
@@ -30,7 +31,7 @@ interface PdfFormFieldItem {
 
 interface SearchHit {
   pageNum: number;
-  matchIndexInPage: number;
+  offset: number;
 }
 
 interface DragRect {
@@ -80,8 +81,8 @@ function PdfThumbnail({ doc, pageNum, active, onClick, revision }: ThumbnailProp
         canvas.style.height = `${Math.round(viewport.height)}px`;
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        renderTask = page.render({ canvas, canvasContext: ctx, viewport });
+        renderTask = page.render({ canvas, canvasContext: ctx, viewport, transform: [dpr, 0, 0, dpr, 0, 0] });
+        return renderTask.promise;
       })
       .catch(() => {
         // Ignore cancelled thumbnail render.
@@ -130,6 +131,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const [redoStack, setRedoStack] = useState<Uint8Array[]>([]);
   const [formFields, setFormFields] = useState<PdfFormFieldItem[]>([]);
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [textRevision, setTextRevision] = useState(0);
   const [activeHitIdx, setActiveHitIdx] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -137,6 +139,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const stageRef = useRef<HTMLDivElement>(null);
   const pageContainerRef = useRef<HTMLDivElement>(null);
   const mergeInputRef = useRef<HTMLInputElement>(null);
+  const loadingTaskRef = useRef<pdfjsLib.PDFDocumentLoadingTask | null>(null);
   const docRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const currentBytesRef = useRef<Uint8Array | null>(null);
   const pageTextsRef = useRef<string[]>([]);
@@ -161,8 +164,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
             rangeChunkSize: 1024 * 1024,
             disableAutoFetch: true,
           });
+    void loadingTaskRef.current?.destroy();
+    loadingTaskRef.current = task;
     try {
       const nextDoc = await task.promise;
+      if (loadingTaskRef.current !== task) return;
+      loadingTaskRef.current = null;
       if (prevDoc) {
         void prevDoc.destroy();
       }
@@ -175,6 +182,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       setRevision((r) => r + 1);
       setLoading(false);
     } catch (err) {
+      if (loadingTaskRef.current !== task) return;
+      loadingTaskRef.current = null;
       setError(formatError(err));
       setLoading(false);
     }
@@ -190,6 +199,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     markDirty(false);
     void loadPdfFromSource({ url: streamUrl });
     return () => {
+      void loadingTaskRef.current?.destroy();
+      loadingTaskRef.current = null;
       void docRef.current?.destroy();
       docRef.current = null;
     };
@@ -429,26 +440,30 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         canvas.height = Math.floor(viewport.height * dpr);
         canvas.style.width = `${viewport.width}px`;
         canvas.style.height = `${viewport.height}px`;
-        textLayerEl.innerHTML = "";
-        textLayerEl.style.width = `${viewport.width}px`;
-        textLayerEl.style.height = `${viewport.height}px`;
-        textLayerEl.style.setProperty("--scale-factor", String(viewport.scale));
+        textLayerEl.replaceChildren();
+        textLayerEl.style.setProperty("--total-scale-factor", String(viewport.scale * viewport.userUnit));
 
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        renderTask = page.render({ canvas, canvasContext: ctx, viewport });
+        renderTask = page.render({ canvas, canvasContext: ctx, viewport, transform: [dpr, 0, 0, dpr, 0, 0] });
         await renderTask.promise;
         if (cancelled) return;
 
-        const textContent = await page.getTextContent();
-        if (cancelled) return;
-        textLayerInstance = new pdfjsLib.TextLayer({
-          textContentSource: textContent,
-          container: textLayerEl,
-          viewport,
-        });
-        await textLayerInstance.render();
+        try {
+          textLayerInstance = new pdfjsLib.TextLayer({
+            textContentSource: page.streamTextContent(),
+            container: textLayerEl,
+            viewport,
+          });
+          await textLayerInstance.render();
+          if (!cancelled) setTextRevision((n) => n + 1);
+        } catch (err) {
+          // Selection is optional. Keep the completed canvas visible.
+          if (!cancelled) {
+            textLayerEl.replaceChildren();
+            console.warn("PDF text layer unavailable", err);
+          }
+        }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -481,24 +496,19 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
         for (let p = 1; p <= doc.numPages; p++) {
           if (cancelled) return;
           const page = await doc.getPage(p);
-          const content = await page.getTextContent();
-          const joined = content.items
-            .map((item) => ("str" in item ? item.str : ""))
-            .join(" ");
-          texts.push(joined);
+          if (cancelled) return;
+          texts.push(await readPageText(page.streamTextContent()));
         }
+        if (cancelled) return;
         pageTextsRef.current = texts;
       }
-      if (cancelled) return;
       const hits: SearchHit[] = [];
       pageTextsRef.current.forEach((txt, idx) => {
         const lower = txt.toLowerCase();
         let pos = 0;
-        let matchIdx = 0;
         while ((pos = lower.indexOf(q, pos)) !== -1) {
-          hits.push({ pageNum: idx + 1, matchIndexInPage: matchIdx });
+          hits.push({ pageNum: idx + 1, offset: pos });
           pos += q.length;
-          matchIdx += 1;
         }
       });
       setSearchHits(hits);
@@ -509,7 +519,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       } else {
         onMatchStateChange?.({ currentMatch: 0, totalMatches: 0 });
       }
-    })();
+    })().catch((err) => {
+      if (cancelled) return;
+      setSearchHits([]);
+      onMatchStateChange?.({ currentMatch: 0, totalMatches: 0 });
+      console.warn("PDF search unavailable", err);
+    });
 
     return () => {
       cancelled = true;
@@ -532,13 +547,22 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     const el = textLayerRef.current;
     if (!el) return;
     const q = searchQuery.trim().toLowerCase();
+    const hits = searchHits.filter((hit) => hit.pageNum === pageNum);
+    const active = searchHits[activeHitIdx];
+    let offset = 0;
+    let index = 0;
     el.querySelectorAll("span").forEach((span) => {
-      span.classList.remove("pdf-match", "pdf-match-active");
-      if (q && (span.textContent ?? "").toLowerCase().includes(q)) {
-        span.classList.add("pdf-match");
-      }
+      const end = offset + (span.textContent ?? "").toLowerCase().length;
+      while (index < hits.length && hits[index].offset + q.length <= offset) index++;
+      const matched = Boolean(q && index < hits.length && hits[index].offset < end);
+      const selected = matched && active?.pageNum === pageNum &&
+        active.offset < end && active.offset + q.length > offset;
+      span.classList.toggle("pdf-match", matched);
+      span.classList.toggle("pdf-match-active", selected);
+      if (selected && active.offset >= offset) span.scrollIntoView({ block: "center", inline: "nearest" });
+      offset = end + 1;
     });
-  }, [searchQuery, pageNum, scale, revision]);
+  }, [searchQuery, pageNum, textRevision, searchHits, activeHitIdx]);
 
   // Keyboard navigation (zoom/find/Quick Look Space are coordinated by App.tsx).
   useEffect(() => {
@@ -936,7 +960,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           <div
             ref={pageContainerRef}
             className={`pdf-page-container ${editMode && tool !== "select" ? `tool-${tool}` : ""}`}
-            style={{ display: loading || error ? "none" : "inline-block" }}
+            style={{ display: loading || !pageCount ? "none" : "inline-block" }}
             onMouseDown={handleOverlayMouseDown}
             onMouseMove={handleOverlayMouseMove}
             onMouseUp={handleOverlayMouseUp}

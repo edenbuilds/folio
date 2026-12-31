@@ -118,6 +118,8 @@ pub struct PptxSlideEdit {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CellEdit {
+    /// Defaults to the active sheet for older clients.
+    pub sheet_index: Option<usize>,
     /// 0-based absolute sheet row index (0 = first row / header row).
     pub row: usize,
     /// 0-based column index.

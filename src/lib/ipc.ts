@@ -35,6 +35,9 @@ export const readSheetPage = (args: {
 export const closeDocument = (docId: string) =>
   invoke<void>("close_document", { docId });
 
+export const exportHtml = (html: string) =>
+  invoke<SaveResponse | null>("export_html", { html });
+
 export const saveMarkdown = (args: {
   docId: string;
   markdown: string;

@@ -98,6 +98,21 @@ export function describeOpenError(raw: unknown): FriendlyError {
     };
   }
   if (
+    lower.includes("corrupt") ||
+    lower.includes("invalid") ||
+    lower.includes("malformed") ||
+    lower.includes("unexpected eof") ||
+    lower.includes("decode") ||
+    lower.includes("parse")
+  ) {
+    return {
+      title: "Unable to read this file",
+      description:
+        "The file appears to be damaged, incomplete, or uses an unexpected internal structure.",
+      detail: shortDetail,
+    };
+  }
+  if (
     lower.includes("unsupported") ||
     lower.includes("unknown format") ||
     lower.includes("extension")
@@ -106,22 +121,6 @@ export function describeOpenError(raw: unknown): FriendlyError {
       title: "Unsupported file format",
       description:
         "Folio opens Markdown, Word (.docx), PDF, Spreadsheets (.csv, .tsv, .xlsx, .xls, .ods), PowerPoint (.pptx), and common images.",
-      detail: shortDetail,
-    };
-  }
-  if (
-    lower.includes("corrupt") ||
-    lower.includes("invalid") ||
-    lower.includes("malformed") ||
-    lower.includes("unexpected eof") ||
-    lower.includes("zip") ||
-    lower.includes("decode") ||
-    lower.includes("parse")
-  ) {
-    return {
-      title: "Unable to read this file",
-      description:
-        "The file appears to be damaged, incomplete, or uses an unexpected internal structure.",
       detail: shortDetail,
     };
   }

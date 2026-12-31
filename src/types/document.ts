@@ -87,6 +87,7 @@ export interface PptxSlideEdit {
 }
 
 export interface CellEdit {
+  sheetIndex: number;
   row: number;
   col: number;
   value: string;
@@ -184,7 +185,7 @@ export interface SearchNavigationHandle {
   prevMatch: () => void;
 }
 
-export interface TabularViewerHandle extends EditorSaveHandle {
+export interface TabularViewerHandle extends EditorSaveHandle, SearchNavigationHandle {
   jumpToRow: (rowNum1Based: number) => void;
   getTotalRows: () => number;
 }

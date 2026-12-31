@@ -467,6 +467,20 @@ pub fn save_xlsx_edits(
         }
     }
 
+    // Apply absolute coordinates before deletions shift the remaining rows.
+    for edit in edits {
+        let index = edit.sheet_index.unwrap_or(sheet_index);
+        let sheet = book
+            .sheet_mut(index)
+            .map_err(|_| ViewerError::NotFound(format!("Sheet index {index}")))?;
+        set_umya_cell(
+            sheet,
+            (edit.col + 1) as u32,
+            (edit.row + 1) as u32,
+            &edit.value,
+        );
+    }
+
     // Apply row deletions (sorted descending per sheet so indices remain stable).
     let mut dels = deleted_rows.to_vec();
     dels.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
@@ -484,21 +498,6 @@ pub fn save_xlsx_edits(
             for (col_idx, val) in values.iter().enumerate() {
                 set_umya_cell(sheet, (col_idx + 1) as u32, next_row, val);
             }
-        }
-    }
-
-    // Apply cell edits to the target sheet.
-    if !edits.is_empty() {
-        let sheet = book
-            .sheet_mut(sheet_index)
-            .map_err(|_| ViewerError::NotFound(format!("Sheet index {sheet_index}")))?;
-        for edit in edits {
-            set_umya_cell(
-                sheet,
-                (edit.col + 1) as u32,
-                (edit.row + 1) as u32,
-                &edit.value,
-            );
         }
     }
 
@@ -534,6 +533,7 @@ fn set_umya_cell(sheet: &mut umya_spreadsheet::Worksheet, col: u32, row: u32, va
 pub fn save_csv_edits(dest_path: &Path, delimiter: u8, rows: &[Vec<String>]) -> Result<()> {
     let mut writer = WriterBuilder::new()
         .delimiter(delimiter)
+        .flexible(true)
         .from_path(dest_path)
         .map_err(|e| ViewerError::Parse(format!("Failed to create CSV writer: {e}")))?;
     for row in rows {
@@ -609,11 +609,10 @@ mod tests {
         sheet.cell_mut((2, 2)).set_value_number(5);
         umya_spreadsheet::writer::xlsx::write(&book, &src).unwrap();
 
-        let edits = vec![CellEdit {
-            row: 1,
-            col: 1,
-            value: "42".into(),
-        }];
+        let edits = vec![
+            CellEdit { sheet_index: None, row: 1, col: 1, value: "42".into() },
+            CellEdit { sheet_index: Some(1), row: 0, col: 0, value: "Notes".into() },
+        ];
         save_xlsx_edits(
             &src,
             &dst,
@@ -631,6 +630,7 @@ mod tests {
         assert_eq!(page.headers, vec!["Item", "Qty"]);
         assert_eq!(page.rows[0], vec!["Widget", "42"]);
         assert_eq!(page.rows[1], vec!["Gadget", "7"]);
+        assert_eq!(wb.read_page(1, 0, 10, None).unwrap().headers, vec!["Notes"]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
