@@ -51,7 +51,7 @@ Ordered execution path from local scaffold to public OSS release, Homebrew tap, 
 - [ ] Submit PR targeting `Homebrew/homebrew-cask` `main` branch (`Casks/f/folio.rb`).
 
 ## 10. Build and Submit Mac App Store `.pkg`
-- [ ] Replace `YOUR_TEAM_ID` in `src-tauri/Entitlements.plist`.
+- [ ] Replace `X62Q8VT4D3` in `src-tauri/Entitlements.plist`.
 - [ ] Run `.github/workflows/mas-build.yml` manually on `main` (first with `upload_to_app_store: false`, verify clean feature graph and `altool --validate-package`).
 - [ ] Re-run with `upload_to_app_store: true` and approve `mas-upload`.
 - [ ] After App Review approval, swap README header to `distribution/readme/header-post-app-store.md` and add verified `app_store_url` to `open-source-mac-os-apps`.

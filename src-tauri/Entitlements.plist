@@ -9,8 +9,8 @@
   <key>com.apple.security.files.bookmarks.app-scope</key>
   <true/>
   <key>com.apple.application-identifier</key>
-  <string>YOUR_TEAM_ID.app.folioviewer.mac</string>
+  <string>X62Q8VT4D3.app.folioviewer.mac</string>
   <key>com.apple.developer.team-identifier</key>
-  <string>YOUR_TEAM_ID</string>
+  <string>X62Q8VT4D3</string>
 </dict>
 </plist>
