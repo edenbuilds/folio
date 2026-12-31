@@ -13,7 +13,7 @@ export async function isCaptureMode(): Promise<boolean> {
 
 export async function seedCaptureLocalStorage(): Promise<void> {
   const home = await invoke<string>("capture_home_dir");
-  const samplesDir = `${home}/Documents/folio-samples`;
+  const samplesDir = `${home}/Documents/Documents - M5/folio-samples`;
   const recents = [
     `${samplesDir}/arxiv-1706.03762.pdf`,
     `${samplesDir}/calibre-demo.docx`,
@@ -168,13 +168,14 @@ async function waitImagesLoaded(scope: ParentNode): Promise<void> {
 async function setThemeMode(mode: "light" | "dark"): Promise<void> {
   if (document.documentElement.dataset.themeMode === mode) return;
   const settingsBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Settings"]');
-  const wasOpen = Boolean(document.querySelector(".side-drawer"));
+  const wasOpen = Boolean(document.querySelector(".side-drawer.is-open"));
   if (!wasOpen) {
     settingsBtn?.click();
-    await waitFor("settings drawer open", () => Boolean(document.querySelector(".side-drawer")), 5_000);
+    await waitFor("settings drawer open", () => Boolean(document.querySelector(".side-drawer.is-open")), 5_000);
+    await sleep(350);
   }
   const label = mode === "light" ? "Light" : "Dark";
-  const radio = Array.from(document.querySelectorAll<HTMLButtonElement>('.side-drawer [role="radio"]')).find(
+  const radio = Array.from(document.querySelectorAll<HTMLButtonElement>('.side-drawer.is-open [role="radio"]')).find(
     (b) => b.textContent?.trim() === label
   );
   radio?.click();
@@ -185,7 +186,8 @@ async function setThemeMode(mode: "light" | "dark"): Promise<void> {
   );
   if (!wasOpen) {
     document.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')?.click();
-    await waitFor("settings drawer closed", () => !document.querySelector(".side-drawer"), 5_000);
+    await waitFor("settings drawer closed", () => !document.querySelector(".side-drawer.is-open"), 5_000);
+    await sleep(350);
   }
   await waitFrames(6);
   await sleep(250);
@@ -271,7 +273,7 @@ export async function runCaptureShots(): Promise<void> {
 
     const home = await invoke<string>("capture_home_dir");
     await log(`home=${home}`);
-    const samplesDir = `${home}/Documents/folio-samples`;
+    const samplesDir = `${home}/Documents/Documents - M5/folio-samples`;
 
     // Ensure Welcome screen shows samples and recents in light mode.
     await log(`current themeMode=${document.documentElement.dataset.themeMode ?? "unset"}`);
@@ -517,11 +519,12 @@ export async function runCaptureShots(): Promise<void> {
     );
     scrollMarkdownToShowcase(getActivePane());
     document.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')?.click();
-    await waitFor("settings drawer visible", () => Boolean(document.querySelector(".side-drawer")), 5_000);
+    await waitFor("settings drawer visible", () => Boolean(document.querySelector(".side-drawer.is-open")), 5_000);
     await sleep(350);
     await snap("13-settings.png");
     document.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')?.click();
-    await waitFor("settings drawer closed", () => !document.querySelector(".side-drawer"), 5_000);
+    await waitFor("settings drawer closed", () => !document.querySelector(".side-drawer.is-open"), 5_000);
+    await sleep(350);
 
     // 14: Rich WYSIWYG edit mode on CODEX_TOOLS.md (read-only capture, never save/modify!)
     const codexPath = `${home}/Documents/Documents - M5/CODEX_TOOLS.md`;
@@ -559,7 +562,46 @@ export async function runCaptureShots(): Promise<void> {
       5_000
     );
 
-    await log("All 14 screenshots captured successfully.");
+    // 15: Split View with CODEX_TOOLS.md and folio-markdown-showcase.md open
+    const splitBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Toggle Split View"]');
+    splitBtn?.click();
+    await waitFor(
+      "split view active",
+      () => Boolean(document.querySelector(".tab-panels.is-split, .tab-panel.is-split-secondary")),
+      5_000
+    );
+    await sleep(350);
+    await snap("15-split-view.png");
+    splitBtn?.click();
+    await waitFor(
+      "split view closed",
+      () => !document.querySelector(".tab-panels.is-split"),
+      5_000
+    );
+    await sleep(350);
+
+    // 16: Command Palette
+    const paletteBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Command Palette"]');
+    if (paletteBtn) {
+      paletteBtn.click();
+    } else {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
+    }
+    await waitFor(
+      "command palette visible",
+      () => Boolean(document.querySelector(".palette-card.is-open")),
+      5_000
+    );
+    await sleep(300);
+    await snap("16-command-palette.png");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await waitFor(
+      "command palette closed",
+      () => !document.querySelector(".palette-card.is-open"),
+      5_000
+    );
+
+    await log("All 16 screenshots captured successfully.");
   } catch (err) {
     exitCode = 1;
     await log(`FATAL error: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);

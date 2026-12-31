@@ -2702,6 +2702,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             isSplitActive
               ? {
                   gridTemplateColumns: `minmax(0, ${splitRatio}fr) 1px minmax(0, ${1 - splitRatio}fr)`,
+                  gridTemplateRows: "minmax(0, 1fr)",
                 }
               : undefined
           }
@@ -2717,7 +2718,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               aria-valuemax={75}
               aria-valuenow={Math.round(splitRatio * 100)}
               title="Drag to resize, double-click to reset 50/50"
-              style={{ gridColumn: 2 }}
+              style={{ gridColumn: 2, gridRow: 1 }}
               onDoubleClick={() => setSplitRatio(0.5)}
               onKeyDown={(e) => {
                 if (e.key === "ArrowLeft") {
@@ -2761,7 +2762,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 className={`content-scroll tab-panel ${isLockedPane ? "is-locked-pane" : ""} ${isVisible ? "is-active" : "is-hidden"} ${isSecondary ? "is-split-secondary" : ""} ${isPrimary && isSplitActive ? "is-split-primary" : ""} ${isPaneFocused && isSplitActive ? "is-pane-focused" : ""}`}
                 style={
                   isSplitActive && isVisible
-                    ? { gridColumn: isPrimary ? 1 : 3 }
+                    ? { gridColumn: isPrimary ? 1 : 3, gridRow: 1 }
                     : undefined
                 }
                 aria-hidden={!isVisible}

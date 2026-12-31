@@ -1337,7 +1337,9 @@ html.vibrant .sidebar {
 
 .tab-panels.is-split {
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
+  min-height: 0;
   width: 100%;
   overflow: hidden;
 }
@@ -1363,15 +1365,33 @@ html.vibrant .sidebar {
   display: none;
 }
 
+.tab-panels.is-split > .tab-panel:not(.is-split-primary):not(.is-split-secondary) {
+  display: none !important;
+}
+
 .tab-panel.is-split-primary,
 .tab-panel.is-split-secondary {
+  grid-row: 1;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
   position: relative;
 }
 
+.tab-panel.is-split-primary {
+  grid-column: 1;
+}
+
 .tab-panel.is-split-secondary {
+  grid-column: 3;
   display: flex;
   flex-direction: column;
+}
+
+.tab-panel.is-split-primary.is-locked-pane,
+.tab-panel.is-split-secondary.is-locked-pane {
+  overflow: hidden;
 }
 
 .tab-panel.is-split-secondary.is-locked-pane .mode-stage {
@@ -1450,8 +1470,11 @@ html.vibrant .sidebar {
 
 .pane-divider {
   position: relative;
+  grid-column: 2;
+  grid-row: 1;
   width: 1px;
   height: 100%;
+  min-height: 0;
   background: var(--hairline);
   cursor: col-resize;
   z-index: 12;
@@ -3108,11 +3131,18 @@ mark.folio-find.folio-find-active {
   margin: 1.15em 0;
 }
 
+.ProseMirror .tableWrapper {
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 16px 0;
+}
+
 .doc-prose table,
 .ProseMirror table {
   border-collapse: collapse;
   table-layout: auto;
   width: 100%;
+  max-width: 100%;
   margin: 1.15em 0;
   font-size: 0.92em;
   line-height: 1.45;
@@ -3134,6 +3164,20 @@ mark.folio-find.folio-find-active {
   text-align: left;
   vertical-align: top;
   min-width: 72px;
+}
+
+.ProseMirror th,
+.ProseMirror td {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.ProseMirror td code,
+.ProseMirror th code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
 }
 
 .doc-prose th,
