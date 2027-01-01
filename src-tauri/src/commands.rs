@@ -807,6 +807,63 @@ pub async fn save_image_bytes(
 }
 
 #[tauri::command]
+pub async fn save_xlsx_bytes(
+    doc_id: String,
+    bytes_base64: String,
+    save_as_path: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<SaveResponse> {
+    let (source_path, dest_path, _kind, is_first_save) =
+        resolve_source_and_dest(&state, &doc_id, save_as_path)?;
+    let bytes = BASE64
+        .decode(bytes_base64.trim())
+        .map_err(|e| ViewerError::Parse(format!("Invalid XLSX base64 payload: {e}")))?;
+    if bytes.len() < 4 || !bytes.starts_with(b"PK\x03\x04") {
+        return Err(ViewerError::Parse(
+            "Edited XLSX payload is missing a valid ZIP/OOXML header.".into(),
+        ));
+    }
+    let resp = atomic_save_with_backup(Some(&source_path), &dest_path, is_first_save, |tmp| {
+        std::fs::write(tmp, &bytes)?;
+        Ok(())
+    })?;
+    finalize_save_state(&state, &source_path, &dest_path, &resp);
+    Ok(resp)
+}
+
+#[tauri::command]
+pub async fn read_xlsx_bytes(doc_id: String, state: State<'_, AppState>) -> Result<String> {
+    let path = {
+        let sessions = state
+            .sessions
+            .lock()
+            .map_err(|_| ViewerError::Parse("State lock poisoned".into()))?;
+        let doc = sessions
+            .get(&doc_id)
+            .ok_or_else(|| ViewerError::NotFound(doc_id))?;
+        if doc.metadata.kind != DocKind::Spreadsheet {
+            return Err(ViewerError::Parse("Document is not a spreadsheet.".into()));
+        }
+        doc.path.clone()
+    };
+
+    let encoded = tauri::async_runtime::spawn_blocking(move || -> Result<String> {
+        let size = std::fs::metadata(&path)?.len();
+        if size > MAX_PDF_BYTES {
+            return Err(ViewerError::LimitExceeded(
+                "Workbook exceeds safety limit.".into(),
+            ));
+        }
+        let bytes = std::fs::read(&path)?;
+        Ok(BASE64.encode(bytes))
+    })
+    .await
+    .map_err(|e| ViewerError::Parse(format!("Worker panicked: {e}")))??;
+
+    Ok(encoded)
+}
+
+#[tauri::command]
 pub async fn read_pdf_bytes(doc_id: String, state: State<'_, AppState>) -> Result<String> {
     let path = {
         let sessions = state

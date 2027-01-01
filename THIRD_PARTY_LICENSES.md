@@ -10,6 +10,7 @@ This inventory is generated programmatically from `cargo metadata --format-versi
 
 | Project | License | Usage & Attribution |
 | --- | --- | --- |
+| [@extend-ai/react-xlsx](https://github.com/extend-hq/react-xlsx) | MIT License | Local XLSX spreadsheet viewer, formula engine, and editor (`0.27.1`) using `duke_sheets_wasm_bg.wasm`. Copyright (c) 2026 CrowdView Inc, dba Extend. Optional embedded font, chart, and art chunks are excluded at build time to stay under the 10 MB DMG budget. |
 | [extend-hq/ui](https://github.com/extend-hq/ui) | MIT License | Layout block, confidence, and citation review UI patterns adapted for Folio document viewers. Copyright (c) 2026 CrowdView Inc, dba Extend. Portions Copyright (c) 2023 shadcn. |
 | [shadcn-labs/mcpcn](https://github.com/shadcn-labs/mcpcn) | MIT License | MCP connection modal and client card UI patterns adapted for Connect to AI. Copyright (c) 2026 Shadcn Labs. |
 | [DavidHDev/react-bits](https://github.com/DavidHDev/react-bits) | MIT + Commons Clause License Condition v1.0 | Interactive UI pattern reference. Copyright (c) 2026 David Haz. |
@@ -27,6 +28,31 @@ This inventory is generated programmatically from `cargo metadata --format-versi
 | [bhaskatripathi/pdfGPT](https://github.com/bhaskatripathi/pdfGPT) | No OSS license | **Zero code reused.** Reviewed strictly for architecture awareness. |
 
 ### Notable Attribution Texts
+
+#### @extend-ai/react-xlsx (MIT License)
+```text
+MIT License
+
+Copyright (c) 2026 CrowdView Inc, dba Extend
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 #### extend-hq/ui (MIT License)
 ```text

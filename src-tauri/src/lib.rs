@@ -178,6 +178,45 @@ fn mime_for_asset_path(path: &Path) -> &'static str {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn decode_lzma_macos(src: &[u8], max_out: usize) -> Option<Vec<u8>> {
+    const COMPRESSION_LZMA: u32 = 0x306;
+    #[link(name = "compression")]
+    unsafe extern "C" {
+        fn compression_decode_buffer(
+            dst_buffer: *mut u8,
+            dst_size: usize,
+            src_buffer: *const u8,
+            src_size: usize,
+            scratch_buffer: *mut std::ffi::c_void,
+            algorithm: u32,
+        ) -> usize;
+    }
+    let mut dst = vec![0u8; max_out];
+    // SAFETY: `dst` and `src` are valid contiguous buffers with accurate byte lengths;
+    // `scratch_buffer` is documented as nullable in Apple's libcompression header.
+    let written = unsafe {
+        compression_decode_buffer(
+            dst.as_mut_ptr(),
+            dst.len(),
+            src.as_ptr(),
+            src.len(),
+            std::ptr::null_mut(),
+            COMPRESSION_LZMA,
+        )
+    };
+    if written == 0 || written > max_out {
+        return None;
+    }
+    dst.truncate(written);
+    Some(dst)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn decode_lzma_macos(_src: &[u8], _max_out: usize) -> Option<Vec<u8>> {
+    None
+}
+
 fn empty_response(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder().status(status).body(Vec::new()).unwrap()
 }
@@ -300,6 +339,43 @@ fn handle_docstream_request(app_handle: &tauri::AppHandle, request: &tauri::http
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime)
+                .header(header::CONTENT_LENGTH, bytes.len().to_string()),
+            allow_origin,
+            false,
+        )
+        .body(bytes)
+        .unwrap();
+    }
+
+    // 3. Bundled OfficeKit XLSX WASM stored LZMA-compressed (.xz) in Contents/Resources
+    // and decoded once on demand via Apple's public libcompression framework.
+    if uri_path == "/wasm/duke_sheets_wasm_bg.wasm" {
+        static WASM_CACHE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = if let Some(cached) = WASM_CACHE.get() {
+            cached.clone()
+        } else {
+            let Ok(path) = app_handle
+                .path()
+                .resolve("duke_sheets_wasm_bg.wasm.xz", tauri::path::BaseDirectory::Resource)
+            else {
+                return empty_response(StatusCode::NOT_FOUND);
+            };
+            let Ok(compressed) = std::fs::read(&path) else {
+                return empty_response(StatusCode::NOT_FOUND);
+            };
+            let Some(decoded) = decode_lzma_macos(&compressed, 16 * 1024 * 1024) else {
+                return empty_response(StatusCode::INTERNAL_SERVER_ERROR);
+            };
+            if !decoded.starts_with(b"\0asm") {
+                return empty_response(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            let _ = WASM_CACHE.set(decoded.clone());
+            decoded
+        };
+        return apply_docstream_cors(
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "application/wasm")
                 .header(header::CONTENT_LENGTH, bytes.len().to_string()),
             allow_origin,
             false,
@@ -550,8 +626,10 @@ pub fn run() {
         commands::save_tabular,
         commands::save_pptx,
         commands::save_pdf_bytes,
+        commands::save_xlsx_bytes,
         commands::save_image_bytes,
         commands::read_pdf_bytes,
+        commands::read_xlsx_bytes,
         commands::inspect_pdf,
         commands::csv_to_xlsx,
         commands::detect_pandoc,
@@ -612,8 +690,10 @@ pub fn run() {
         commands::save_tabular,
         commands::save_pptx,
         commands::save_pdf_bytes,
+        commands::save_xlsx_bytes,
         commands::save_image_bytes,
         commands::read_pdf_bytes,
+        commands::read_xlsx_bytes,
         commands::inspect_pdf,
         commands::csv_to_xlsx,
         commands::detect_pandoc,

@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-release/
 src-tauri/target/
+src-tauri/resources/
 target/
 *.p12
 *.pem

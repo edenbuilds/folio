@@ -141,6 +141,20 @@ export const savePdfBytes = (args: {
     saveAsPath: args.saveAsPath ?? null,
   });
 
+export const saveXlsxBytes = (args: {
+  docId: string;
+  bytesBase64: string;
+  saveAsPath?: string;
+}) =>
+  invoke<SaveResponse>("save_xlsx_bytes", {
+    docId: args.docId,
+    bytesBase64: args.bytesBase64,
+    saveAsPath: args.saveAsPath ?? null,
+  });
+
+export const readXlsxBytes = (docId: string) =>
+  invoke<string>("read_xlsx_bytes", { docId });
+
 export const saveImageBytes = (args: {
   docId: string;
   bytesBase64: string;

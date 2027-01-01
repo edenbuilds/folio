@@ -24,11 +24,14 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' tauri://localhost; script-src 'self' tauri://localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: docstream: docstream://localhost tauri://localhost; font-src 'self' data: tauri://localhost; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost tauri://localhost docstream: docstream://localhost; object-src 'none'; base-uri 'none'; frame-src 'none';"
+      "csp": "default-src 'self' tauri://localhost; script-src 'self' 'wasm-unsafe-eval' tauri://localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: docstream: docstream://localhost tauri://localhost; font-src 'self' data: tauri://localhost; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost tauri://localhost docstream: docstream://localhost; object-src 'none'; base-uri 'none'; frame-src 'none';"
     }
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "resources/duke_sheets_wasm_bg.wasm.xz": "duke_sheets_wasm_bg.wasm.xz"
+    },
     "fileAssociations": [
       { "ext": ["json", "geojson"], "name": "JSON Document", "role": "Editor" },
       { "ext": ["zip"], "name": "ZIP Archive", "role": "Viewer" }
