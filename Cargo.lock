@@ -1237,6 +1237,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "folio-core",
+ "folio-mcp",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -1278,6 +1279,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "folio-mcp-shim"
+version = "0.3.3"
 
 [[package]]
 name = "form_urlencoded"

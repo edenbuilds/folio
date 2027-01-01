@@ -1,0 +1,11 @@
+[package]
+name = "folio-mcp-shim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Tiny zero-dependency multicall shim that execs sibling folio with --folio-mcp"
+
+[[bin]]
+name = "folio-mcp-shim"
+path = "src/main.rs"

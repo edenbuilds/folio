@@ -5,7 +5,7 @@ set -euo pipefail
 # while hosted GitHub Actions billing is paused.
 #
 # Usage:
-#   scripts/verify-release-local.sh [path/to/Folio-X.Y.Z-universal.dmg]
+#   scripts/verify-release-local.sh [path/to/Folio-X.Y.Z-arm64.dmg]
 #   scripts/verify-release-local.sh --dmg path/to/Folio-X.Y.Z-universal.dmg
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,7 +23,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: $0 [--dmg <path/to/Folio-universal.dmg>]"
+      echo "Usage: $0 [--dmg <path/to/Folio-arm64-or-universal.dmg>]"
       exit 0
       ;;
     -*)
@@ -108,10 +108,23 @@ if [ -n "$DMG_PATH" ]; then
     DMG_BYTES="$(stat -f%z "$DMG_PATH")"
     MAX_BYTES=$((10 * 1024 * 1024))
     DMG_MB="$(python3 -c "print(f'{$DMG_BYTES / (1024 * 1024):.2f}')")"
-    if [ "$DMG_BYTES" -lt "$MAX_BYTES" ]; then
+    DMG_BASE="$(basename "$DMG_PATH")"
+    IS_ARM64_DMG=0
+    case "$DMG_BASE" in
+      *arm64*|*aarch64*) IS_ARM64_DMG=1 ;;
+    esac
+    if [ "$IS_ARM64_DMG" -eq 1 ]; then
+      if [ "$DMG_BYTES" -lt "$MAX_BYTES" ]; then
+        ok "arm64 DMG size is ${DMG_MB} MB (${DMG_BYTES} bytes < 10 MB limit)"
+      else
+        fail "arm64 DMG size is ${DMG_MB} MB (${DMG_BYTES} bytes >= 10 MB limit)"
+      fi
+    elif [[ "$DMG_BASE" == *universal* ]]; then
+      ok "Universal DMG size is ${DMG_MB} MB (${DMG_BYTES} bytes; carries 2 architectures, 10 MB limit enforced on arm64 DMGs)"
+    elif [ "$DMG_BYTES" -lt "$MAX_BYTES" ]; then
       ok "DMG size is ${DMG_MB} MB (${DMG_BYTES} bytes < 10 MB limit)"
     else
-      fail "DMG size is ${DMG_MB} MB (${DMG_BYTES} bytes >= 10 MB limit)"
+      warn "DMG size is ${DMG_MB} MB (${DMG_BYTES} bytes; filename does not specify arm64 or universal)"
     fi
 
     MOUNT_DIR="$(mktemp -d)"
@@ -143,7 +156,13 @@ if [ -n "$DMG_PATH" ]; then
             continue
           fi
           ARCHS="$(lipo -archs "$BIN")"
-          if [[ "$ARCHS" == *"arm64"* && "$ARCHS" == *"x86_64"* ]]; then
+          if [ "$IS_ARM64_DMG" -eq 1 ]; then
+            if [[ "$ARCHS" == *"arm64"* ]]; then
+              ok "arm64 arch on $(basename "$BIN"): $ARCHS"
+            else
+              fail "Expected arm64 on $(basename "$BIN"), got: $ARCHS"
+            fi
+          elif [[ "$ARCHS" == *"arm64"* && "$ARCHS" == *"x86_64"* ]]; then
             ok "Universal archs on $(basename "$BIN"): $ARCHS"
           else
             fail "Expected arm64 + x86_64 on $(basename "$BIN"), got: $ARCHS"

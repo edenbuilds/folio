@@ -24,6 +24,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 folio-core = { path = "../crates/folio-core" }
+folio-mcp = { path = "../crates/folio-mcp" }
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2.9"
 tauri-plugin-updater = { version = "2.14", optional = true }

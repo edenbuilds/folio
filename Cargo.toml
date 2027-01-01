@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/folio-core", "crates/folio-mcp", "src-tauri"]
+members = ["crates/folio-core", "crates/folio-mcp", "crates/folio-mcp-shim", "src-tauri"]
 
 [workspace.package]
 version = "0.3.3"
