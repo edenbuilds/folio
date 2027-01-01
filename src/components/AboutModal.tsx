@@ -10,6 +10,7 @@ interface Props {
 }
 
 const ACKNOWLEDGEMENTS = [
+  { name: "@extend-ai/react-xlsx", license: "MIT", note: "Local XLSX spreadsheet viewer, formula engine, and editor (Copyright (c) 2026 CrowdView Inc, dba Extend)." },
   { name: "extend-hq/ui", license: "MIT", note: "Layout block, confidence, and citation review UI patterns (Copyright (c) 2026 CrowdView Inc, dba Extend)." },
   { name: "shadcn-labs/mcpcn", license: "MIT", note: "MCP connection drawer and client card UI patterns (Copyright (c) 2026 Shadcn Labs)." },
   { name: "DavidHDev/react-bits", license: "MIT + Commons Clause v1.0", note: "Interactive UI inspiration (Copyright (c) 2026 David Haz)." },

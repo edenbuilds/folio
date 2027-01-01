@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-release/
 src-tauri/target/
+src-tauri/resources/duke_sheets_wasm_bg.wasm.xz
 target/
 *.p12
 *.pem

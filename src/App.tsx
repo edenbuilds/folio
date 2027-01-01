@@ -193,6 +193,9 @@ const PptxViewer = lazy(() =>
 const TabularViewer = lazy(() =>
   import("./viewers/TabularViewer").then((m) => ({ default: m.TabularViewer }))
 );
+const OfficeKitXlsxViewer = lazy(() =>
+  import("./viewers/OfficeKitXlsxViewer").then((m) => ({ default: m.OfficeKitXlsxViewer }))
+);
 const JsonViewer = lazy(() =>
   import("./viewers/JsonViewer").then((m) => ({ default: m.JsonViewer }))
 );
@@ -5362,34 +5365,65 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     </section>
                   ) : (
                     <Suspense fallback={<ViewerFallback label="Loading spreadsheet..." />}>
-                      <TabularViewer
-                        ref={(instance) => {
-                          tabularRefs.current[tab.id] = instance;
-                        }}
-                        docId={doc.metadata.docId}
-                        docKind={doc.metadata.kind}
-                        sheets={doc.initial.sheets}
-                        zoomPercent={tab.zoomPercent}
-                        onMatchStateChange={getMatchHandler(tab.id)}
-                        activeSheetIndex={tab.activeSheetIndex}
-                        sheetOrder={tab.sheetOrder}
-                        onSheetOrderChange={(nextOrder) =>
-                          updateTab(tab.id, (t) => ({ ...t, sheetOrder: nextOrder }))
-                        }
-                        onSelectSheet={(index) =>
-                          updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
-                        }
-                        searchQuery={tab.searchQuery}
-                        editMode={tab.editMode}
-                        isActive={isActive}
-                        onDirtyChange={getDirtyHandler(tab.id)}
-                        onScrollTopChange={(top) => {
-                          const nextScrolled = top > 4;
-                          if (tab.scrolled !== nextScrolled) {
-                            updateTab(tab.id, (t) => ({ ...t, scrolled: nextScrolled }));
+                      {doc.metadata.fileName.toLowerCase().endsWith(".xlsx") ? (
+                        <OfficeKitXlsxViewer
+                          ref={(instance) => {
+                            tabularRefs.current[tab.id] = instance;
+                          }}
+                          docId={doc.metadata.docId}
+                          fileName={doc.metadata.fileName}
+                          sheets={doc.initial.sheets}
+                          zoomPercent={tab.zoomPercent}
+                          onMatchStateChange={getMatchHandler(tab.id)}
+                          activeSheetIndex={tab.activeSheetIndex}
+                          onSelectSheet={(index) =>
+                            updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
                           }
-                        }}
-                      />
+                          searchQuery={tab.searchQuery}
+                          editMode={tab.editMode}
+                          isActive={isActive}
+                          isDark={
+                            themeSettings.themeMode === "dark" ||
+                            (themeSettings.themeMode === "auto" && systemPrefersDark)
+                          }
+                          onDirtyChange={getDirtyHandler(tab.id)}
+                          onScrollTopChange={(top) => {
+                            const nextScrolled = top > 4;
+                            if (tab.scrolled !== nextScrolled) {
+                              updateTab(tab.id, (t) => ({ ...t, scrolled: nextScrolled }));
+                            }
+                          }}
+                        />
+                      ) : (
+                        <TabularViewer
+                          ref={(instance) => {
+                            tabularRefs.current[tab.id] = instance;
+                          }}
+                          docId={doc.metadata.docId}
+                          docKind={doc.metadata.kind}
+                          sheets={doc.initial.sheets}
+                          zoomPercent={tab.zoomPercent}
+                          onMatchStateChange={getMatchHandler(tab.id)}
+                          activeSheetIndex={tab.activeSheetIndex}
+                          sheetOrder={tab.sheetOrder}
+                          onSheetOrderChange={(nextOrder) =>
+                            updateTab(tab.id, (t) => ({ ...t, sheetOrder: nextOrder }))
+                          }
+                          onSelectSheet={(index) =>
+                            updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
+                          }
+                          searchQuery={tab.searchQuery}
+                          editMode={tab.editMode}
+                          isActive={isActive}
+                          onDirtyChange={getDirtyHandler(tab.id)}
+                          onScrollTopChange={(top) => {
+                            const nextScrolled = top > 4;
+                            if (tab.scrolled !== nextScrolled) {
+                              updateTab(tab.id, (t) => ({ ...t, scrolled: nextScrolled }));
+                            }
+                          }}
+                        />
+                      )}
                     </Suspense>
                   )
                 )}

@@ -208,7 +208,7 @@ jobs:
           ditto "$APP" "$STAGE_DMG/Folio.app"
           ln -s /Applications "$STAGE_DMG/Applications"
           OUT_DMG="dist-release/Folio-${VERSION}-universal.dmg"
-          hdiutil create -volname "Folio" -srcfolder "$STAGE_DMG" -ov -format ULFO "$OUT_DMG"
+          hdiutil create -volname "Folio" -srcfolder "$STAGE_DMG" -ov -format ULMO "$OUT_DMG"
           rm -rf "$STAGE_DMG"
           codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$OUT_DMG"
 
