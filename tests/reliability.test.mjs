@@ -1240,9 +1240,116 @@ test("scoped select-all selects only active document content and preserves input
   const jsonPanel = { querySelector: (sel) => (sel === ".json-tree" ? jsonTree : null) };
   assert.equal(resolveSelectAllTarget(makeDoc({ panel: jsonPanel })), jsonTree);
 
-  // 5. Open modal blocks background document selection.
+  // 5. Open modal blocks background document selection, while closed mounted backdrops do not.
   const rModal = performScopedSelectAll(makeDoc({ panel: csvPanel, modal: { name: "modal" } }));
   assert.equal(rModal.scope, "none");
+
+  const makeSelectorDoc = ({ panel = null, openModalSelectors = [] } = {}) => ({
+    activeElement: null,
+    getSelection: () => fakeSel,
+    createRange: () => ({
+      node: null,
+      selectNodeContents(node) {
+        this.node = node;
+      },
+    }),
+    execCommand: () => false,
+    querySelector(sel) {
+      if (sel.includes("tab-panel.is-active")) return panel;
+      const parts = sel.split(",").map((s) => s.trim());
+      for (const part of parts) {
+        if (openModalSelectors.includes(part)) return { selector: part };
+      }
+      return null;
+    },
+  });
+
+  // Closed CommandPalette/ExportModal/GlobalSearchModal remain mounted with .palette-backdrop
+  // (without .is-open) and must NOT block Cmd+A / Edit > Select All.
+  for (const closedSel of [".palette-backdrop", ".global-search-backdrop"]) {
+    const rClosed = performScopedSelectAll(
+      makeSelectorDoc({ panel: csvPanel, openModalSelectors: [closedSel] })
+    );
+    assert.equal(
+      rClosed.scope,
+      "document",
+      `closed ${closedSel} must not block scoped select-all`
+    );
+    assert.equal(selectedNodes[0], tabularBody);
+  }
+  for (const openSel of [
+    ".modal-backdrop",
+    ".palette-backdrop.is-open",
+    ".global-search-backdrop.is-open",
+    "dialog[open]",
+  ]) {
+    const rOpen = performScopedSelectAll(
+      makeSelectorDoc({ panel: csvPanel, openModalSelectors: [openSel] })
+    );
+    assert.equal(rOpen.scope, "none", `open ${openSel} must block background select-all`);
+  }
+
+  // 5b. Real rendered class names resolve correctly (not legacy .prose/.prose-sheet).
+  const { DOC_SELECT_ROOT_SELECTORS } = await import("../src/lib/selectAll.ts");
+  assert.ok(
+    !DOC_SELECT_ROOT_SELECTORS.includes(".prose-sheet") &&
+      !DOC_SELECT_ROOT_SELECTORS.includes(".prose"),
+    "DOC_SELECT_ROOT_SELECTORS should use actual rendered class names instead of .prose/.prose-sheet"
+  );
+  const actualClassTargets = [
+    ".doc-prose.markdown-prose",
+    ".doc-prose.docx-page",
+    ".ProseMirror",
+    ".tabular-body",
+    ".json-tree",
+    ".pdf-canvas-wrap",
+    ".pptx-canvas",
+    ".zip-table",
+  ];
+  for (const cls of actualClassTargets) {
+    const node = { name: cls };
+    const panel = { querySelector: (sel) => (sel === cls ? node : null) };
+    assert.equal(
+      resolveSelectAllTarget(makeSelectorDoc({ panel })),
+      node,
+      `expected ${cls} to resolve as select-all target`
+    );
+  }
+
+  // Unfocused raw JSON textarea resolved via [data-doc-select-root='true'] calls .select().
+  let rawSelected = false;
+  const rawTextarea = {
+    tagName: "TEXTAREA",
+    type: "textarea",
+    select() {
+      rawSelected = true;
+    },
+  };
+  const jsonRawPanel = {
+    querySelector: (sel) => (sel === "[data-doc-select-root='true']" ? rawTextarea : null),
+  };
+  const rRaw = performScopedSelectAll(makeSelectorDoc({ panel: jsonRawPanel }));
+  assert.equal(rRaw.scope, "input");
+  assert.equal(rawSelected, true);
+
+  // Verify actual viewer source files apply data-doc-select-root="true" to their content roots.
+  const richHtmlSrc = readFileSync(new URL("../src/viewers/RichHtmlViewer.tsx", import.meta.url), "utf8");
+  assert.match(richHtmlSrc, /className="doc-prose docx-page"\s+data-doc-select-root="true"/);
+  assert.match(richHtmlSrc, /className="doc-prose markdown-prose"\s+data-doc-select-root="true"/);
+  const tiptapSrc = readFileSync(new URL("../src/viewers/TiptapEditor.tsx", import.meta.url), "utf8");
+  assert.match(tiptapSrc, /"data-doc-select-root":\s*"true"/);
+  const jsonViewerSrc = readFileSync(new URL("../src/viewers/JsonViewer.tsx", import.meta.url), "utf8");
+  assert.match(jsonViewerSrc, /className="json-raw"\s+data-doc-select-root="true"/);
+  const jsonTreeSrc = readFileSync(new URL("../src/components/JsonTree.tsx", import.meta.url), "utf8");
+  assert.match(jsonTreeSrc, /className="json-tree"\s+data-doc-select-root="true"/);
+  const tabularSrc = readFileSync(new URL("../src/viewers/TabularViewer.tsx", import.meta.url), "utf8");
+  assert.match(tabularSrc, /className="tabular-body"\s+data-doc-select-root="true"/);
+  const pdfSrc = readFileSync(new URL("../src/viewers/PdfViewer.tsx", import.meta.url), "utf8");
+  assert.match(pdfSrc, /className="pdf-canvas-wrap"\s+data-doc-select-root="true"/);
+  const pptxSrc = readFileSync(new URL("../src/viewers/PptxViewer.tsx", import.meta.url), "utf8");
+  assert.match(pptxSrc, /className="pptx-canvas"\s+data-doc-select-root="true"/);
+  const zipSrc = readFileSync(new URL("../src/viewers/ZipViewer.tsx", import.meta.url), "utf8");
+  assert.match(zipSrc, /className="zip-table"\s+data-doc-select-root="true"/);
 
   // 6. Native macOS menu routes Edit > Select All through folio-select-all instead of AppKit DOM-wide select_all().
   const libRs = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");

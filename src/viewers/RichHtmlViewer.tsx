@@ -395,6 +395,7 @@ export const RichHtmlViewer = forwardRef<SearchNavigationHandle, Props>(function
         <article
           ref={ref}
           className="doc-prose docx-page"
+          data-doc-select-root="true"
           style={zoomStyle}
           dangerouslySetInnerHTML={{ __html: safeHtml }}
         />
@@ -406,6 +407,7 @@ export const RichHtmlViewer = forwardRef<SearchNavigationHandle, Props>(function
     <article
       ref={ref}
       className="doc-prose markdown-prose"
+      data-doc-select-root="true"
       style={zoomStyle}
       dangerouslySetInnerHTML={{ __html: safeHtml }}
     />

@@ -2,12 +2,17 @@ export const DOC_SELECT_ROOT_SELECTORS = [
   "[data-doc-select-root='true']",
   ".tabular-body",
   ".json-tree",
-  ".prose-sheet",
-  ".prose",
+  ".doc-prose.docx-page",
+  ".doc-prose.markdown-prose",
+  ".ProseMirror",
   ".pdf-canvas-wrap",
   ".pptx-canvas",
   ".zip-table",
+  ".doc-prose",
 ] as const;
+
+export const OPEN_MODAL_SELECTOR =
+  ".modal-overlay, .modal-backdrop, .palette-backdrop.is-open, .global-search-backdrop.is-open, dialog[open]";
 
 const NON_TEXT_INPUT_TYPES = new Set([
   "button",
@@ -102,12 +107,19 @@ export function performScopedSelectAll(doc: Document = document): SelectAllResul
   }
 
   // If a modal dialog is open, do not select document text behind it.
-  if (doc.querySelector(".modal-overlay, .palette-backdrop, .global-search-backdrop, dialog[open]")) {
+  // Closed CommandPalette, ExportModal, and GlobalSearchModal remain mounted
+  // without .is-open, so match only open backdrops and mounted modal-backdrop dialogs.
+  if (doc.querySelector(OPEN_MODAL_SELECTOR)) {
     return { scope: "none" };
   }
 
   const target = resolveSelectAllTarget(doc);
   if (!target) return { scope: "none" };
+
+  if (isTextEditableControl(target)) {
+    target.select();
+    return { scope: "input", target };
+  }
 
   const sel = doc.getSelection?.() ?? null;
   if (!sel || typeof doc.createRange !== "function") {

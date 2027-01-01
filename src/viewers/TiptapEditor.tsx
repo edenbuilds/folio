@@ -637,6 +637,9 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
     ],
     content: initialHtml,
     editorProps: {
+      attributes: {
+        "data-doc-select-root": "true",
+      },
       transformPastedHTML: (html) => cleanPastedHtml(html),
       handleKeyDown: (_view, event) => {
         const current = slashStateRef.current;
