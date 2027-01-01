@@ -13,6 +13,7 @@ import {
   XlsxViewer,
   type XlsxCellAddress,
 } from "@extend-ai/react-xlsx";
+import BarChart3 from "lucide-react/icons/bar-chart-3";
 import Check from "lucide-react/icons/check";
 import Copy from "lucide-react/icons/copy";
 import Eye from "lucide-react/icons/eye";
@@ -103,6 +104,8 @@ export const OfficeKitXlsxViewer = forwardRef<TabularViewerHandle, Props>(
     ensureDukeWasmConfigured();
 
     const rootRef = useRef<HTMLDivElement | null>(null);
+    const stageRef = useRef<HTMLDivElement | null>(null);
+    const [stageHeight, setStageHeight] = useState<number>(0);
     const [fileBuffer, setFileBuffer] = useState<ArrayBuffer | undefined>(undefined);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [loadingBytes, setLoadingBytes] = useState(true);
@@ -178,11 +181,36 @@ export const OfficeKitXlsxViewer = forwardRef<TabularViewerHandle, Props>(
       });
     }, [controller, controller.activeSheet, controller.undoTurnId, editMode, markDirty]);
 
-    // Sync external zoom percent changes gently when explicitly changed.
+    // Measure the stage height explicitly so WKWebView always gives the grid
+    // a concrete pixel height instead of collapsing through display: contents.
+    useEffect(() => {
+      const el = stageRef.current;
+      if (!el) return;
+
+      const updateSize = () => {
+        const nextHeight = Math.floor(el.getBoundingClientRect().height);
+        if (nextHeight > 0) {
+          setStageHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+        }
+      };
+
+      updateSize();
+      const observer = new ResizeObserver(updateSize);
+      observer.observe(el);
+      return () => {
+        observer.disconnect();
+      };
+    }, [loadingBytes, loadError, fileBuffer]);
+
+    // Sync external zoom percent changes only when the host prop actually changes.
+    // @extend-ai/react-xlsx stores zoomScale as a percentage integer in [10, 400] (100 = 100%).
+    const lastExternalZoomRef = useRef<number>(zoomPercent);
     useEffect(() => {
       if (!controller.activeSheet) return;
-      const desired = Math.max(0.5, Math.min(2, zoomPercent / 100));
-      if (Math.abs(controller.zoomScale - desired) > 0.04) {
+      if (lastExternalZoomRef.current === zoomPercent) return;
+      lastExternalZoomRef.current = zoomPercent;
+      const desired = Math.max(10, Math.min(400, Math.round(zoomPercent)));
+      if (Math.round(controller.zoomScale) !== desired) {
         controller.setZoomScale(desired);
       }
     }, [zoomPercent, controller]);
@@ -485,9 +513,15 @@ export const OfficeKitXlsxViewer = forwardRef<TabularViewerHandle, Props>(
             >
               <ZoomOut size={13} strokeWidth={1.8} />
             </button>
-            <span className="folio-ok-xlsx-zoom-label">
-              {Math.round(controller.zoomScale * 100)}%
-            </span>
+            <button
+              type="button"
+              className="folio-ok-xlsx-zoom-label"
+              onClick={() => controller.setZoomScale(100)}
+              title="Reset zoom to 100%"
+              aria-label={`Zoom ${Math.round(controller.zoomScale)} percent, click to reset`}
+            >
+              {Math.round(controller.zoomScale)}%
+            </button>
             <button
               type="button"
               className="folio-ok-xlsx-btn is-icon"
@@ -531,31 +565,70 @@ export const OfficeKitXlsxViewer = forwardRef<TabularViewerHandle, Props>(
           </div>
         )}
         {!loadingBytes && !loadError && fileBuffer && (
-          <div className="folio-ok-xlsx-stage">
-            <XlsxViewer
-              controller={controller}
-              experimentalCanvas={false}
-              isDark={isDark}
-              height="100%"
-              enableContextMenu={true}
-              allowResizeInReadOnly={true}
-              toolbar={renderToolbar}
-              loadingState={
-                <div className="folio-ok-xlsx-state">
-                  <FileSpreadsheet size={20} strokeWidth={1.6} />
-                  <strong>Preparing sheets...</strong>
-                  <span>Initializing local spreadsheet engine.</span>
-                </div>
-              }
-              errorState={(err) => (
-                <div className="folio-ok-xlsx-state">
-                  <FileSpreadsheet size={20} strokeWidth={1.6} />
-                  <strong>Spreadsheet error</strong>
-                  <p className="folio-ok-xlsx-error">{formatError(err)}</p>
-                </div>
-              )}
-            />
-          </div>
+          <>
+            <div ref={stageRef} className="folio-ok-xlsx-stage">
+              <XlsxViewer
+                controller={controller}
+                experimentalCanvas={false}
+                isDark={isDark}
+                rounded={false}
+                height={stageHeight > 0 ? stageHeight : "100%"}
+                selectionColor={isDark ? "#6b8eff" : "#3760f9"}
+                selectionFillColor={
+                  isDark ? "rgba(107, 142, 255, 0.16)" : "rgba(55, 96, 249, 0.10)"
+                }
+                selectionHeaderColor={
+                  isDark ? "rgba(55, 96, 249, 0.28)" : "rgba(218, 217, 251, 0.7)"
+                }
+                enableContextMenu={true}
+                allowResizeInReadOnly={true}
+                toolbar={renderToolbar}
+                loadingState={
+                  <div className="folio-ok-xlsx-state">
+                    <FileSpreadsheet size={20} strokeWidth={1.6} />
+                    <strong>Preparing sheets...</strong>
+                    <span>Initializing local spreadsheet engine.</span>
+                  </div>
+                }
+                errorState={(err) => (
+                  <div className="folio-ok-xlsx-state">
+                    <FileSpreadsheet size={20} strokeWidth={1.6} />
+                    <strong>Spreadsheet error</strong>
+                    <p className="folio-ok-xlsx-error">{formatError(err)}</p>
+                  </div>
+                )}
+              />
+            </div>
+            {controller.tabs.length > 0 && (
+              <div
+                className="folio-ok-xlsx-tabs"
+                role="tablist"
+                aria-label="Workbook sheets"
+              >
+                {controller.tabs.map((tab) => {
+                  const selected = tab.index === controller.activeTabIndex;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      className={`folio-ok-xlsx-tab ${selected ? "is-active" : ""}`}
+                      onClick={() => controller.setActiveTabIndex(tab.index)}
+                      title={tab.name}
+                    >
+                      {tab.kind === "chartsheet" ? (
+                        <BarChart3 size={12} strokeWidth={1.8} />
+                      ) : (
+                        <FileSpreadsheet size={12} strokeWidth={1.8} />
+                      )}
+                      <span>{tab.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
     );
