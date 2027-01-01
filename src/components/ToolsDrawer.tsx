@@ -159,7 +159,6 @@ export function ToolsDrawer({
 }: Props) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<ToolCategoryFilter>("All");
-  const [sortMode, setSortMode] = useState<ToolSortMode>("recommended");
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -337,16 +336,8 @@ export function ToolsDrawer({
         tool.keywords.toLowerCase().includes(q)
       );
     });
-    if (sortMode === "name") {
-      return [...list].sort((a, b) => a.name.localeCompare(b.name));
-    }
-    if (sortMode === "category") {
-      return [...list].sort(
-        (a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)
-      );
-    }
     return list;
-  }, [query, category, sortMode]);
+  }, [query, category]);
 
   const activeToolDef = DOCUMENT_TOOLS.find((t) => t.id === activeTool) ?? null;
   const hasActivePdf = activeDocKind === "pdf" && Boolean(activeDocId);
@@ -1885,31 +1876,19 @@ export function ToolsDrawer({
                   )}
                 </div>
 
-                <div className="tool-pill-row" role="group" aria-label="Tool category filter">
-                  {CATEGORY_FILTERS.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      aria-pressed={category === cat}
-                      className={`filter-pill ${category === cat ? "is-active" : ""}`}
-                      onClick={() => setCategory(cat)}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-
                 <label className="drawer-row">
-                  <span className="drawer-label">Sort</span>
+                  <span className="drawer-label">Category</span>
                   <select
                     className="mac-select"
-                    aria-label="Sort tools"
-                    value={sortMode}
-                    onChange={(e) => setSortMode(e.target.value as ToolSortMode)}
+                    aria-label="Filter tools by category"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as ToolCategoryFilter)}
                   >
-                    <option value="recommended">Recommended</option>
-                    <option value="name">Name</option>
-                    <option value="category">Category</option>
+                    {CATEGORY_FILTERS.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>

@@ -7,6 +7,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { MoreHorizontalIcon } from "../components/Icons";
 import { formatBytes, formatError, uint8ToBase64 } from "../lib/format";
 import { saveImageBytes } from "../lib/ipc";
 import type { ImageViewerHandle } from "../types/document";
@@ -23,7 +24,7 @@ interface RectBox {
 const PEN_COLORS = [
   { label: "Cobalt", value: "#3760F9" },
   { label: "Ink", value: "#17161B" },
-  { label: "Lime", value: "#D2FC59" },
+  { label: "Muted", value: "#52515E" },
   { label: "Red", value: "#DC2626" },
 ] as const;
 
@@ -65,6 +66,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
   const [zoomMode, setZoomMode] = useState<"fit" | "actual" | "custom">("fit");
   const [zoom, setZoom] = useState(1);
   const [checkerboard, setCheckerboard] = useState(true);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({
     w: width ?? 0,
     h: height ?? 0,
@@ -411,7 +413,7 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
       if (!ctx) return;
       pushSnapshot(canvas.toDataURL("image/png"));
       ctx.fillStyle = color;
-      ctx.font = `600 ${Math.max(18, Math.round(canvas.width * 0.032))}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `600 ${Math.max(18, Math.round(canvas.width * 0.032))}px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`;
       ctx.fillText(textDraft.trim() || "Label", pt.x, pt.y);
       return;
     }
@@ -573,63 +575,103 @@ export const ImageViewer = forwardRef<ImageViewerHandle, Props>(function ImageVi
   return (
     <div className="image-shell">
       <div className="editor-toolbar">
-        <button
-          className={`mac-btn pill-tool ${zoomMode === "fit" ? "active" : ""}`}
-          type="button"
-          onClick={() => setZoomMode("fit")}
-        >
-          Fit
-        </button>
-        <button
-          className={`mac-btn pill-tool ${zoomMode === "actual" ? "active" : ""}`}
-          type="button"
-          onClick={() => {
-            captureZoomCenter();
-            setZoomMode("actual");
-            setZoom(1);
-          }}
-        >
-          100%
-        </button>
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          onClick={() => {
-            captureZoomCenter();
-            setZoomMode("custom");
-            setZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)));
-          }}
-        >
-          -
-        </button>
-        <span className="pdf-status">
-          {zoomMode === "fit" ? "Fit" : `${Math.round(zoom * 100)}%`}
-        </span>
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          onClick={() => {
-            captureZoomCenter();
-            setZoomMode("custom");
-            setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)));
-          }}
-        >
-          +
-        </button>
-        <span className="toolbar-divider" />
-        <button
-          className={`mac-btn pill-tool ${checkerboard ? "active" : ""}`}
-          type="button"
-          onClick={() => setCheckerboard((v) => !v)}
-        >
-          Transparency
-        </button>
+        <div className="toolbar-compact-group" role="group" aria-label="Image zoom controls">
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out"
+            onClick={() => {
+              captureZoomCenter();
+              setZoomMode("custom");
+              setZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)));
+            }}
+          >
+            -
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            aria-label="Toggle fit or 100%"
+            title={zoomMode === "fit" ? "View at 100%" : "Fit to window"}
+            onClick={() => {
+              captureZoomCenter();
+              if (zoomMode === "fit") {
+                setZoomMode("actual");
+                setZoom(1);
+              } else {
+                setZoomMode("fit");
+              }
+            }}
+          >
+            {zoomMode === "fit" ? "Fit" : `${Math.round(zoom * 100)}%`}
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in"
+            onClick={() => {
+              captureZoomCenter();
+              setZoomMode("custom");
+              setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)));
+            }}
+          >
+            +
+          </button>
+        </div>
         <span className="toolbar-spacer" />
         {saving && <span className="status-pill">Saving...</span>}
         <span className="meta-pill">
           {naturalSize.w && naturalSize.h ? `${naturalSize.w}×${naturalSize.h} px` : "Image"} ·{" "}
           {formatLabel} · {formatBytes(sizeBytes)}
         </span>
+        <div className="viewer-more-wrap">
+          <button
+            type="button"
+            className={`mac-btn pill-tool ${moreOpen ? "active" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            aria-label="More image actions"
+            title="More image actions"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <MoreHorizontalIcon />
+          </button>
+          {moreOpen && (
+            <div className="viewer-more-menu" role="menu" aria-label="Image actions">
+              <button
+                type="button"
+                role="menuitem"
+                className={`popover-item ${checkerboard ? "is-active" : ""}`}
+                onClick={() => { setCheckerboard((v) => !v); setMoreOpen(false); }}
+              >
+                <span>{checkerboard ? "Hide Transparency Grid" : "Show Transparency Grid"}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => { setZoomMode("fit"); setMoreOpen(false); }}
+              >
+                <span>Fit to Window</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => {
+                  captureZoomCenter();
+                  setZoomMode("actual");
+                  setZoom(1);
+                  setMoreOpen(false);
+                }}
+              >
+                <span>Actual Size (100%)</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {editMode && (

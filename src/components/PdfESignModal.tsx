@@ -542,17 +542,17 @@ export function PdfESignModal({
             [
               {
                 id: "signature",
-                label: "1. Signature",
+                label: "Signature",
                 description: mode === "fill-and-sign" ? "Draw, type, or upload" : "Request mode",
               },
               {
                 id: "fields",
-                label: "2. Place Fields",
+                label: "Place Fields",
                 description: "Click preview page",
               },
               {
                 id: "review",
-                label: "3. Review & Export",
+                label: "Review & Export",
                 description: "SHA-256 audit trail",
               },
             ] as StepItem[]

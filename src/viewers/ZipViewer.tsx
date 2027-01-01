@@ -37,7 +37,6 @@ export function ZipViewer({
   onNotify,
 }: Props) {
   const [localFilter, setLocalFilter] = useState("");
-  const [extFilter, setExtFilter] = useState<string>("all");
   const [sortKey, setSortKey] = useState<ZipSortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [busyEntry, setBusyEntry] = useState<string | null>(null);
@@ -49,25 +48,10 @@ export function ZipViewer({
     [archive.entries]
   );
 
-  const availableExtensions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const e of fileEntries) {
-      const ext = e.extension || "other";
-      counts.set(ext, (counts.get(ext) ?? 0) + 1);
-    }
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 8);
-  }, [fileEntries]);
-
   const effectiveQuery = (localFilter || searchQuery).trim().toLowerCase();
 
   const visibleEntries = useMemo(() => {
     const filtered = fileEntries.filter((entry) => {
-      if (extFilter !== "all") {
-        const entryExt = entry.extension || "other";
-        if (entryExt !== extFilter) return false;
-      }
       if (!effectiveQuery) return true;
       return (
         entry.name.toLowerCase().includes(effectiveQuery) ||
@@ -89,7 +73,7 @@ export function ZipViewer({
       return sortDir === "asc" ? cmp : -cmp;
     });
     return sorted;
-  }, [fileEntries, extFilter, effectiveQuery, sortKey, sortDir]);
+  }, [fileEntries, effectiveQuery, sortKey, sortDir]);
 
   const compressionRatio = useMemo(() => {
     if (archive.totalUncompressedSize <= 0) return 0;
@@ -204,28 +188,6 @@ export function ZipViewer({
               <CloseIcon />
             </button>
           )}
-        </div>
-
-        <div className="zip-ext-chips" role="group" aria-label="Filter by extension">
-          <button
-            type="button"
-            className={`format-filter-chip ${extFilter === "all" ? "is-active" : ""}`}
-            aria-pressed={extFilter === "all"}
-            onClick={() => setExtFilter("all")}
-          >
-            All ({fileEntries.length})
-          </button>
-          {availableExtensions.map(([ext, count]) => (
-            <button
-              key={ext}
-              type="button"
-              className={`format-filter-chip ${extFilter === ext ? "is-active" : ""}`}
-              aria-pressed={extFilter === ext}
-              onClick={() => setExtFilter((cur) => (cur === ext ? "all" : ext))}
-            >
-              .{ext} ({count})
-            </button>
-          ))}
         </div>
       </div>
 

@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { RewriteDiff } from "../components/FolioMotionKit";
-import { CodeBlockIcon, RedoIcon, TableIcon, UndoIcon } from "../components/Icons";
+import { CodeBlockIcon, MoreHorizontalIcon, RedoIcon, TableIcon, UndoIcon } from "../components/Icons";
 import { saveMarkdown } from "../lib/ipc";
 import {
   htmlToMarkdown,
@@ -46,6 +46,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
   const [markdown, setMarkdown] = useState(initialMarkdown);
   const [isDirty, setIsDirty] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
+  const [splitMoreOpen, setSplitMoreOpen] = useState(false);
   const [wysiwygSeedHtml, setWysiwygSeedHtml] = useState(() =>
     initialHtml
       ? normalizeMarkdownHtmlForTiptap(initialHtml)
@@ -340,51 +341,90 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
           <div className="editor-unified-bar" role="toolbar" aria-label="Markdown editor controls">
             <div className="editor-bar-left">{modeControl}</div>
             <div className="editor-bar-right">
-              {diffButton}
-              <button
-                type="button"
-                className="editor-icon-btn"
-                onClick={undoRaw}
-                disabled={historyIdx <= 0}
-                aria-label="Undo"
-                title="Undo (Cmd+Z)"
-              >
-                <UndoIcon />
-              </button>
-              <button
-                type="button"
-                className="editor-icon-btn"
-                onClick={redoRaw}
-                disabled={historyIdx >= history.length - 1}
-                aria-label="Redo"
-                title="Redo (Cmd+Shift+Z)"
-              >
-                <RedoIcon />
-              </button>
-              <span className="editor-bar-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="editor-icon-btn"
-                onClick={() =>
-                  insertSnippet("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |")
-                }
-                aria-label="Insert Table"
-                title="Insert Table"
-              >
-                <TableIcon />
-              </button>
-              <button
-                type="button"
-                className="editor-icon-btn"
-                onClick={() => insertSnippet("```\n\n```")}
-                aria-label="Insert Code Block"
-                title="Insert Code Block"
-              >
-                <CodeBlockIcon />
-              </button>
-              <span className="editor-bar-meta" aria-live="polite">
-                {lineCount.toLocaleString()} {lineCount === 1 ? "line" : "lines"}
-              </span>
+              <div className="viewer-more-wrap">
+                <button
+                  type="button"
+                  className={`editor-icon-btn ${splitMoreOpen ? "is-active" : ""}`}
+                  aria-haspopup="menu"
+                  aria-expanded={splitMoreOpen}
+                  aria-label="More Markdown actions"
+                  title="More Markdown actions"
+                  onClick={() => setSplitMoreOpen((v) => !v)}
+                >
+                  <MoreHorizontalIcon />
+                </button>
+                {splitMoreOpen && (
+                  <div className="viewer-more-menu" role="menu" aria-label="Markdown actions">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      disabled={historyIdx <= 0}
+                      onClick={() => { undoRaw(); setSplitMoreOpen(false); }}
+                    >
+                      <UndoIcon />
+                      <span>Undo</span>
+                      <kbd className="popover-kbd">Cmd+Z</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      disabled={historyIdx >= history.length - 1}
+                      onClick={() => { redoRaw(); setSplitMoreOpen(false); }}
+                    >
+                      <RedoIcon />
+                      <span>Redo</span>
+                      <kbd className="popover-kbd">Cmd+Shift+Z</kbd>
+                    </button>
+                    <div className="popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      onClick={() => {
+                        insertSnippet("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |");
+                        setSplitMoreOpen(false);
+                      }}
+                    >
+                      <TableIcon />
+                      <span>Insert Table</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      onClick={() => {
+                        insertSnippet("```\n\n```");
+                        setSplitMoreOpen(false);
+                      }}
+                    >
+                      <CodeBlockIcon />
+                      <span>Insert Code Block</span>
+                    </button>
+                    {isDirty && (
+                      <>
+                        <div className="popover-sep" role="separator" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={`popover-item ${showDiff ? "is-active" : ""}`}
+                          onClick={() => {
+                            setShowDiff((v) => !v);
+                            setSplitMoreOpen(false);
+                          }}
+                        >
+                          <span>{showDiff ? "Hide Diff" : "View Unsaved Diff"}</span>
+                        </button>
+                      </>
+                    )}
+                    <div className="popover-sep" role="separator" />
+                    <div className="viewer-more-menu-label">
+                      {lineCount.toLocaleString()} {lineCount === 1 ? "line" : "lines"}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

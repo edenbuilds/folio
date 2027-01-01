@@ -386,9 +386,9 @@ export function ConnectAiModal({
 
   const connectedCount = clients.filter((c) => c.status === "connected").length;
   const connectSteps: StepItem[] = [
-    { id: "scope", label: "1. Choose Scope", description: "All, file, or group" },
-    { id: "connect", label: "2. Connect Client", description: `${clients.length || 9} local MCP hosts` },
-    { id: "verify", label: "3. Verify & Skills", description: "CLI & SKILL.md pack" },
+    { id: "scope", label: "Choose Scope", description: "All, file, or group" },
+    { id: "connect", label: "Connect Client", description: `${clients.length || 9} local MCP hosts` },
+    { id: "verify", label: "Verify & Skills", description: "CLI & SKILL.md pack" },
   ];
 
   const handleStepChange = (idx: number) => {

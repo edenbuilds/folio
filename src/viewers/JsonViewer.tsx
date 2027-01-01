@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useS
 import { open } from "@tauri-apps/plugin-dialog";
 import { JsonTree } from "../components/JsonTree";
 import { JsonSchemaPanel, pickText } from "../components/JsonSchemaPanel";
-import { CheckIcon, RedoIcon, UndoIcon } from "../components/Icons";
+import { CheckIcon, MoreHorizontalIcon, RedoIcon, UndoIcon } from "../components/Icons";
 import { copyTextToClipboard } from "../lib/clipboard";
 import { jsonToCsv } from "../lib/docTools";
 import { formatError, uint8ToBase64 } from "../lib/format";
@@ -39,6 +39,7 @@ export function JsonViewer({ ref, docId, name, raw, editable, initialQuery, onCh
   const [expansion, setExpansion] = useState({ depth: 2 });
   const [target, setTarget] = useState<{ path: string }>();
   const [menu, setMenu] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const version = useRef(0);
@@ -54,11 +55,16 @@ export function JsonViewer({ ref, docId, name, raw, editable, initialQuery, onCh
 
   useEffect(() => { setQuery(initialQuery); }, [initialQuery]);
   useEffect(() => {
-    if (!menu) return;
-    const close = (e: PointerEvent) => { if (!menuRoot.current?.contains(e.target as Node)) setMenu(false); };
+    if (!menu && !moreOpen) return;
+    const close = (e: PointerEvent) => {
+      if (!menuRoot.current?.contains(e.target as Node)) {
+        setMenu(false);
+        setMoreOpen(false);
+      }
+    };
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
-  }, [menu]);
+  }, [menu, moreOpen]);
 
   useImperativeHandle(ref, () => ({
     save: saveAsPath => saveJson(docId, raw, saveAsPath),
@@ -144,7 +150,7 @@ export function JsonViewer({ ref, docId, name, raw, editable, initialQuery, onCh
   const noun = Array.isArray(value) ? "item" : isRecord(value) ? "key" : "node";
   return <section className="json-viewer mode-stage is-locked-stage" aria-label="JSON editor"
     onKeyDown={e => {
-      if (e.key === "Escape") setMenu(false);
+      if (e.key === "Escape") { setMenu(false); setMoreOpen(false); }
       if (editable && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" &&
         (e.target === text.current || !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement))) {
         e.preventDefault();
@@ -170,28 +176,169 @@ export function JsonViewer({ ref, docId, name, raw, editable, initialQuery, onCh
           if (index < 0) setError("No text matches.");
           else jump(index, query.length);
         }} />
-      {mode !== "Raw" && <>
-        <select className="mac-select" aria-label="Key sort" value={order} onChange={e => setOrder(e.target.value as typeof order)}>
-          <option value="original">Original</option><option value="asc">A-Z</option><option value="desc">Z-A</option>
-        </select>
-        <button disabled={!valid} onClick={() => setExpansion({ depth: Infinity })}>Expand all</button>
-        <button disabled={!valid} onClick={() => { setQuery(""); setExpansion({ depth: 0 }); }}>Collapse all</button>
-      </>}
-      {editable && <>
-        <button disabled={!valid} onClick={() => commit(layoutJson(raw, true))}>Format</button>
-        <button disabled={!valid} onClick={() => commit(layoutJson(raw, false))}>Minify</button>
-        <button aria-label="Undo" title="Undo" disabled={!undo.current.length} onClick={() => travel(true)}><UndoIcon /></button>
-        <button aria-label="Redo" title="Redo" disabled={!redo.current.length} onClick={() => travel(false)}><RedoIcon /></button>
-      </>}
-      <button aria-pressed={schema} onClick={() => setSchema(!schema)}>Schema</button>
-      <div className="json-convert" ref={menuRoot}>
-        <button aria-expanded={menu} disabled={busy} onClick={() => setMenu(!menu)}>Convert</button>
-        {menu && <div className="json-menu">
-          {["Export CSV", "Export XLSX", "Export YAML", "Import YAML", "Import CSV / XLSX"].map(action =>
-            <button key={action} disabled={action.startsWith("Import") ? !editable : !valid}
-              title={action.startsWith("Import") ? "Replace the draft with the selected file. XLSX uses the first sheet." : action}
-              onClick={() => void convert(action)}>{action}</button>)}
-        </div>}
+      <div className="viewer-more-wrap" ref={menuRoot}>
+        <button
+          type="button"
+          className={`mac-btn pill-tool ${moreOpen || menu ? "active" : ""}`}
+          aria-haspopup="menu"
+          aria-expanded={moreOpen}
+          aria-label="More JSON actions"
+          title="More JSON actions"
+          onClick={() => {
+            setMenu(false);
+            setMoreOpen((v) => !v);
+          }}
+        >
+          <MoreHorizontalIcon />
+        </button>
+        {moreOpen && (
+          <div className="viewer-more-menu" role="menu" aria-label="JSON actions">
+            {mode !== "Raw" && (
+              <>
+                <div className="viewer-more-menu-label">Sort keys</div>
+                <div className="popover-item">
+                  <select
+                    className="mac-select"
+                    aria-label="Key sort"
+                    value={order}
+                    onChange={(e) => setOrder(e.target.value as typeof order)}
+                    style={{ width: "100%" }}
+                  >
+                    <option value="original">Original order</option>
+                    <option value="asc">A-Z</option>
+                    <option value="desc">Z-A</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={!valid}
+                  onClick={() => {
+                    setExpansion({ depth: Infinity });
+                    setMoreOpen(false);
+                  }}
+                >
+                  <span>Expand all</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={!valid}
+                  onClick={() => {
+                    setQuery("");
+                    setExpansion({ depth: 0 });
+                    setMoreOpen(false);
+                  }}
+                >
+                  <span>Collapse all</span>
+                </button>
+                <div className="popover-sep" role="separator" />
+              </>
+            )}
+            {editable && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={!valid}
+                  onClick={() => {
+                    commit(layoutJson(raw, true));
+                    setMoreOpen(false);
+                  }}
+                >
+                  <span>Format JSON</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={!valid}
+                  onClick={() => {
+                    commit(layoutJson(raw, false));
+                    setMoreOpen(false);
+                  }}
+                >
+                  <span>Minify JSON</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={!undo.current.length}
+                  onClick={() => {
+                    travel(true);
+                    setMoreOpen(false);
+                  }}
+                >
+                  <UndoIcon />
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={!redo.current.length}
+                  onClick={() => {
+                    travel(false);
+                    setMoreOpen(false);
+                  }}
+                >
+                  <RedoIcon />
+                  <span>Redo</span>
+                </button>
+                <div className="popover-sep" role="separator" />
+              </>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              className={`popover-item ${schema ? "is-active" : ""}`}
+              onClick={() => {
+                setSchema(!schema);
+                setMoreOpen(false);
+              }}
+            >
+              <span>{schema ? "Hide Schema" : "Show Schema"}</span>
+            </button>
+            <div className="popover-sep" role="separator" />
+            <div className="viewer-more-menu-label">Convert</div>
+            {["Export CSV", "Export XLSX", "Export YAML", "Import YAML", "Import CSV / XLSX"].map((action) => (
+              <button
+                key={action}
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                disabled={busy || (action.startsWith("Import") ? !editable : !valid)}
+                title={action.startsWith("Import") ? "Replace the draft with the selected file. XLSX uses the first sheet." : action}
+                onClick={() => {
+                  setMoreOpen(false);
+                  void convert(action);
+                }}
+              >
+                <span>{action}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {menu && (
+          <div className="viewer-more-menu" role="menu" aria-label="Convert JSON">
+            {["Export CSV", "Export XLSX", "Export YAML", "Import YAML", "Import CSV / XLSX"].map((action) => (
+              <button
+                key={action}
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                disabled={action.startsWith("Import") ? !editable : !valid}
+                onClick={() => void convert(action)}
+              >
+                <span>{action}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
     {error && <button className="json-message is-error" onClick={() => setError("")}>{error}</button>}

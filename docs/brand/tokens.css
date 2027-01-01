@@ -17,8 +17,9 @@
   --folio-radius-card: 20px;
   --folio-radius-pill: 999px;
 
-  --folio-font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-  --folio-font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --folio-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --folio-font-brand: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  --folio-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @media (prefers-color-scheme: dark) {

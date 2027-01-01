@@ -39,6 +39,7 @@ export interface UserThemeSettings {
   autosaveEnabled: boolean;
   compactToolbar: boolean;
   readingGuides: boolean;
+  experimentalFeatures: boolean;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -54,8 +55,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     toolbarBg: "#ffffff",
     accent: "#3760f9",
     fontBody:
-      '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif',
-    fontMono: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+      '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+    fontMono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
   },
   {
     id: "swiss-grid",
@@ -97,8 +98,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     toolbarBg: "#1c1b22",
     accent: "#3760f9",
     fontBody:
-      '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-    fontMono: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+      '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+    fontMono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
   },
   {
     id: "terminal-mono",
@@ -126,7 +127,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     toolbarBg: "#fdfdfd",
     accent: "#3760f9",
     fontBody:
-      '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", system-ui, sans-serif',
+      '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
     fontMono: "ui-monospace, SFMono-Regular, Menlo, monospace",
   },
 ];
@@ -145,6 +146,7 @@ export const DEFAULT_THEME_SETTINGS: UserThemeSettings = {
   autosaveEnabled: true,
   compactToolbar: false,
   readingGuides: false,
+  experimentalFeatures: false,
 };
 
 const STORAGE_KEY = "folio.themeSettings.v1";
@@ -194,6 +196,8 @@ export function loadThemeSettings(): UserThemeSettings {
       autosaveEnabled: typeof parsed.autosaveEnabled === "boolean" ? parsed.autosaveEnabled : true,
       compactToolbar: typeof parsed.compactToolbar === "boolean" ? parsed.compactToolbar : false,
       readingGuides: typeof parsed.readingGuides === "boolean" ? parsed.readingGuides : false,
+      experimentalFeatures:
+        typeof parsed.experimentalFeatures === "boolean" ? parsed.experimentalFeatures : false,
     };
   } catch {
     return DEFAULT_THEME_SETTINGS;
@@ -297,6 +301,6 @@ export function applyThemeSettings(
     styleEl.id = "folio-user-css";
     document.head.appendChild(styleEl);
   }
-  styleEl.textContent = sanitizeScopedCss(settings.customCss);
+  styleEl.textContent = settings.experimentalFeatures ? sanitizeScopedCss(settings.customCss) : "";
   return effectiveMode;
 }

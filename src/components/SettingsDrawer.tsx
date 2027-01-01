@@ -293,24 +293,39 @@ export function SettingsDrawer({
                 </span>
                 <kbd className="kbd-pill">MCP</kbd>
               </button>
-              <button
-                className="drawer-link-row"
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenAi();
-                }}
-              >
-                <span className="drawer-link-left">
-                  <ChatIcon />
-                  <span>Document Chat</span>
-                </span>
-                <kbd className="kbd-pill">Cmd+Shift+J</kbd>
-              </button>
+              {settings.experimentalFeatures && (
+                <button
+                  className="drawer-link-row"
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAi();
+                  }}
+                >
+                  <span className="drawer-link-left">
+                    <ChatIcon />
+                    <span>Document Chat <span className="exp-badge">Experimental</span></span>
+                  </span>
+                  <kbd className="kbd-pill">Cmd+Shift+J</kbd>
+                </button>
+              )}
             </div>
             <p className="drawer-hint">
               Connect Claude, Cursor, Codex, VS Code, Windsurf, Zed, or ChatGPT locally via stdio MCP.
             </p>
+          </section>
+
+          <section className="drawer-section">
+            <div className="drawer-label">Experimental</div>
+            <div className="drawer-switch-list">
+              <MacSwitchRow
+                id="switch-experimental-features"
+                label="Experimental features"
+                description="Show Workspace Canvas, user-installed Plugins, Groups & Tags, Custom CSS, and In-app Chat. Stored data is always preserved when turned off."
+                checked={settings.experimentalFeatures}
+                onToggle={() => update("experimentalFeatures", !settings.experimentalFeatures)}
+              />
+            </div>
           </section>
 
           <section className="drawer-section">
@@ -347,19 +362,23 @@ export function SettingsDrawer({
             </div>
           </section>
 
-          <section className="drawer-section">
-            <div className="drawer-label">Scoped Custom CSS</div>
-            <textarea
-              className="drawer-code"
-              rows={4}
-              placeholder="p { margin-bottom: 1.1em; }&#10;h1 { letter-spacing: -0.03em; }"
-              value={settings.customCss}
-              onChange={(e) => update("customCss", e.target.value)}
-            />
-            <p className="drawer-hint">
-              Scoped inside document content. Remote URLs and @import rules are stripped.
-            </p>
-          </section>
+          {settings.experimentalFeatures && (
+            <section className="drawer-section">
+              <div className="drawer-label">
+                Scoped Custom CSS <span className="exp-badge">Experimental</span>
+              </div>
+              <textarea
+                className="drawer-code"
+                rows={4}
+                placeholder="p { margin-bottom: 1.1em; }&#10;h1 { letter-spacing: -0.03em; }"
+                value={settings.customCss}
+                onChange={(e) => update("customCss", e.target.value)}
+              />
+              <p className="drawer-hint">
+                Scoped inside document content. Remote URLs and @import rules are stripped.
+              </p>
+            </section>
+          )}
 
           <section className="drawer-section">
             <div className="drawer-label">Export &amp; Print</div>
@@ -385,15 +404,19 @@ export function SettingsDrawer({
             </div>
           </section>
 
-          <section className="drawer-section">
-            <div className="drawer-label">Extensions ({extensions.length})</div>
-            {extensions.map((ext) => (
-              <div className="ext-row" key={ext.id}>
-                <strong>{ext.name}</strong>
-                <span>{ext.description}</span>
+          {settings.experimentalFeatures && (
+            <section className="drawer-section">
+              <div className="drawer-label">
+                Extensions ({extensions.length}) <span className="exp-badge">Experimental</span>
               </div>
-            ))}
-          </section>
+              {extensions.map((ext) => (
+                <div className="ext-row" key={ext.id}>
+                  <strong>{ext.name}</strong>
+                  <span>{ext.description}</span>
+                </div>
+              ))}
+            </section>
+          )}
         </div>
       </aside>
     </>

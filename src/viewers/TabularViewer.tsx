@@ -18,6 +18,7 @@ import {
   ChevronUpIcon,
   CloseIcon,
   FilterIcon,
+  MoreHorizontalIcon,
   SearchIcon,
   SortNeutralIcon,
 } from "../components/Icons";
@@ -109,7 +110,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
     sheets,
     activeSheetIndex,
     sheetOrder,
-    onSheetOrderChange,
+    onSheetOrderChange: _onSheetOrderChange,
     onSelectSheet,
     searchQuery,
     zoomPercent,
@@ -137,11 +138,6 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
   const [draftValue, setDraftValue] = useState("");
   const [newSheetName, setNewSheetName] = useState("");
   const [addingSheet, setAddingSheet] = useState(false);
-  const [sheetDrag, setSheetDrag] = useState<{
-    fromIdx: number;
-    overIdx: number;
-    side: "before" | "after";
-  } | null>(null);
 
   const [hits, setHits] = useState<SelectedCell[]>([]);
   const [hitIndex, setHitIndex] = useState(0);
@@ -336,6 +332,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
   const allSourceAbsRows = useMemo(() => {
     const list: number[] = [];
     if (!isVirtualAddedSheet) {
+      if (!deletedSet.has(0)) list.push(0);
       for (let i = 0; i < matchedRows; i++) {
         const absRow = i + 1;
         if (!deletedSet.has(absRow)) list.push(absRow);
@@ -974,8 +971,8 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
           <input
             type="text"
             className="tabular-filter-input"
-            aria-label="Quick filter rows across all columns"
-            placeholder="Quick filter across all columns..."
+            aria-label="Filter rows across all columns"
+            placeholder="Filter rows..."
             value={quickFilter}
             onChange={(e) => setQuickFilter(e.target.value)}
           />
@@ -990,37 +987,23 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
             </button>
           )}
         </div>
-        <button
-          type="button"
-          className={`mac-btn pill-tool tabular-col-filter-toggle ${showColFilters ? "active" : ""}`}
-          aria-pressed={showColFilters}
-          onClick={() => setShowColFilters((v) => !v)}
-          title="Show per-column filter inputs"
-        >
-          <FilterIcon />
-          <span>Column Filters</span>
-          {activeColFilterEntries.length > 0 && (
-            <span className="tabular-filter-badge">{activeColFilterEntries.length}</span>
-          )}
-        </button>
-        {hasActiveFilterOrSort && (
-          <button
-            type="button"
-            className="mac-btn pill-tool"
-            onClick={() => {
-              setQuickFilter("");
-              setColFilters({});
-              setSorts([]);
-            }}
-          >
-            Clear
-          </button>
-        )}
         <span className="toolbar-spacer" />
         {loadingAllPages && <span className="status-pill">Indexing rows...</span>}
         <span className="status-pill tabular-count-pill" role="status">
-          Showing {totalVisibleRows.toLocaleString()} of {totalSourceRows.toLocaleString()} rows
+          {totalVisibleRows.toLocaleString()} rows
         </span>
+        <div className="viewer-more-wrap">
+          <button
+            type="button"
+            className={`mac-btn pill-tool ${showColFilters || activeColFilterEntries.length > 0 ? "active" : ""}`}
+            aria-haspopup="menu"
+            aria-label="More table filter actions"
+            title="Filter & sort options"
+            onClick={() => setShowColFilters((v) => !v)}
+          >
+            <MoreHorizontalIcon />
+          </button>
+        </div>
       </div>
 
       <div
@@ -1039,9 +1022,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
           >
             <div className="cell row-num">#</div>
             {Array.from({ length: displayCols }, (_, c) => {
-              const val = getCellValue(0, c) || columnIndexToLabel(c);
-              const isSel = selected?.absRow === 0 && selected?.col === c;
-              const isEdit = editingCell?.absRow === 0 && editingCell?.col === c;
+              const colLetter = columnIndexToLabel(c);
               const sortIdx = sorts.findIndex((s) => s.col === c);
               const sortState = sortIdx >= 0 ? sorts[sortIdx] : null;
               const ariaSort = sortState
@@ -1051,50 +1032,31 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
                 : "none";
               return (
                 <div
-                  className={`cell tabular-header-cell ${isSel ? "cell-selected" : ""} ${sortState ? "is-sorted" : ""}`}
+                  className={`cell tabular-header-cell ${sortState ? "is-sorted" : ""}`}
                   key={c}
                   aria-sort={ariaSort}
-                  title={`Click to sort "${val}" (Shift+Click for multi-column sort)`}
+                  title={`Column ${colLetter}: click to sort (Shift+Click for multi-column sort)`}
                   onClick={(e) => {
-                    if (isEdit || (e.target instanceof HTMLElement && e.target.tagName === "INPUT")) {
-                      return;
-                    }
-                    setSelected({ absRow: 0, col: c });
                     setSorts((prev) => cycleMultiSort(prev, c, e.shiftKey));
                   }}
-                  onDoubleClick={() => startEditing({ absRow: 0, col: c })}
                 >
-                  {isEdit ? (
-                    <input
-                      ref={inlineInputRef}
-                      className="cell-inline-input"
-                      value={draftValue}
-                      onChange={(e) => setDraftValue(e.target.value)}
-                      onBlur={() => commitCellEdit({ absRow: 0, col: c }, draftValue)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") commitCellEdit({ absRow: 0, col: c }, draftValue);
-                        if (e.key === "Escape") setEditingCell(null);
-                      }}
-                    />
-                  ) : (
-                    <span className="tabular-header-inner">
-                      <span className="tabular-header-text">{highlightMatch(val, searchQuery)}</span>
-                      <span className={`tabular-sort-indicator ${sortState ? "is-active" : ""}`} aria-hidden="true">
-                        {sortState && sorts.length > 1 && (
-                          <span className="tabular-sort-rank">{sortIdx + 1}</span>
-                        )}
-                        {sortState ? (
-                          sortState.dir === "asc" ? (
-                            <ChevronUpIcon />
-                          ) : (
-                            <ChevronDownIcon />
-                          )
+                  <span className="tabular-header-inner">
+                    <span className="tabular-header-text">{colLetter}</span>
+                    <span className={`tabular-sort-indicator ${sortState ? "is-active" : ""}`} aria-hidden="true">
+                      {sortState && sorts.length > 1 && (
+                        <span className="tabular-sort-rank">{sortIdx + 1}</span>
+                      )}
+                      {sortState ? (
+                        sortState.dir === "asc" ? (
+                          <ChevronUpIcon />
                         ) : (
-                          <SortNeutralIcon />
-                        )}
-                      </span>
+                          <ChevronDownIcon />
+                        )
+                      ) : (
+                        <SortNeutralIcon />
+                      )}
                     </span>
-                  )}
+                  </span>
                 </div>
               );
             })}
@@ -1108,7 +1070,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
                 <FilterIcon />
               </div>
               {Array.from({ length: displayCols }, (_, c) => {
-                const colLabel = getCellValue(0, c) || columnIndexToLabel(c);
+                const colLabel = columnIndexToLabel(c);
                 const val = colFilters[c] ?? "";
                 return (
                   <div className="cell tabular-col-filter-cell" key={c}>
@@ -1189,7 +1151,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
                   gridTemplateColumns: `60px repeat(${displayCols}, minmax(124px, 1fr))`,
                 }}
               >
-                <div className="cell row-num">{absRow}</div>
+                <div className="cell row-num">{absRow + 1}</div>
                 {Array.from({ length: displayCols }, (_, c) => {
                   const val = getCellValue(absRow, c);
                   const numeric = isNumericString(val);
@@ -1245,66 +1207,6 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
             );
           })}
         </div>
-      </div>
-
-      <div className="sheet-tabs" role="tablist">
-        {allSheets.map((s) => (
-          <button
-            key={s.index}
-            role="tab"
-            type="button"
-            draggable={allSheets.length > 1}
-            aria-selected={s.index === activeSheetIndex}
-            className={`${s.index === activeSheetIndex ? "mac-btn active" : "mac-btn"} sheet-tab-reorderable ${sheetDrag?.overIdx === s.index ? `drop-${sheetDrag.side}` : ""}`}
-            onClick={() => onSelectSheet(s.index)}
-            onDragStart={(e) => {
-              e.stopPropagation();
-              e.dataTransfer.setData("application/x-folio-sheet", String(s.index));
-              e.dataTransfer.effectAllowed = "move";
-              setSheetDrag({ fromIdx: s.index, overIdx: s.index, side: "after" });
-            }}
-            onDragOver={(e) => {
-              if (!sheetDrag) return;
-              e.preventDefault();
-              e.stopPropagation();
-              const rect = e.currentTarget.getBoundingClientRect();
-              const side = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-              if (sheetDrag.overIdx !== s.index || sheetDrag.side !== side) {
-                setSheetDrag({ ...sheetDrag, overIdx: s.index, side });
-              }
-            }}
-            onDrop={(e) => {
-              if (!sheetDrag) return;
-              e.preventDefault();
-              e.stopPropagation();
-              const fromIdx = sheetDrag.fromIdx;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const side = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-              setSheetDrag(null);
-              if (fromIdx === s.index) return;
-              const currentOrder = allSheets.map((item) => item.index);
-              const fromPos = currentOrder.indexOf(fromIdx);
-              const toPos = currentOrder.indexOf(s.index);
-              if (fromPos < 0 || toPos < 0) return;
-              const nextOrder = currentOrder.slice();
-              const [moved] = nextOrder.splice(fromPos, 1);
-              let insertAt = side === "before" ? toPos : toPos + 1;
-              if (fromPos < insertAt) insertAt -= 1;
-              nextOrder.splice(insertAt, 0, moved);
-              onSheetOrderChange?.(nextOrder);
-            }}
-            onDragEnd={() => setSheetDrag(null)}
-          >
-            {s.name}
-            {s.hidden ? " (hidden)" : ""}
-          </button>
-        ))}
-        <span className="toolbar-spacer" />
-        <span className="status-pill">
-          {hasFilters
-            ? `${totalVisibleRows.toLocaleString()} / ${totalSourceRows.toLocaleString()} rows`
-            : `${totalSourceRows.toLocaleString()} rows`}
-        </span>
       </div>
     </div>
   );

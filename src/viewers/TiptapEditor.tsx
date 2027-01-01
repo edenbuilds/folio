@@ -46,6 +46,7 @@ import {
   LinkIcon,
   ListBulletIcon,
   ListOrderedIcon,
+  MoreHorizontalIcon,
   QuoteIcon,
   RedoIcon,
   SquareCheckIcon,
@@ -419,8 +420,10 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
   const [draftText, setDraftText] = useState("");
   const [, setSelectionTick] = useState(0);
 
-  // Popover state inside Bubble Menu
+  // Popover state inside Bubble Menu & Toolbar overflow
   const [bubbleSubmenu, setBubbleSubmenu] = useState<"none" | "highlight" | "color" | "link" | "align">("none");
+  const [toolbarMoreOpen, setToolbarMoreOpen] = useState(false);
+  const toolbarMoreRef = useRef<HTMLDivElement>(null);
   const [linkDraft, setLinkDraft] = useState("");
 
   // Block drag handle state
@@ -1015,19 +1018,6 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
       <div className="editor-unified-bar" role="toolbar" aria-label="Editor controls">
         <div className="editor-bar-left">{leadingControl}</div>
         <div className="editor-bar-right">
-          {extraRightControl ?? (
-            !embedded && isDirty ? (
-              <button
-                type="button"
-                className={`editor-diff-toggle ${showDiff ? "is-active" : ""}`}
-                aria-pressed={showDiff}
-                onClick={() => setShowDiff((v) => !v)}
-                title="Compare current draft with saved document"
-              >
-                Diff
-              </button>
-            ) : null
-          )}
           <button
             type="button"
             className="editor-icon-btn"
@@ -1048,48 +1038,126 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
           >
             <RedoIcon />
           </button>
-          <span className="editor-bar-sep" aria-hidden="true" />
           <button
             type="button"
-            className={`editor-icon-btn ${editor?.isActive("taskList") ? "is-active" : ""}`}
-            onClick={() => editor?.chain().focus().toggleTaskList().run()}
-            aria-label="Task List"
-            title="Task List (/task)"
+            className={`editor-icon-btn ${editor?.isActive("bold") ? "is-active" : ""}`}
+            onClick={() => editor?.chain().focus().toggleBold().run()}
+            aria-label="Bold"
+            title="Bold (Cmd+B)"
           >
-            <SquareCheckIcon />
+            <BoldIcon />
           </button>
-          <button
-            type="button"
-            className={`editor-icon-btn ${editor?.isActive("table") ? "is-active" : ""}`}
-            onClick={() =>
-              editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-            }
-            aria-label="Insert Table"
-            title="Insert Table (/table)"
-          >
-            <TableIcon />
-          </button>
-          <button
-            type="button"
-            className={`editor-icon-btn ${editor?.isActive("codeBlock") ? "is-active" : ""}`}
-            onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
-            aria-label="Code Block"
-            title="Code Block (/code)"
-          >
-            <CodeBlockIcon />
-          </button>
-          <button
-            type="button"
-            className="editor-icon-btn"
-            onClick={requestImageInsert}
-            aria-label="Insert Image"
-            title="Insert Image (/image)"
-          >
-            <ImageIcon />
-          </button>
-          <span className="editor-bar-meta" aria-live="polite">
-            {wordCount.toLocaleString()} {wordCount === 1 ? "word" : "words"} / {charCount.toLocaleString()} chars
-          </span>
+          <div className="viewer-more-wrap" ref={toolbarMoreRef}>
+            <button
+              type="button"
+              className={`editor-icon-btn ${toolbarMoreOpen ? "is-active" : ""}`}
+              aria-haspopup="menu"
+              aria-expanded={toolbarMoreOpen}
+              aria-label="More formatting and insert options"
+              title="More formatting & insert options (/)"
+              onClick={() => setToolbarMoreOpen((v) => !v)}
+            >
+              <MoreHorizontalIcon />
+            </button>
+            {toolbarMoreOpen && (
+              <div className="viewer-more-menu" role="menu" aria-label="Formatting and insert actions">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    editor?.chain().focus().toggleItalic().run();
+                    setToolbarMoreOpen(false);
+                  }}
+                >
+                  <ItalicIcon />
+                  <span>Italic</span>
+                  <kbd className="popover-kbd">Cmd+I</kbd>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    editor?.chain().focus().toggleBulletList().run();
+                    setToolbarMoreOpen(false);
+                  }}
+                >
+                  <ListBulletIcon />
+                  <span>Bullet List</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    editor?.chain().focus().toggleTaskList().run();
+                    setToolbarMoreOpen(false);
+                  }}
+                >
+                  <SquareCheckIcon />
+                  <span>Task List</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+                    setToolbarMoreOpen(false);
+                  }}
+                >
+                  <TableIcon />
+                  <span>Insert Table</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    editor?.chain().focus().toggleCodeBlock().run();
+                    setToolbarMoreOpen(false);
+                  }}
+                >
+                  <CodeBlockIcon />
+                  <span>Code Block</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    setToolbarMoreOpen(false);
+                    requestImageInsert();
+                  }}
+                >
+                  <ImageIcon />
+                  <span>Insert Image</span>
+                </button>
+                {!embedded && isDirty && (
+                  <>
+                    <div className="popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`popover-item ${showDiff ? "is-active" : ""}`}
+                      onClick={() => {
+                        setShowDiff((v) => !v);
+                        setToolbarMoreOpen(false);
+                      }}
+                    >
+                      <span>{showDiff ? "Hide Diff" : "View Unsaved Diff"}</span>
+                    </button>
+                  </>
+                )}
+                <div className="popover-sep" role="separator" />
+                <div className="viewer-more-menu-label">
+                  {wordCount.toLocaleString()} words / {charCount.toLocaleString()} chars
+                </div>
+              </div>
+            )}
+          </div>
+          {extraRightControl}
         </div>
       </div>
 

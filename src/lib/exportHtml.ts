@@ -102,7 +102,7 @@ export function buildPptxStandaloneHtml(title: string, slides: PptxSlide[]): str
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>
-  body { margin: 0; padding: 32px 24px; background: #f1f2f6; color: #17161b; font-family: -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", sans-serif; line-height: 1.5; }
+  body { margin: 0; padding: 32px 24px; background: #f1f2f6; color: #17161b; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; line-height: 1.5; }
   .deck { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
   .slide { background: #ffffff; border: 1px solid #e4e6ee; border-radius: 12px; padding: 28px 32px; overflow-wrap: anywhere; }
   .slide-num { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #686776; margin-bottom: 6px; }

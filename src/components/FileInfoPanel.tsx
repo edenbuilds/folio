@@ -23,6 +23,7 @@ export interface FileInfoContentProps {
   pinned: boolean;
   tags: string[];
   aiModelEnabled: boolean;
+  experimentalFeatures?: boolean;
   onTogglePin: () => void;
   onAddTag: (tag: string) => void;
   onRemoveTag: (tag: string) => void;
@@ -55,6 +56,7 @@ export function FileInfoContent({
   pinned,
   tags,
   aiModelEnabled,
+  experimentalFeatures = false,
   onTogglePin,
   onAddTag,
   onRemoveTag,
@@ -266,11 +268,11 @@ export function FileInfoContent({
         {error && <p className="chat-error" role="alert">{error}</p>}
       </section>
 
-      {filePath && (
+      {filePath && experimentalFeatures && (
         <section className="file-info-section">
           <span className="drawer-label">
             <TagIcon />
-            <span>Tags</span>
+            <span>Tags <span className="exp-badge">Experimental</span></span>
           </span>
           <div className="file-tags-list">
             {tags.map((tag) => (

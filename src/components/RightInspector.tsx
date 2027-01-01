@@ -36,7 +36,6 @@ import {
   CloseIcon,
   CommentIcon,
   InfoIcon,
-  ListTreeIcon,
   SlidersIcon,
   StickyNoteIcon,
   TrashIcon,
@@ -45,7 +44,6 @@ import {
 export type InspectorMode = "expanded" | "rail" | "hidden";
 export type InspectorTabId =
   | "info"
-  | "outline"
   | "annotations"
   | "comments"
   | "ask"
@@ -57,12 +55,11 @@ const MAX_W = 480;
 const DEFAULT_W = 320;
 const RAIL_W = 44;
 
-const TABS: Array<{ id: InspectorTabId; label: string; icon: ReactNode }> = [
+const TABS: Array<{ id: InspectorTabId; label: string; icon: ReactNode; experimental?: boolean }> = [
   { id: "info", label: "Info", icon: <InfoIcon /> },
-  { id: "outline", label: "Outline", icon: <ListTreeIcon /> },
   { id: "annotations", label: "Annotations", icon: <StickyNoteIcon /> },
   { id: "comments", label: "Comments", icon: <CommentIcon /> },
-  { id: "ask", label: "Ask", icon: <ChatIcon /> },
+  { id: "ask", label: "Ask (Experimental)", icon: <ChatIcon />, experimental: true },
   { id: "properties", label: "Properties", icon: <SlidersIcon /> },
 ];
 
@@ -102,7 +99,7 @@ export interface PersistedInspectorPrefs {
 
 export function loadInspectorPrefs(): PersistedInspectorPrefs {
   const fallback: PersistedInspectorPrefs = {
-    mode: "rail",
+    mode: "hidden",
     width: DEFAULT_W,
     activeTab: "info",
   };
@@ -197,6 +194,9 @@ export interface RightInspectorProps {
   onClearAiGroupFilter: () => void;
   onAiEnabledChange: (enabled: boolean) => void;
 
+  // Experimental features gate (in-app chat, tags)
+  experimentalFeatures?: boolean;
+
   // Editor inspector props
   editorState: EditorInspectorState | null;
   editorActions: EditorInspectorActions | null;
@@ -219,7 +219,6 @@ export function RightInspector(props: RightInspectorProps) {
 
   const [dragging, setDragging] = useState(false);
   const grabStartRef = useRef<{ x: number; startW: number } | null>(null);
-  const [outlineFilter, setOutlineFilter] = useState("");
 
   // Comments per file path
   const [comments, setComments] = useState<DocComment[]>([]);
@@ -286,7 +285,14 @@ export function RightInspector(props: RightInspectorProps) {
     return props.annotations.filter((a) => a.type === props.annotationFilter);
   }, [props.annotations, props.annotationFilter]);
 
-  const activeTabDef = TABS.find((t) => t.id === activeTab) ?? TABS[0];
+  const visibleTabs = useMemo(
+    () => TABS.filter((t) => !t.experimental || props.experimentalFeatures),
+    [props.experimentalFeatures]
+  );
+  const safeActiveTab: InspectorTabId = visibleTabs.some((t) => t.id === activeTab)
+    ? activeTab
+    : "info";
+  const activeTabDef = visibleTabs.find((t) => t.id === safeActiveTab) ?? visibleTabs[0];
   const isExpanded = mode === "expanded";
   const isRail = mode === "rail";
   const isHidden = mode === "hidden";
@@ -295,187 +301,6 @@ export function RightInspector(props: RightInspectorProps) {
   const openCommentCount = comments.filter((c) => !c.resolved).length;
   const docKind = doc?.initial.kind ?? null;
   const badge = doc ? fileBadgeFromDocKind(doc.metadata.kind, doc.metadata.fileName) : null;
-
-  const renderOutline = () => {
-    const q = outlineFilter.trim().toLowerCase();
-
-    if (!doc) {
-      return <p className="drawer-hint ri-empty-hint">Open a document to view its outline.</p>;
-    }
-
-    // Live Tiptap editor headings take priority while editing rich text.
-    if (editorState?.active && editorState.headings.length > 0) {
-      const items = editorState.headings.filter((h) =>
-        q ? h.text.toLowerCase().includes(q) : true
-      );
-      return (
-        <div className="ri-section">
-          <input
-            type="text"
-            className="ri-input"
-            placeholder="Filter headings..."
-            value={outlineFilter}
-            onChange={(e) => setOutlineFilter(e.target.value)}
-            aria-label="Filter outline"
-          />
-          {items.length === 0 ? (
-            <p className="drawer-hint">No matching headings.</p>
-          ) : (
-            <ul className="ri-outline-list">
-              {items.map((h, i) => (
-                <li key={`${h.pos}-${i}`}>
-                  <button
-                    type="button"
-                    className={`ri-outline-item level-${Math.min(4, Math.max(1, h.level))}`}
-                    onClick={() => {
-                      editorActions?.jumpToHeading(h.pos);
-                      if (overlay) onModeChange("rail");
-                    }}
-                  >
-                    <span className="ri-outline-level">H{h.level}</span>
-                    <span className="ri-outline-text">{h.text}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      );
-    }
-
-    if (docKind === "pdf") {
-      const count = props.pdfPageCount ?? 0;
-      const pages = Array.from({ length: count }, (_, idx) => idx + 1).filter((p) =>
-        q ? String(p).includes(q) : true
-      );
-      return (
-        <div className="ri-section">
-          <span className="drawer-label">Pages ({count})</span>
-          {count === 0 ? (
-            <p className="drawer-hint">Pages will appear once loaded.</p>
-          ) : (
-            <ul className="ri-outline-list">
-              {pages.map((p) => (
-                <li key={p}>
-                  <button
-                    type="button"
-                    className={`ri-outline-item ${p === props.pdfPageNum ? "is-active" : ""}`}
-                    onClick={() => {
-                      props.onJumpPdfPage(p);
-                      if (overlay) onModeChange("rail");
-                    }}
-                  >
-                    <span className="ri-outline-level">{p}</span>
-                    <span className="ri-outline-text">Page {p}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      );
-    }
-
-    if (docKind === "pptx") {
-      const titles = props.pptxTitles ?? [];
-      const items = titles
-        .map((title, idx) => ({ title: title.trim() || `Slide ${idx + 1}`, idx }))
-        .filter((item) => (q ? item.title.toLowerCase().includes(q) : true));
-      return (
-        <div className="ri-section">
-          <span className="drawer-label">Slides ({titles.length})</span>
-          {items.length === 0 ? (
-            <p className="drawer-hint">No slides found.</p>
-          ) : (
-            <ul className="ri-outline-list">
-              {items.map((item) => (
-                <li key={item.idx}>
-                  <button
-                    type="button"
-                    className={`ri-outline-item ${item.idx === props.pptxSlideIndex ? "is-active" : ""}`}
-                    onClick={() => {
-                      props.onJumpPptxSlide(item.idx + 1);
-                      if (overlay) onModeChange("rail");
-                    }}
-                  >
-                    <span className="ri-outline-level">{item.idx + 1}</span>
-                    <span className="ri-outline-text">{item.title}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      );
-    }
-
-    if (docKind === "tabular") {
-      const items = props.sheets.filter((s) =>
-        q ? s.name.toLowerCase().includes(q) : true
-      );
-      return (
-        <div className="ri-section">
-          <span className="drawer-label">Sheets ({props.sheets.length})</span>
-          <ul className="ri-outline-list">
-            {items.map((s) => (
-              <li key={s.index}>
-                <button
-                  type="button"
-                  className={`ri-outline-item ${s.index === props.activeSheetIndex ? "is-active" : ""}`}
-                  onClick={() => {
-                    props.onSelectSheet(s.index);
-                    if (overlay) onModeChange("rail");
-                  }}
-                >
-                  <span className="ri-outline-text">{s.name}</span>
-                  <span className="ri-outline-meta">{s.rowCount.toLocaleString()}r</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      );
-    }
-
-    const filtered = props.headings.filter((h) =>
-      q ? h.text.toLowerCase().includes(q) : true
-    );
-    return (
-      <div className="ri-section">
-        <input
-          type="text"
-          className="ri-input"
-          placeholder={docKind === "json" ? "Filter keys..." : "Filter outline..."}
-          value={outlineFilter}
-          onChange={(e) => setOutlineFilter(e.target.value)}
-          aria-label="Filter outline"
-        />
-        {filtered.length === 0 ? (
-          <p className="drawer-hint">
-            {docKind === "json" ? "No matching keys." : "No headings in this document."}
-          </p>
-        ) : (
-          <ul className="ri-outline-list">
-            {filtered.map((h) => (
-              <li key={h.id}>
-                <button
-                  type="button"
-                  className={`ri-outline-item level-${Math.min(4, Math.max(1, h.level))} ${props.activeHeadingId === h.id ? "is-active" : ""}`}
-                  onClick={() => {
-                    props.onJumpHeading(h.id);
-                    if (overlay) onModeChange("rail");
-                  }}
-                >
-                  {docKind !== "json" && <span className="ri-outline-level">H{h.level}</span>}
-                  <span className="ri-outline-text">{h.text}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    );
-  };
 
   const renderAnnotations = () => (
     <div className="ri-section">
@@ -999,8 +824,8 @@ export function RightInspector(props: RightInspectorProps) {
         )}
 
         <div className="ri-rail" role="tablist" aria-label="Inspector sections">
-          {TABS.map((tab) => {
-            const selected = isExpanded && activeTab === tab.id;
+          {visibleTabs.map((tab) => {
+            const selected = isExpanded && safeActiveTab === tab.id;
             const badgeCount =
               tab.id === "annotations"
                 ? props.annotations.length
@@ -1017,7 +842,7 @@ export function RightInspector(props: RightInspectorProps) {
                 title={tab.label}
                 className={`ri-rail-btn ${selected ? "is-active" : ""}`}
                 onClick={() => {
-                  if (isExpanded && activeTab === tab.id) {
+                  if (isExpanded && safeActiveTab === tab.id) {
                     onModeChange("rail");
                   } else {
                     onTabChange(tab.id);
@@ -1060,16 +885,17 @@ export function RightInspector(props: RightInspectorProps) {
               </div>
             </header>
 
-            <div className={`ri-body ${activeTab === "ask" ? "is-flush" : ""}`}>
-              {activeTab === "info" && (
+            <div className={`ri-body ${safeActiveTab === "ask" ? "is-flush" : ""}`}>
+              {safeActiveTab === "info" && (
                 <FileInfoContent
-                  active={isExpanded && activeTab === "info"}
+                  active={isExpanded && safeActiveTab === "info"}
                   doc={props.doc}
                   filePath={props.filePath}
                   pdfPageCount={props.pdfPageCount}
                   pinned={props.pinned}
                   tags={props.tags}
                   aiModelEnabled={props.aiModelEnabled}
+                  experimentalFeatures={Boolean(props.experimentalFeatures)}
                   onTogglePin={props.onTogglePin}
                   onAddTag={props.onAddTag}
                   onRemoveTag={props.onRemoveTag}
@@ -1077,13 +903,12 @@ export function RightInspector(props: RightInspectorProps) {
                   onNotify={props.onNotify}
                 />
               )}
-              {activeTab === "outline" && renderOutline()}
-              {activeTab === "annotations" && renderAnnotations()}
-              {activeTab === "comments" && renderComments()}
-              {activeTab === "ask" && (
+              {safeActiveTab === "annotations" && renderAnnotations()}
+              {safeActiveTab === "comments" && renderComments()}
+              {safeActiveTab === "ask" && props.experimentalFeatures && (
                 <Suspense fallback={<p className="drawer-hint ri-empty-hint">Loading Ask...</p>}>
                   <AiChatContent
-                    active={isExpanded && activeTab === "ask"}
+                    active={isExpanded && safeActiveTab === "ask"}
                     activeId={props.chatActiveId}
                     tabs={props.chatTabs}
                     canvasIds={props.canvasIds}
@@ -1097,7 +922,7 @@ export function RightInspector(props: RightInspectorProps) {
                   />
                 </Suspense>
               )}
-              {activeTab === "properties" && renderProperties()}
+              {safeActiveTab === "properties" && renderProperties()}
             </div>
           </div>
         )}

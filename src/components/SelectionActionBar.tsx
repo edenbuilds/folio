@@ -11,6 +11,7 @@ import {
   CropIcon,
   EditIcon,
   HighlightIcon,
+  MoreHorizontalIcon,
   PlugIcon,
 } from "./Icons";
 
@@ -37,6 +38,7 @@ interface Props {
   onCrop?: (snapshot: SelectionSnapshot) => void;
   onAskAi: (prompt: string) => void;
   onConnectAi?: () => void;
+  experimentalChatEnabled?: boolean;
   onNotify: (msg: string) => void;
 }
 
@@ -57,7 +59,7 @@ function renderSnippetPngBlob(text: string, sourceLabel: string): Promise<Blob |
   const ctx = canvas.getContext("2d");
   if (!ctx) return Promise.resolve(null);
 
-  ctx.font = `${fontSize}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.font = `${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`;
   const words = text.replace(/\s+/g, " ").trim().split(" ");
   const lines: string[] = [];
   let line = "";
@@ -92,13 +94,13 @@ function renderSnippetPngBlob(text: string, sourceLabel: string): Promise<Blob |
   ctx.fillRect(0, 0, 4, height);
 
   ctx.fillStyle = "#17161b";
-  ctx.font = `${fontSize}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.font = `${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`;
   lines.forEach((ln, i) => {
     ctx.fillText(ln, padX, padY + fontSize + i * lineHeight);
   });
 
   ctx.fillStyle = "#686776";
-  ctx.font = `600 11px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.font = `600 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`;
   ctx.fillText(sourceLabel, padX, height - 16);
 
   return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
@@ -156,10 +158,12 @@ export function SelectionActionBar({
   onCrop,
   onAskAi,
   onConnectAi,
+  experimentalChatEnabled = false,
   onNotify,
 }: Props) {
   const [snapshot, setSnapshot] = useState<SelectionSnapshot | null>(null);
   const [commentOpen, setCommentOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -175,6 +179,7 @@ export function SelectionActionBar({
   const clearSelectionState = useCallback(() => {
     setSnapshot(null);
     setCommentOpen(false);
+    setMoreOpen(false);
     setCommentDraft("");
   }, []);
 
@@ -306,7 +311,7 @@ export function SelectionActionBar({
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const estWidth = Math.min(vw - 24, commentOpen ? 420 : 540);
+  const estWidth = Math.min(vw - 24, commentOpen ? 380 : 320);
   const estHeight = commentOpen ? 90 : 40;
   const centerX = snapshot.rect.left + snapshot.rect.width / 2;
   const left = clamp(centerX - estWidth / 2, 12, Math.max(12, vw - estWidth - 12));
@@ -407,29 +412,10 @@ export function SelectionActionBar({
       onMouseDown={(e) => e.preventDefault()}
     >
       <div className="selection-action-row">
-        <button type="button" className="sel-btn" onClick={() => void handleCopy()} title="Copy plain text">
+        <button type="button" className="sel-btn" onClick={() => void handleCopy()} title="Copy plain text (Cmd+C)" aria-label="Copy">
           {copiedKey === "copy" ? <CheckIcon /> : <CopyIcon />}
           <span>Copy</span>
         </button>
-        <button type="button" className="sel-btn" onClick={() => void handleCopyMd()} title="Copy as Markdown">
-          {copiedKey === "md" ? <CheckIcon /> : <CopyIcon />}
-          <span>Copy MD</span>
-        </button>
-        {canEdit && onEdit && (
-          <button
-            type="button"
-            className="sel-btn"
-            onClick={() => {
-              onEdit();
-              clearSelectionState();
-            }}
-            title="Edit document (Cmd+E)"
-          >
-            <EditIcon />
-            <span>Edit</span>
-          </button>
-        )}
-        <span className="sel-divider" aria-hidden="true" />
         <button
           type="button"
           className="sel-btn"
@@ -440,6 +426,7 @@ export function SelectionActionBar({
             window.getSelection()?.removeAllRanges();
           }}
           title="Highlight selection"
+          aria-label="Highlight"
         >
           <HighlightIcon />
           <span>Highlight</span>
@@ -447,53 +434,125 @@ export function SelectionActionBar({
         <button
           type="button"
           className={`sel-btn ${commentOpen ? "is-active" : ""}`}
-          onClick={() => setCommentOpen((v) => !v)}
+          onClick={() => {
+            setMoreOpen(false);
+            setCommentOpen((v) => !v);
+          }}
           title="Add comment annotation"
+          aria-label="Comment"
         >
           <CommentIcon />
           <span>Comment</span>
         </button>
-        <button type="button" className="sel-btn" onClick={() => void handleScreenshot()} title="Screenshot selection as PNG">
-          <CameraIcon />
-          <span>PNG</span>
-        </button>
-        {canCrop && onCrop && (
+        <div className="viewer-more-wrap">
           <button
             type="button"
-            className="sel-btn"
+            className={`sel-btn ${moreOpen ? "is-active" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            aria-label="More selection actions"
+            title="More selection actions"
             onClick={() => {
-              onCrop(snapshot);
-              clearSelectionState();
+              setCommentOpen(false);
+              setMoreOpen((v) => !v);
             }}
-            title="Crop region"
           >
-            <CropIcon />
-            <span>Crop</span>
+            <MoreHorizontalIcon />
           </button>
-        )}
-        <span className="sel-divider" aria-hidden="true" />
-        <button type="button" className="sel-btn sel-btn-ai" onClick={handleAskAi} title="Ask Document Chat about selection">
-          <ChatIcon />
-          <span>Ask AI</span>
-        </button>
-        <button type="button" className="sel-btn" onClick={() => void handleCopyForAi()} title="Copy Markdown with file and section context for AI">
-          {copiedKey === "ai" ? <CheckIcon /> : <CopyIcon />}
-          <span>Copy for AI</span>
-        </button>
-        {onConnectAi && (
-          <button
-            type="button"
-            className="sel-btn"
-            onClick={() => {
-              onConnectAi();
-              clearSelectionState();
-            }}
-            title="Connect this file to an AI client via MCP"
-          >
-            <PlugIcon />
-            <span>Connect AI</span>
-          </button>
-        )}
+          {moreOpen && (
+            <div className="viewer-more-menu sel-more-menu" role="menu" aria-label="More selection actions">
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => {
+                  setMoreOpen(false);
+                  void handleCopyMd();
+                }}
+              >
+                {copiedKey === "md" ? <CheckIcon /> : <CopyIcon />}
+                <span>Copy as Markdown</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => {
+                  setMoreOpen(false);
+                  void handleCopyForAi();
+                }}
+              >
+                {copiedKey === "ai" ? <CheckIcon /> : <CopyIcon />}
+                <span>Copy for AI</span>
+              </button>
+              {canEdit && onEdit && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    onEdit();
+                    clearSelectionState();
+                  }}
+                >
+                  <EditIcon />
+                  <span>Edit Document</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => {
+                  setMoreOpen(false);
+                  void handleScreenshot();
+                }}
+              >
+                <CameraIcon />
+                <span>Copy Selection PNG</span>
+              </button>
+              {canCrop && onCrop && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    onCrop(snapshot);
+                    clearSelectionState();
+                  }}
+                >
+                  <CropIcon />
+                  <span>Crop Region</span>
+                </button>
+              )}
+              {experimentalChatEnabled && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={handleAskAi}
+                >
+                  <ChatIcon />
+                  <span>Ask AI (Experimental)</span>
+                </button>
+              )}
+              {onConnectAi && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    onConnectAi();
+                    clearSelectionState();
+                  }}
+                >
+                  <PlugIcon />
+                  <span>Connect to AI</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {commentOpen && (

@@ -8,6 +8,11 @@ import {
   type ChangeEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+} from "../components/Icons";
 import { CitationHighlightOverlay } from "../components/ExtendPrimitives";
 import { PinCluster } from "../components/FolioMotionKit";
 import {
@@ -181,6 +186,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const [error, setError] = useState<string | null>(null);
   const [thumbsOpen, setThumbsOpen] = useState(false);
   const [annotateOpen, setAnnotateOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [formsOpen, setFormsOpen] = useState(false);
   const [tool, setTool] = useState<PdfTool>("select");
   const [noteText, setNoteText] = useState("Note");
@@ -1103,86 +1109,157 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   return (
     <div className="pdf-shell">
       <div className="editor-toolbar">
-        <button
-          className={`mac-btn pill-tool ${thumbsOpen ? "active" : ""}`}
-          type="button"
-          onClick={() => setThumbsOpen((v) => !v)}
-        >
-          Pages
-        </button>
-        <span className="toolbar-divider" />
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          disabled={pageNum <= 1}
-          onClick={() => setPageNum((p) => p - 1)}
-        >
-          Prev
-        </button>
-        <input
-          className="pdf-page-input"
-          type="text"
-          inputMode="numeric"
-          aria-label="Page number"
-          value={pageInput}
-          onChange={(e) => setPageInput(e.target.value)}
-          onBlur={commitPageJump}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commitPageJump();
-          }}
-        />
-        <span className="pdf-status">/ {pageCount || "-"}</span>
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          disabled={pageNum >= pageCount}
-          onClick={() => setPageNum((p) => p + 1)}
-        >
-          Next
-        </button>
-        <span className="toolbar-divider" />
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          onClick={() => updateScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)))}
-        >
-          -
-        </button>
-        <span className="pdf-status">{Math.round(scale * 100)}%</span>
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          onClick={() => updateScale((s) => Math.min(3, +(s + 0.25).toFixed(2)))}
-        >
-          +
-        </button>
-        <button className="mac-btn pill-tool" type="button" onClick={() => updateScale(1)}>
-          100%
-        </button>
-        <button className="mac-btn pill-tool" type="button" onClick={() => void fitWidth()}>
-          Fit Width
-        </button>
-        <span className="toolbar-spacer" />
-        <button
-          className={`mac-btn pill-tool ${annotateOpen ? "active" : ""}`}
-          type="button"
-          onClick={() => setAnnotateOpen((v) => !v)}
-          title="Toggle PDF annotation bar"
-        >
-          Annotate{annotations.length > 0 ? ` (${annotations.length})` : ""}
-        </button>
-        {onOpenESign && (
+        <div className="toolbar-compact-group" role="group" aria-label="Page navigation">
           <button
             className="mac-btn pill-tool"
             type="button"
-            onClick={onOpenESign}
-            title="Fill & Sign PDF with SHA-256 audit trail"
+            disabled={pageNum <= 1}
+            onClick={() => setPageNum((p) => p - 1)}
+            aria-label="Previous page"
+            title="Previous page (Left arrow)"
           >
-            Fill &amp; Sign
+            <ChevronLeftIcon />
           </button>
-        )}
+          <input
+            className="pdf-page-input"
+            type="text"
+            inputMode="numeric"
+            aria-label="Page number"
+            value={pageInput}
+            onChange={(e) => setPageInput(e.target.value)}
+            onBlur={commitPageJump}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitPageJump();
+            }}
+          />
+          <span className="pdf-status">/ {pageCount || "-"}</span>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={pageNum >= pageCount}
+            onClick={() => setPageNum((p) => p + 1)}
+            aria-label="Next page"
+            title="Next page (Right arrow)"
+          >
+            <ChevronRightIcon />
+          </button>
+        </div>
+
+        <span className="toolbar-spacer" />
+
+        <div className="toolbar-compact-group" role="group" aria-label="Zoom controls">
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            onClick={() => updateScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)))}
+            aria-label="Zoom out"
+            title="Zoom out (Cmd+-)"
+          >
+            -
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            onClick={() => void fitWidth()}
+            aria-label={`Zoom ${Math.round(scale * 100)}%, click to fit width`}
+            title="Fit width"
+          >
+            {Math.round(scale * 100)}%
+          </button>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            onClick={() => updateScale((s) => Math.min(3, +(s + 0.25).toFixed(2)))}
+            aria-label="Zoom in"
+            title="Zoom in (Cmd+=)"
+          >
+            +
+          </button>
+        </div>
+
         {busy && <span className="status-pill">Updating...</span>}
         {dirty && <span className="status-pill">Edited</span>}
+
+        <div className="viewer-more-wrap">
+          <button
+            className={`mac-btn pill-tool ${moreOpen ? "active" : ""}`}
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            aria-label="More PDF actions"
+            title="More PDF actions (Pages, Annotate, Rotate, Sign)"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <MoreHorizontalIcon />
+          </button>
+          {moreOpen && (
+            <div className="viewer-more-menu" role="menu" aria-label="PDF actions">
+              <button
+                type="button"
+                role="menuitem"
+                className={`popover-item ${thumbsOpen ? "is-active" : ""}`}
+                onClick={() => { setThumbsOpen((v) => !v); setMoreOpen(false); }}
+              >
+                <span>{thumbsOpen ? "Hide Page Thumbnails" : "Show Page Thumbnails"}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => { updateScale(1); setMoreOpen(false); }}
+              >
+                <span>Actual Size (100%)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => { void fitWidth(); setMoreOpen(false); }}
+              >
+                <span>Fit Width</span>
+              </button>
+              <div className="popover-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className={`popover-item ${annotateOpen ? "is-active" : ""}`}
+                onClick={() => { setAnnotateOpen((v) => !v); setMoreOpen(false); }}
+              >
+                <span>{annotateOpen ? "Hide Annotations Bar" : "Annotations"}</span>
+                {annotations.length > 0 && <span className="popover-kbd">{annotations.length}</span>}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                disabled={busy}
+                onClick={() => { setMoreOpen(false); void rotateCurrentPage(90); }}
+              >
+                <span>Rotate Page 90 deg</span>
+              </button>
+              {onOpenESign && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => { setMoreOpen(false); onOpenESign(); }}
+                >
+                  <span>Fill &amp; Sign PDF...</span>
+                </button>
+              )}
+              {formFields.length > 0 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`popover-item ${formsOpen ? "is-active" : ""}`}
+                  onClick={() => { setFormsOpen((v) => !v); setMoreOpen(false); }}
+                >
+                  <span>Form Fields ({formFields.length})</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {isAnnotateActive && (

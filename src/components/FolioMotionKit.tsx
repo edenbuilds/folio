@@ -318,7 +318,7 @@ export interface PinClusterProps {
   compact?: boolean;
 }
 
-const DEFAULT_PIN_COLORS = ["#3760F9", "#D2FC59", "#17161B", "#DAD9FB"];
+const DEFAULT_PIN_COLORS = ["#3760F9", "#52515E", "#17161B", "#DAD9FB"];
 
 export function PinCluster({
   items,
@@ -344,11 +344,22 @@ export function PinCluster({
     return () => document.removeEventListener("mousedown", onDocDown);
   }, [pinnedOpen]);
 
-  if (items.length === 0) return null;
+  const dedupedItems = useMemo(() => {
+    const seen = new Set<string>();
+    const out: PinClusterItem[] = [];
+    for (const item of items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    return out;
+  }, [items]);
+
+  if (dedupedItems.length === 0) return null;
 
   const isOpen = expanded || pinnedOpen;
-  const shown = items.slice(0, maxVisible);
-  const extra = items.length - shown.length;
+  const shown = dedupedItems.slice(0, maxVisible);
+  const extra = dedupedItems.length - shown.length;
 
   return (
     <div
@@ -367,7 +378,7 @@ export function PinCluster({
         type="button"
         className="fm-pin-trigger"
         aria-expanded={isOpen}
-        aria-label={`${label}: ${items.length} item${items.length === 1 ? "" : "s"}`}
+        aria-label={`${label}: ${dedupedItems.length} item${dedupedItems.length === 1 ? "" : "s"}`}
         onClick={(e) => {
           e.stopPropagation();
           setPinnedOpen((v) => !v);
@@ -396,12 +407,12 @@ export function PinCluster({
           {extra > 0 && <span className="fm-pin-dot is-more">+{extra}</span>}
         </span>
         <span className="fm-pin-count">
-          {label} <strong className="tabular-nums">{items.length}</strong>
+          {label} <strong className="tabular-nums">{dedupedItems.length}</strong>
         </span>
       </button>
 
       <div className="fm-pin-tray" role="menu" aria-label={label}>
-        {items.slice(0, 8).map((item, idx) => {
+        {dedupedItems.slice(0, 8).map((item, idx) => {
           const bg = item.color ?? DEFAULT_PIN_COLORS[idx % DEFAULT_PIN_COLORS.length];
           return (
             <button

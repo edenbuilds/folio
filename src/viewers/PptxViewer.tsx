@@ -7,6 +7,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+} from "../components/Icons";
 import { formatError } from "../lib/format";
 import { savePptx } from "../lib/ipc";
 import type {
@@ -215,7 +220,7 @@ function renderSlideContent(model: SlideModel, isThumb: boolean, query: string) 
   );
 }
 
-const BG_SWATCHES = ["#FFFFFF", "#F1F2F6", "#DAD9FB", "#D2FC59", "#17161B", "#3760F9"];
+const BG_SWATCHES = ["#FFFFFF", "#F1F2F6", "#DAD9FB", "#17161B", "#3760F9"];
 
 interface Props {
   docId: string;
@@ -249,8 +254,9 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
   const stage = useRef<HTMLDivElement>(null);
   const [presenting, setPresenting] = useState(false);
   const [fit, setFit] = useState(1);
-  const [notesOpen, setNotesOpen] = useState(true);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [thumbsOpen, setThumbsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [activeHitIdx, setActiveHitIdx] = useState(0);
   const [undoStack, setUndoStack] = useState<SlideModel[][]>([]);
@@ -575,115 +581,124 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
         </dialog>
       )}
       <div className="editor-toolbar">
-        <button
-          className={`mac-btn pill-tool ${thumbsOpen ? "active" : ""}`}
-          type="button"
-          onClick={() => setThumbsOpen((v) => !v)}
-        >
-          Slides
-        </button>
-        <span className="toolbar-divider" />
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          disabled={activeIdx <= 0}
-          onClick={() => setActiveIdx((i) => i - 1)}
-        >
-          Prev
-        </button>
-        <span className="pdf-status">
-          {activeIdx + 1} / {slides.length}
-        </span>
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          disabled={activeIdx >= slides.length - 1}
-          onClick={() => setActiveIdx((i) => i + 1)}
-        >
-          Next
-        </button>
-        <span className="toolbar-divider" />
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}
-        >
-          -
-        </button>
-        <span className="pdf-status">{Math.round(zoom * 100)}%</span>
-        <button
-          className="mac-btn pill-tool"
-          type="button"
-          onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}
-        >
-          +
-        </button>
-        <button className="mac-btn pill-tool" type="button" onClick={() => setZoom(1)}>
-          100%
-        </button>
-        {editMode && (
-          <>
-            <span className="toolbar-divider" />
-            <button className="mac-btn pill-tool" type="button" onClick={addSlide}>
-              + Slide
-            </button>
-            <button
-              className="mac-btn pill-tool"
-              type="button"
-              disabled={slides.length <= 1}
-              onClick={deleteSlide}
-            >
-              Delete
-            </button>
-            <button
-              className="mac-btn pill-tool"
-              type="button"
-              disabled={activeIdx <= 0}
-              onClick={() => moveSlide(-1)}
-            >
-              Move Up
-            </button>
-            <button
-              className="mac-btn pill-tool"
-              type="button"
-              disabled={activeIdx >= slides.length - 1}
-              onClick={() => moveSlide(1)}
-            >
-              Move Down
-            </button>
-            <span className="toolbar-divider" />
-            <button
-              className="mac-btn pill-tool"
-              type="button"
-              disabled={undoStack.length === 0}
-              onClick={handleUndo}
-            >
-              Undo
-            </button>
-            <button
-              className="mac-btn pill-tool"
-              type="button"
-              disabled={redoStack.length === 0}
-              onClick={handleRedo}
-            >
-              Redo
-            </button>
-          </>
-        )}
+        <div className="toolbar-compact-group" role="group" aria-label="Slide navigation">
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={activeIdx <= 0}
+            onClick={() => setActiveIdx((i) => i - 1)}
+            aria-label="Previous slide"
+            title="Previous slide"
+          >
+            <ChevronLeftIcon />
+          </button>
+          <span className="pdf-status">
+            {activeIdx + 1} / {slides.length}
+          </span>
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            disabled={activeIdx >= slides.length - 1}
+            onClick={() => setActiveIdx((i) => i + 1)}
+            aria-label="Next slide"
+            title="Next slide"
+          >
+            <ChevronRightIcon />
+          </button>
+        </div>
+
         <span className="toolbar-spacer" />
         {saving && <span className="status-pill">Saving...</span>}
-        <button className="mac-btn primary pill-tool" type="button"
-          title="Present (Cmd+Shift+Enter or F5)" aria-keyshortcuts="Meta+Shift+Enter F5"
-          onClick={() => setPresenting(true)}>
+        <button
+          className="mac-btn primary pill-tool"
+          type="button"
+          title="Present (Cmd+Shift+Enter or F5)"
+          aria-keyshortcuts="Meta+Shift+Enter F5"
+          onClick={() => setPresenting(true)}
+        >
           Present
         </button>
-        <button
-          className={`mac-btn pill-tool ${notesOpen ? "active" : ""}`}
-          type="button"
-          onClick={() => setNotesOpen((v) => !v)}
-        >
-          Notes
-        </button>
+        <div className="viewer-more-wrap">
+          <button
+            className={`mac-btn pill-tool ${moreOpen ? "active" : ""}`}
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            aria-label="More slide actions"
+            title="More slide actions"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <MoreHorizontalIcon />
+          </button>
+          {moreOpen && (
+            <div className="viewer-more-menu" role="menu" aria-label="Slide actions">
+              <button
+                type="button"
+                role="menuitem"
+                className={`popover-item ${thumbsOpen ? "is-active" : ""}`}
+                onClick={() => { setThumbsOpen((v) => !v); setMoreOpen(false); }}
+              >
+                <span>{thumbsOpen ? "Hide Slide Strip" : "Show Slide Strip"}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`popover-item ${notesOpen ? "is-active" : ""}`}
+                onClick={() => { setNotesOpen((v) => !v); setMoreOpen(false); }}
+              >
+                <span>{notesOpen ? "Hide Speaker Notes" : "Show Speaker Notes"}</span>
+              </button>
+              <div className="popover-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => { setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2))); }}
+              >
+                <span>Zoom Out ({Math.round(zoom * 100)}%)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => { setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2))); }}
+              >
+                <span>Zoom In ({Math.round(zoom * 100)}%)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item"
+                onClick={() => { setZoom(1); setMoreOpen(false); }}
+              >
+                <span>Reset Zoom (100%)</span>
+              </button>
+              {editMode && (
+                <>
+                  <div className="popover-sep" role="separator" />
+                  <button type="button" role="menuitem" className="popover-item" onClick={() => { addSlide(); setMoreOpen(false); }}>
+                    <span>Add Slide</span>
+                  </button>
+                  <button type="button" role="menuitem" className="popover-item" disabled={slides.length <= 1} onClick={() => { deleteSlide(); setMoreOpen(false); }}>
+                    <span>Delete Slide</span>
+                  </button>
+                  <button type="button" role="menuitem" className="popover-item" disabled={activeIdx <= 0} onClick={() => { moveSlide(-1); setMoreOpen(false); }}>
+                    <span>Move Slide Up</span>
+                  </button>
+                  <button type="button" role="menuitem" className="popover-item" disabled={activeIdx >= slides.length - 1} onClick={() => { moveSlide(1); setMoreOpen(false); }}>
+                    <span>Move Slide Down</span>
+                  </button>
+                  <button type="button" role="menuitem" className="popover-item" disabled={undoStack.length === 0} onClick={() => { handleUndo(); setMoreOpen(false); }}>
+                    <span>Undo</span>
+                  </button>
+                  <button type="button" role="menuitem" className="popover-item" disabled={redoStack.length === 0} onClick={() => { handleRedo(); setMoreOpen(false); }}>
+                    <span>Redo</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {error && <div className="viewer-inline-error">{error}</div>}
