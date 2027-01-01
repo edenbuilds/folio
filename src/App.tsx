@@ -97,6 +97,7 @@ import {
   SignatureIcon,
   SplitViewIcon,
   ThemeModeIcon,
+  TOOLBAR_ICON_SIZE,
   ToolsIcon,
   TrashIcon,
   ZoomInIcon,
@@ -138,6 +139,17 @@ import {
   writeBinaryFile,
 } from "./lib/ipc";
 import { reorderTabs, shortcutAction, TAB_DRAG_MIME } from "./lib/navigation";
+import { performScopedSelectAll } from "./lib/selectAll";
+import {
+  DEFAULT_RESPONSIVE_STATE,
+  loadResponsiveMap,
+  saveResponsiveMap,
+  tabResponsiveStorageKey,
+  toggleResponsiveOrientation,
+  type ResponsivePreset,
+  type ResponsivePreviewState,
+} from "./lib/responsivePreview";
+import { ResponsivePreviewControl } from "./components/ResponsivePreviewMenu";
 import {
   addFileTag,
   addFileToGroup,
@@ -229,6 +241,11 @@ const GlobalSearchModal = lazy(() =>
 );
 const AboutModal = lazy(() =>
   import("./components/AboutModal").then((m) => ({ default: m.AboutModal }))
+);
+const ResponsivePreviewFrame = lazy(() =>
+  import("./components/ResponsivePreviewFrame").then((m) => ({
+    default: m.ResponsivePreviewFrame,
+  }))
 );
 
 function ViewerFallback({ label = "Loading..." }: { label?: string }) {
@@ -705,6 +722,29 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [inspectorPrefs, setInspectorPrefs] = useState(() => loadInspectorPrefs());
+  const [responsiveMap, setResponsiveMap] = useState<Record<string, ResponsivePreviewState>>(() =>
+    loadResponsiveMap()
+  );
+  const updateResponsiveForTab = useCallback(
+    (tabId: string, path: string | null, updater: (prev: ResponsivePreviewState) => ResponsivePreviewState) => {
+      const key = tabResponsiveStorageKey(tabId, path);
+      setResponsiveMap((prev) => {
+        const cur = prev[key] ?? DEFAULT_RESPONSIVE_STATE;
+        const nextState = updater(cur);
+        if (
+          nextState.preset === cur.preset &&
+          nextState.orientation === cur.orientation &&
+          nextState.customWidth === cur.customWidth
+        ) {
+          return prev;
+        }
+        const nextMap = { ...prev, [key]: nextState };
+        saveResponsiveMap(nextMap);
+        return nextMap;
+      });
+    },
+    []
+  );
   const [inspectorOverlay, setInspectorOverlay] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 960px)").matches : false
   );
@@ -2205,6 +2245,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         else navigateMatch(action === "find-previous");
         break;
       case "toggle-edit": toggleEdit(); break;
+      case "select-all": performScopedSelectAll(document); break;
       case "toggle-sidebar":
         if (focusModeRef.current) {
           setFocusMode(false);
@@ -2216,6 +2257,23 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       case "toggle-inspector":
         toggleInspectorPanel();
         break;
+      case "preview-fit":
+      case "preview-desktop":
+      case "preview-tablet":
+      case "preview-phone":
+      case "preview-custom": {
+        const activeTab = list.find((t) => t.id === id);
+        if (!activeTab) break;
+        const preset = action.slice("preview-".length) as ResponsivePreset;
+        updateResponsiveForTab(activeTab.id, activeTab.path, (prev) => ({ ...prev, preset }));
+        break;
+      }
+      case "preview-rotate": {
+        const activeTab = list.find((t) => t.id === id);
+        if (!activeTab) break;
+        updateResponsiveForTab(activeTab.id, activeTab.path, toggleResponsiveOrientation);
+        break;
+      }
       case "zoom-in": handleZoom("in"); break;
       case "zoom-out": handleZoom("out"); break;
       case "actual-size": handleZoom("reset"); break;
@@ -4751,7 +4809,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 aria-label="Toggle Sidebar"
                 title="Toggle Sidebar (Cmd+Ctrl+S or Cmd+B)"
               >
-                <SidebarIcon size={16} />
+                <SidebarIcon size={TOOLBAR_ICON_SIZE} />
               </button>
             </div>
 
@@ -4813,7 +4871,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 aria-label="Find in document"
                 title="Find (Cmd+F)"
               >
-                <SearchIcon size={15} />
+                <SearchIcon size={TOOLBAR_ICON_SIZE} />
               </button>
               <button
                 className={`toolbar-icon-btn ${exportModalOpen ? "is-active" : ""}`}
@@ -4823,7 +4881,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 aria-label="Share or export document"
                 title="Share / Export (Cmd+Shift+E)"
               >
-                <ExportIcon size={15} />
+                <ExportIcon size={TOOLBAR_ICON_SIZE} />
               </button>
               <button
                 className={`toolbar-icon-btn ${effectiveActiveTab.editMode ? "is-active" : ""}`}
@@ -4834,7 +4892,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 aria-pressed={effectiveActiveTab.editMode}
                 title={effectiveActiveTab.editMode ? "Done Editing (Cmd+E)" : "Edit Document (Cmd+E)"}
               >
-                {effectiveActiveTab.editMode ? <CheckIcon size={15} /> : <EditIcon size={15} />}
+                {effectiveActiveTab.editMode ? (
+                  <CheckIcon size={TOOLBAR_ICON_SIZE} />
+                ) : (
+                  <EditIcon size={TOOLBAR_ICON_SIZE} />
+                )}
               </button>
               <button
                 className={`toolbar-icon-btn ${inspectorMode === "expanded" ? "is-active" : ""}`}
@@ -4844,7 +4906,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 aria-pressed={inspectorMode === "expanded"}
                 title="Toggle Inspector (Cmd+Option+0)"
               >
-                <InspectorRightIcon size={16} />
+                <InspectorRightIcon size={TOOLBAR_ICON_SIZE} />
               </button>
               <div ref={moreMenuRef} className="toolbar-more-wrap">
                 <button
@@ -4856,7 +4918,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   title="More Actions"
                   onClick={() => setMoreMenuOpen((v) => !v)}
                 >
-                  <MoreHorizontalIcon size={15} />
+                  <MoreHorizontalIcon size={TOOLBAR_ICON_SIZE} />
                 </button>
                 {moreMenuOpen && (
                   <div className="toolbar-more-menu" role="menu" aria-label="More workspace actions">
@@ -4903,6 +4965,28 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       <span>Focus Mode</span>
                       <kbd className="popover-kbd">Cmd+Opt+F</kbd>
                     </button>
+                    <div className="popover-sep" role="separator" />
+                    <ResponsivePreviewControl
+                      state={
+                        responsiveMap[
+                          tabResponsiveStorageKey(effectiveActiveTab.id, effectiveActiveTab.path)
+                        ] ?? DEFAULT_RESPONSIVE_STATE
+                      }
+                      onSelectPreset={(preset) =>
+                        updateResponsiveForTab(
+                          effectiveActiveTab.id,
+                          effectiveActiveTab.path,
+                          (prev) => ({ ...prev, preset })
+                        )
+                      }
+                      onRotate={() =>
+                        updateResponsiveForTab(
+                          effectiveActiveTab.id,
+                          effectiveActiveTab.path,
+                          toggleResponsiveOrientation
+                        )
+                      }
+                    />
                     <div className="popover-sep" role="separator" />
                     <button
                       type="button"
@@ -5859,7 +5943,13 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </section>
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "json" && (
+                {!tab.loading && !tab.error && doc && (() => {
+                  const tabResp =
+                    responsiveMap[tabResponsiveStorageKey(tab.id, tab.path)] ??
+                    DEFAULT_RESPONSIVE_STATE;
+                  const viewerNode = (
+                    <>
+                {doc.initial.kind === "json" && (
                   <Suspense fallback={<ViewerFallback label="Loading JSON viewer..." />}>
                     <JsonViewer key={doc.metadata.docId} docId={doc.metadata.docId} name={doc.metadata.fileName}
                       ref={handle => { jsonRefs.current[tab.id] = handle; }}
@@ -5878,7 +5968,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </Suspense>
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "markdown" && (
+                {doc.initial.kind === "markdown" && (
                   <div className={`mode-stage ${tab.editMode ? "is-locked-stage" : ""}`} key={`md-${tab.editMode ? "edit" : "read"}`}>
                     {tab.editMode ? (
                       <Suspense fallback={<ViewerFallback label="Loading Markdown editor..." />}>
@@ -5942,7 +6032,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </div>
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "docx" && (
+                {doc.initial.kind === "docx" && (
                   <div className={`mode-stage ${tab.editMode ? "is-locked-stage" : ""}`} key={`docx-${tab.editMode ? "edit" : "read"}`}>
                     {tab.editMode ? (
                       <Suspense
@@ -6004,7 +6094,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </div>
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "tabular" && (
+                {doc.initial.kind === "tabular" && (
                   (doc.metadata.kind === "csv" || doc.metadata.kind === "tsv") &&
                   doc.metadata.sizeBytes === 0 &&
                   !tab.editMode ? (
@@ -6057,7 +6147,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   )
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "pdf" && (
+                {doc.initial.kind === "pdf" && (
                   <Suspense fallback={<ViewerFallback label="Loading PDF viewer..." />}>
                     <PdfViewer
                       ref={(instance) => {
@@ -6081,7 +6171,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </Suspense>
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "pptx" && (
+                {doc.initial.kind === "pptx" && (
                   <Suspense fallback={<ViewerFallback label="Loading presentation..." />}>
                     <PptxViewer
                       ref={(instance) => {
@@ -6100,7 +6190,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </Suspense>
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "image" && (
+                {doc.initial.kind === "image" && (
                   <Suspense fallback={<ViewerFallback label="Loading image viewer..." />}>
                     <ImageViewer
                       ref={(instance) => {
@@ -6121,7 +6211,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </Suspense>
                 )}
 
-                {!tab.loading && !tab.error && doc?.initial.kind === "zip" && (
+                {doc.initial.kind === "zip" && (
                   <Suspense fallback={<ViewerFallback label="Loading archive..." />}>
                     <ZipViewer
                       archive={doc.initial.archive}
@@ -6131,6 +6221,35 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     />
                   </Suspense>
                 )}
+                    </>
+                  );
+                  if (tabResp.preset === "fit") return viewerNode;
+                  return (
+                    <Suspense fallback={viewerNode}>
+                      <ResponsivePreviewFrame
+                        state={tabResp}
+                        onCustomWidthChange={(width) =>
+                          updateResponsiveForTab(tab.id, tab.path, (prev) => ({
+                            ...prev,
+                            preset: "custom",
+                            customWidth: width,
+                          }))
+                        }
+                        onRotate={() =>
+                          updateResponsiveForTab(tab.id, tab.path, toggleResponsiveOrientation)
+                        }
+                        onResetFit={() =>
+                          updateResponsiveForTab(tab.id, tab.path, (prev) => ({
+                            ...prev,
+                            preset: "fit",
+                          }))
+                        }
+                      >
+                        {viewerNode}
+                      </ResponsivePreviewFrame>
+                    </Suspense>
+                  );
+                })()}
               </div>
             );
           })}

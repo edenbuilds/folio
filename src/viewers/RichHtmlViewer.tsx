@@ -1,4 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { ChevronDownIcon, ChevronUpIcon, SortNeutralIcon } from "../components/Icons";
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
 import css from "highlight.js/lib/languages/css";
@@ -161,6 +163,7 @@ function enhanceSortableTables(root: HTMLElement): () => void {
     let sortCol: number | null = null;
     let sortDir: "asc" | "desc" | null = null;
 
+    const indicatorRoots = new Map<HTMLElement, Root>();
     const setIndicator = (th: HTMLTableCellElement, dir: "asc" | "desc" | null) => {
       th.setAttribute(
         "aria-sort",
@@ -170,12 +173,20 @@ function enhanceSortableTables(root: HTMLElement): () => void {
       const indicator = th.querySelector<HTMLElement>(".table-sort-indicator");
       if (!indicator) return;
       indicator.dataset.dir = dir ?? "none";
-      indicator.innerHTML =
-        dir === "asc"
-          ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>'
-          : dir === "desc"
-            ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>'
-            : '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 9 4-4 4 4"/><path d="m8 15 4 4 4-4"/></svg>';
+      let root = indicatorRoots.get(indicator);
+      if (!root) {
+        root = createRoot(indicator);
+        indicatorRoots.set(indicator, root);
+      }
+      root.render(
+        dir === "asc" ? (
+          <ChevronUpIcon size={12} />
+        ) : dir === "desc" ? (
+          <ChevronDownIcon size={12} />
+        ) : (
+          <SortNeutralIcon size={12} />
+        )
+      );
     };
 
     const applySort = (colIdx: number) => {
@@ -240,6 +251,14 @@ function enhanceSortableTables(root: HTMLElement): () => void {
         th.removeEventListener("click", onClick);
         th.removeEventListener("keydown", onKeyDown);
         delete th.dataset.folioSortable;
+        const indicator = th.querySelector<HTMLElement>(".table-sort-indicator");
+        if (indicator) {
+          const root = indicatorRoots.get(indicator);
+          if (root) {
+            queueMicrotask(() => root.unmount());
+            indicatorRoots.delete(indicator);
+          }
+        }
       });
     });
   });

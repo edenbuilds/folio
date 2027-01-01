@@ -82,7 +82,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .cut()
         .copy()
         .paste()
-        .select_all()
+        .item(&action("select-all", "Select All", "Cmd+A")?)
         .separator()
         .item(&action("find", "Find...", "Cmd+F")?)
         .item(&action("find-next", "Find Next", "Cmd+G")?)
@@ -92,6 +92,16 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&action("toggle-edit", "Toggle Edit Mode", "Cmd+E")?)
         .build()?;
 
+    let responsive_menu = SubmenuBuilder::new(app, "Responsive Preview")
+        .item(&action("preview-fit", "Fit", "Cmd+Alt+1")?)
+        .item(&action("preview-desktop", "Desktop (1280px)", "Cmd+Alt+2")?)
+        .item(&action("preview-tablet", "Tablet (820px)", "Cmd+Alt+3")?)
+        .item(&action("preview-phone", "Phone (390px)", "Cmd+Alt+4")?)
+        .item(&action("preview-custom", "Custom Width", "Cmd+Alt+5")?)
+        .separator()
+        .item(&action("preview-rotate", "Rotate Orientation", "Cmd+Alt+R")?)
+        .build()?;
+
     let view_menu = SubmenuBuilder::new(app, "View")
         .item(&action("command-palette", "Command Palette...", "Cmd+K")?)
         .separator()
@@ -99,6 +109,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&action("toggle-split", "Toggle Split View", "Cmd+\\")?)
         .item(&action("toggle-canvas", "Workspace Canvas", "Cmd+Shift+G")?)
         .item(&action("toggle-focus", "Toggle Focus Mode", "Cmd+Alt+F")?)
+        .item(&responsive_menu)
         .item(&action("file-info", "File Info", "Cmd+I")?)
         .item(&action("document-chat", "Chat with Documents...", "Cmd+Shift+J")?)
         .item(&action("document-tools", "Document Tools...", "Cmd+Shift+T")?)

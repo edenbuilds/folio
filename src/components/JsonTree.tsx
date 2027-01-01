@@ -97,7 +97,7 @@ export function JsonTree({ value, source, query = "", order = "original", expans
     if (index >= 0) virtual.scrollToIndex(index, { align: "center" });
   }, [target, q, virtual, rows]);
   useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [q]);
-  return <div className="json-tree" ref={viewport} role="region" aria-label="JSON tree" tabIndex={0}>
+  return <div className="json-tree" data-doc-select-root="true" ref={viewport} role="region" aria-label="JSON tree" tabIndex={0}>
     {!rows.length && <p className="json-message">No matching keys or values.</p>}
     <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
       {virtual.getVirtualItems().map(item => {

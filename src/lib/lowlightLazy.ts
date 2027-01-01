@@ -6,8 +6,29 @@ import type { LanguageFn } from "highlight.js";
  * Shared empty lowlight registry.
  * Languages are loaded lazily via dynamic imports so neither the initial app bundle
  * nor the TiptapEditor chunk carries all highlight.js grammars.
+ *
+ * Wraps `highlight()` so it never throws when another viewer (such as RichHtmlViewer)
+ * registers a language on the global highlight.js singleton before our lazy registry
+ * finishes loading that grammar. CodeBlockLowlight checks that global singleton too.
  */
-export const lazyLowlight = createLowlight();
+const rawLowlight = createLowlight();
+export const lazyLowlight: typeof rawLowlight = {
+  ...rawLowlight,
+  highlight(language, value, options) {
+    if (rawLowlight.registered(language)) {
+      return rawLowlight.highlight(language, value, options);
+    }
+    const normalized = normalizeLanguage(language);
+    if (normalized && rawLowlight.registered(normalized)) {
+      return rawLowlight.highlight(normalized, value, options);
+    }
+    return {
+      type: "root",
+      children: [],
+      data: { language: undefined, relevance: 0 },
+    };
+  },
+};
 
 const LANGUAGE_ALIASES: Record<string, string> = {
   js: "javascript",
@@ -135,9 +156,25 @@ export function loadCodeBlockLanguages(editor: Editor): void {
 
   void Promise.all(Array.from(langs).map((lang) => ensureLanguageLoaded(lang))).then((results) => {
     if (results.some(Boolean) && !editor.isDestroyed) {
-      // Trigger a lightweight decoration refresh so CodeBlockLowlight highlights newly loaded grammars.
-      const tr = editor.state.tr.setMeta("lowlightRefresh", true);
-      editor.view.dispatch(tr);
+      // Touch the first codeBlock node without adding history or marking dirty so
+      // CodeBlockLowlight's LowlightPlugin recomputes decorations for the newly loaded grammar.
+      let codeBlockPos: number | null = null;
+      let codeBlockAttrs: Record<string, unknown> | null = null;
+      editor.state.doc.descendants((node, pos) => {
+        if (codeBlockPos === null && node.type.name === "codeBlock") {
+          codeBlockPos = pos;
+          codeBlockAttrs = { ...node.attrs };
+          return false;
+        }
+        return true;
+      });
+      if (codeBlockPos !== null && codeBlockAttrs !== null) {
+        const tr = editor.state.tr
+          .setNodeMarkup(codeBlockPos, undefined, codeBlockAttrs)
+          .setMeta("addToHistory", false)
+          .setMeta("lowlightRefresh", true);
+        editor.view.dispatch(tr);
+      }
     }
   });
 }

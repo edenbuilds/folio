@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { copyTextToClipboard } from "../lib/clipboard";
 import {
   connectMcpClient,
   detectMcpClients,
@@ -172,20 +173,7 @@ const FALLBACK_CLIENTS: McpClientStatus[] = [
   },
 ];
 
-async function copyToClipboard(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand("copy");
-  ta.remove();
-}
+const copyToClipboard = copyTextToClipboard;
 
 function statusChipLabel(status: string): string {
   if (status === "connected") return "Connected";

@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { JsonTree } from "../components/JsonTree";
 import { JsonSchemaPanel, pickText } from "../components/JsonSchemaPanel";
 import { CheckIcon, RedoIcon, UndoIcon } from "../components/Icons";
+import { copyTextToClipboard } from "../lib/clipboard";
 import { jsonToCsv } from "../lib/docTools";
 import { formatError, uint8ToBase64 } from "../lib/format";
 import { csvToXlsx, importJsonTable, promptSaveAs, saveJson, writeBinaryFile } from "../lib/ipc";
@@ -203,7 +204,7 @@ export function JsonViewer({ ref, docId, name, raw, editable, initialQuery, onCh
     <div className="json-panes">
       {mode !== "Raw" && valid && <JsonTree value={value} source={source} query={filter} expansion={expansion}
         order={order} target={target} edit={editable ? (keys, next) => commit(replaceJsonLeaf(raw, keys, next)) : undefined}
-        copy={(content, label) => void navigator.clipboard.writeText(content).then(() => notify("Copied " + label),
+        copy={(content, label) => void copyTextToClipboard(content).then(() => notify("Copied " + label),
           () => setError("Clipboard permission denied."))} />}
       {(mode !== "Tree" || !valid) && <textarea ref={text} className="json-raw" aria-label="Raw JSON" spellCheck={false}
         autoCapitalize="off" autoCorrect="off" wrap="off" readOnly={!editable} value={raw}

@@ -389,6 +389,101 @@ function serializeNode(node: Node): string {
   return serializeNodeChildren(node);
 }
 
+/**
+ * Normalizes comrak-rendered Markdown HTML so Tiptap's ProseMirror schema preserves:
+ * - GFM alerts (<div class="markdown-alert ...">) as blockquotes with [!TYPE] marker
+ * - GFM task lists (<ul><li><input type="checkbox">) as data-type="taskList" / taskItem
+ * - Code blocks without double-escaped HTML entities inside <pre><code>
+ */
+export function normalizeMarkdownHtmlForTiptap(html: string): string {
+  if (!html) return html;
+  let out = html;
+
+  // 1. Convert GFM alert divs into blockquotes so Tiptap preserves quote styling
+  // and htmlToMarkdown round-trips back to `> [!TYPE]` cleanly.
+  out = out.replace(
+    /<div\s+class="markdown-alert\s+markdown-alert-([a-z]+)"[^>]*>([\s\S]*?)<\/div>/gi,
+    (_m, alertType: string, inner: string) => {
+      const marker = `[!${alertType.toUpperCase()}]`;
+      const withoutTitle = inner.replace(
+        /<p\s+class="markdown-alert-title"[^>]*>[\s\S]*?<\/p>\s*/i,
+        ""
+      );
+      const body = withoutTitle.trim();
+      if (!body) {
+        return `<blockquote><p>${marker}</p></blockquote>`;
+      }
+      if (/^<p[\s>]/i.test(body)) {
+        return `<blockquote>${body.replace(/^<p([^>]*)>/i, `<p$1>${marker}<br />`)}</blockquote>`;
+      }
+      return `<blockquote><p>${marker}</p>${body}</blockquote>`;
+    }
+  );
+
+  // 2. Convert comrak task lists (<li><input type="checkbox" ...>...) into Tiptap taskList/taskItem.
+  out = out.replace(
+    /<ul([^>]*)>([\s\S]*?)<\/ul>/gi,
+    (full, ulAttrs: string, ulInner: string) => {
+      if (/data-type\s*=\s*["']taskList["']/i.test(ulAttrs)) return full;
+      const liRegex = /<li([^>]*)>([\s\S]*?)<\/li>/gi;
+      const matches = Array.from(ulInner.matchAll(liRegex));
+      if (matches.length === 0) return full;
+
+      let taskCount = 0;
+      const parsed = matches.map((m) => {
+        const liInner = m[2];
+        const cbMatch = liInner.match(
+          /^\s*(?:<p>\s*)?<input\b([^>]*type=["']checkbox["'][^>]*)\/?\s*>\s*([\s\S]*)$/i
+        );
+        if (!cbMatch) {
+          return { isTask: false, checked: false, body: liInner.trim() };
+        }
+        taskCount += 1;
+        const checked = /\bchecked(?:\s*=|\b)/i.test(cbMatch[1]);
+        const body = cbMatch[2].replace(/<\/p>\s*$/i, "").trim();
+        return { isTask: true, checked, body };
+      });
+
+      if (taskCount === 0) return full;
+
+      // Tiptap taskList nodes only accept taskItem children cleanly; convert pure task lists.
+      if (taskCount === parsed.length) {
+        const itemsHtml = parsed
+          .map((item) => {
+            const checkedAttr = item.checked ? "true" : "false";
+            const inputChecked = item.checked ? ' checked="checked"' : "";
+            const content = /^<(?:p|ul|ol|blockquote|pre)\b/i.test(item.body)
+              ? item.body
+              : `<p>${item.body}</p>`;
+            return `<li data-type="taskItem" data-checked="${checkedAttr}"><label><input type="checkbox"${inputChecked} /><span></span></label><div>${content}</div></li>`;
+          })
+          .join("");
+        return `<ul data-type="taskList">${itemsHtml}</ul>`;
+      }
+
+      // Mixed list: keep bullet list intact but strip duplicate bullets via class.
+      return `<ul class="has-task-items">${parsed
+        .map((item) =>
+          item.isTask
+            ? `<li class="task-list-item" data-checked="${item.checked ? "true" : "false"}"><input type="checkbox" disabled${item.checked ? ' checked="checked"' : ""} /> ${item.body}</li>`
+            : `<li>${item.body}</li>`
+        )
+        .join("")}</ul>`;
+    }
+  );
+
+  // 3. Guard against double-escaped entities inside fenced code blocks (<pre><code>).
+  out = out.replace(
+    /(<pre[^>]*><code[^>]*>)([\s\S]*?)(<\/code><\/pre>)/gi,
+    (_m, open: string, codeBody: string, close: string) => {
+      const fixed = codeBody.replace(/&amp;(lt|gt|quot|#39|amp);/g, "&$1;");
+      return `${open}${fixed}${close}`;
+    }
+  );
+
+  return out;
+}
+
 /** Converts ProseMirror / Tiptap HTML back into clean Markdown for round-trip saving. */
 export function htmlToMarkdown(html: string): string {
   const parser = new DOMParser();

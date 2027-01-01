@@ -1,3 +1,5 @@
+import { copyTextToClipboard } from "./clipboard";
+
 const INLINE_PROPS = [
   "font-family",
   "font-size",
@@ -121,14 +123,18 @@ export async function copyStyledHtml(source: HTMLElement): Promise<void> {
   const plain = source.innerText;
 
   if (navigator.clipboard && typeof ClipboardItem !== "undefined") {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "text/html": new Blob([styled], { type: "text/html" }),
-        "text/plain": new Blob([plain], { type: "text/plain" }),
-      }),
-    ]);
-    return;
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([styled], { type: "text/html" }),
+          "text/plain": new Blob([plain], { type: "text/plain" }),
+        }),
+      ]);
+      return;
+    } catch {
+      // Fall through to plain text fallback when ClipboardItem write is rejected.
+    }
   }
 
-  await navigator.clipboard.writeText(plain);
+  await copyTextToClipboard(plain);
 }

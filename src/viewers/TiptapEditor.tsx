@@ -30,6 +30,7 @@ import {
   AlignJustifyIcon,
   AlignLeftIcon,
   AlignRightIcon,
+  BaselineIcon,
   BoldIcon,
   CodeBlockIcon,
   CopyIcon,
@@ -685,7 +686,8 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
       loadCodeBlockLanguages(instance);
       emitInspector(instance);
     },
-    onUpdate: ({ editor: instance }) => {
+    onUpdate: ({ editor: instance, transaction }) => {
+      if (transaction.getMeta("lowlightRefresh")) return;
       const text = instance.getText();
       setDraftText(text);
       setIsDirty(true);
@@ -1214,7 +1216,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Text Color"
                 title="Text color"
               >
-                <span className="bubble-color-glyph">A</span>
+                <BaselineIcon size={14} />
               </button>
               <button
                 type="button"

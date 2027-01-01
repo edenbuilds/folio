@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { CheckIcon } from "./Icons";
 
 /* ============================================================================
    FolioMotionKit
@@ -256,15 +257,7 @@ export function Stepper({
             <>
               <span className="fm-step-circle" aria-hidden="true">
                 {isComplete ? (
-                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
-                    <path
-                      d="M3.5 8.5L6.5 11.5L12.5 4.5"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <CheckIcon size={12} />
                 ) : (
                   index + 1
                 )}

@@ -721,6 +721,31 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
     scrollCellIntoView,
   ]);
 
+  useEffect(() => {
+    if (!isActive || editingCell || !selected) return;
+    const onCopy = (e: ClipboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().length > 0) {
+        return;
+      }
+      const val = getCellValue(selected.absRow, selected.col);
+      if (e.clipboardData) {
+        e.clipboardData.setData("text/plain", val);
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("copy", onCopy);
+    return () => document.removeEventListener("copy", onCopy);
+  }, [isActive, editingCell, selected, getCellValue]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -1136,6 +1161,8 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
           </div>
         )}
         <div
+          className="tabular-body"
+          data-doc-select-root="true"
           style={{
             height: rowVirtualizer.getTotalSize(),
             position: "relative",
@@ -1177,6 +1204,20 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
                       key={c}
                       title={val}
                       onClick={() => setSelected({ absRow, col: c })}
+                      onContextMenu={(e) => {
+                        setSelected({ absRow, col: c });
+                        if (isEdit) return;
+                        const sel = window.getSelection();
+                        if (sel && !sel.isCollapsed && sel.toString().length > 0) {
+                          return;
+                        }
+                        if (sel) {
+                          const range = document.createRange();
+                          range.selectNodeContents(e.currentTarget);
+                          sel.removeAllRanges();
+                          sel.addRange(range);
+                        }
+                      }}
                       onDoubleClick={() => startEditing({ absRow, col: c })}
                     >
                       {isEdit ? (

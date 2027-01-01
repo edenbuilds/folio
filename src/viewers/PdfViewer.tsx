@@ -1352,7 +1352,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           </aside>
         )}
 
-        <div className="pdf-canvas-wrap" ref={stageRef}>
+        <div className="pdf-canvas-wrap" data-doc-select-root="true" ref={stageRef}>
           {loading && !error && (
             <div className="doc-loading-card inline-pdf-loading" role="status" aria-live="polite">
               <div className="spinner-ring" aria-hidden="true" />

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { copyTextToClipboard } from "../lib/clipboard";
 import { buildDocumentMarkdownForAi, buildExternalAiUrl } from "../lib/copyForAi";
 import {
   ChatIcon,
@@ -19,20 +20,7 @@ interface Props {
   onNotify: (message: string) => void;
 }
 
-async function writeClipboard(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand("copy");
-  ta.remove();
-}
+const writeClipboard = copyTextToClipboard;
 
 export function PageAiActions({
   fileName,

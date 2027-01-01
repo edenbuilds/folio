@@ -5,6 +5,8 @@ import { extractZipAll, extractZipEntryToTemp } from "../lib/ipc";
 import type { ZipArchiveInfo, ZipEntryInfo } from "../types/document";
 import {
   ArchiveIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CloseIcon,
   FolderOpenIcon,
   KindBadge,
@@ -234,7 +236,7 @@ export function ZipViewer({
       )}
 
       <div className="zip-table-wrap">
-        <table className="zip-table">
+        <table className="zip-table" data-doc-select-root="true">
           <thead>
             <tr>
               <th>
@@ -244,7 +246,7 @@ export function ZipViewer({
                   onClick={() => handleSort("name")}
                 >
                   <span>Name</span>
-                  {sortKey === "name" && <span>{sortDir === "asc" ? "↑" : "↓"}</span>}
+                  {sortKey === "name" && (sortDir === "asc" ? <ChevronUpIcon size={12} /> : <ChevronDownIcon size={12} />)}
                 </button>
               </th>
               <th className="zip-col-type">
@@ -254,7 +256,7 @@ export function ZipViewer({
                   onClick={() => handleSort("type")}
                 >
                   <span>Type</span>
-                  {sortKey === "type" && <span>{sortDir === "asc" ? "↑" : "↓"}</span>}
+                  {sortKey === "type" && (sortDir === "asc" ? <ChevronUpIcon size={12} /> : <ChevronDownIcon size={12} />)}
                 </button>
               </th>
               <th className="zip-col-size">
@@ -264,7 +266,7 @@ export function ZipViewer({
                   onClick={() => handleSort("size")}
                 >
                   <span>Size</span>
-                  {sortKey === "size" && <span>{sortDir === "asc" ? "↑" : "↓"}</span>}
+                  {sortKey === "size" && (sortDir === "asc" ? <ChevronUpIcon size={12} /> : <ChevronDownIcon size={12} />)}
                 </button>
               </th>
               <th className="zip-col-action">Open</th>

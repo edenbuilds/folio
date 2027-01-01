@@ -12,7 +12,11 @@ import {
 import { RewriteDiff } from "../components/FolioMotionKit";
 import { CodeBlockIcon, RedoIcon, TableIcon, UndoIcon } from "../components/Icons";
 import { saveMarkdown } from "../lib/ipc";
-import { htmlToMarkdown, renderMarkdownPreviewHtml } from "../lib/markdownLite";
+import {
+  htmlToMarkdown,
+  normalizeMarkdownHtmlForTiptap,
+  renderMarkdownPreviewHtml,
+} from "../lib/markdownLite";
 import type { EditorInspectorActions, EditorInspectorState } from "../lib/editorInspector";
 import type { EditorSaveHandle } from "../types/document";
 import { RichHtmlViewer } from "./RichHtmlViewer";
@@ -42,8 +46,10 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
   const [markdown, setMarkdown] = useState(initialMarkdown);
   const [isDirty, setIsDirty] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
-  const [wysiwygSeedHtml, setWysiwygSeedHtml] = useState(
-    initialHtml || renderMarkdownPreviewHtml(initialMarkdown)
+  const [wysiwygSeedHtml, setWysiwygSeedHtml] = useState(() =>
+    initialHtml
+      ? normalizeMarkdownHtmlForTiptap(initialHtml)
+      : renderMarkdownPreviewHtml(initialMarkdown)
   );
   const [wysiwygHtml, setWysiwygHtml] = useState(wysiwygSeedHtml);
   const [wysiwygKey, setWysiwygKey] = useState(0);

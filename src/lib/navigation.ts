@@ -27,6 +27,24 @@ export function shortcutAction(
   if (e.altKey && !e.shiftKey && (key === "0" || e.code === "Digit0")) {
     return "toggle-inspector";
   }
+  if (e.altKey && !e.shiftKey && (key === "1" || e.code === "Digit1")) {
+    return "preview-fit";
+  }
+  if (e.altKey && !e.shiftKey && (key === "2" || e.code === "Digit2")) {
+    return "preview-desktop";
+  }
+  if (e.altKey && !e.shiftKey && (key === "3" || e.code === "Digit3")) {
+    return "preview-tablet";
+  }
+  if (e.altKey && !e.shiftKey && (key === "4" || e.code === "Digit4")) {
+    return "preview-phone";
+  }
+  if (e.altKey && !e.shiftKey && (key === "5" || e.code === "Digit5")) {
+    return "preview-custom";
+  }
+  if (e.altKey && !e.shiftKey && (key === "r" || e.code === "KeyR")) {
+    return "preview-rotate";
+  }
   if (e.altKey) {
     return undefined;
   }
@@ -57,8 +75,12 @@ export function shortcutAction(
   if (key === "b" && opts?.editable) {
     return undefined;
   }
+  if (key === "a" && opts?.editable) {
+    return undefined;
+  }
   return (
     {
+      a: "select-all",
       t: "new-tab",
       w: "close-tab",
       o: "open-file",

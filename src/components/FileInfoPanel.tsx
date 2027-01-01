@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { copyTextToClipboard } from "../lib/clipboard";
 import { buildLocalSummary } from "../lib/fileSummary";
 import { fileBadgeFromDocKind, formatBytes, formatError } from "../lib/format";
 import { getFileInfo, inspectPdf, revealInFinder } from "../lib/ipc";
@@ -130,7 +131,7 @@ export function FileInfoContent({
   const handleCopyPath = async () => {
     if (!filePath) return;
     try {
-      await navigator.clipboard.writeText(filePath);
+      await copyTextToClipboard(filePath);
       onNotify("Copied file path");
     } catch {
       onNotify("Could not copy path");

@@ -750,6 +750,7 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
           <div className="pptx-stage">
             <div
               className="pptx-canvas"
+              data-doc-select-root="true"
               style={{
                 aspectRatio: String(safeRatio),
                 background: normalizeColor(current.backgroundColor),

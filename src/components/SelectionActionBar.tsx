@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { copyTextToClipboard } from "../lib/clipboard";
 import { buildSelectionMarkdown, selectionToMarkdown } from "../lib/copyForAi";
 import type { DocKind } from "../types/document";
 import {
@@ -43,20 +44,7 @@ function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand("copy");
-  ta.remove();
-}
+const copyText = copyTextToClipboard;
 
 function renderSnippetPngBlob(text: string, sourceLabel: string): Promise<Blob | null> {
   const maxWidth = 680;

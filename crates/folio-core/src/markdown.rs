@@ -45,6 +45,7 @@ pub fn parse_markdown_str(text: &str) -> Result<ParsedMarkdown> {
     options.extension.alerts = true;
     options.extension.math_dollars = true;
     options.extension.header_id_prefix = Some("heading-".to_string());
+    options.render.tasklist_classes = true;
     // Scrub raw HTML and unsafe URL schemes at parse time (defense in depth alongside DOMPurify).
     options.render.r#unsafe = false;
 
@@ -239,5 +240,46 @@ mod tests {
         let parsed = parse_markdown_str("").unwrap();
         assert_eq!(parsed.raw_markdown, "");
         assert!(parsed.headings.is_empty());
+    }
+
+    #[test]
+    fn renders_rust_code_tasklists_and_alerts_without_double_escaping() {
+        let md = concat!(
+            "- [x] Done item\n",
+            "- [ ] Todo item\n\n",
+            "> [!NOTE]\n",
+            "> Live reload watches this file.\n\n",
+            "```rust\n",
+            "pub fn open(path: &std::path::Path) -> Result<(), Error> {\n",
+            "    let x = <dt>::Path;\n",
+            "}\n",
+            "```\n"
+        );
+        let parsed = parse_markdown_str(md).unwrap();
+        assert!(
+            parsed.html.contains("class=\"task-list-item\""),
+            "expected task-list-item class: {}",
+            parsed.html
+        );
+        assert!(
+            parsed.html.contains("markdown-alert-note"),
+            "expected markdown-alert-note class: {}",
+            parsed.html
+        );
+        assert!(
+            parsed.html.contains("&lt;dt&gt;::Path"),
+            "expected single-escaped <dt>::Path: {}",
+            parsed.html
+        );
+        assert!(
+            !parsed.html.contains("&amp;lt;dt&amp;gt;"),
+            "code block must not be double-escaped: {}",
+            parsed.html
+        );
+        assert!(
+            parsed.html.contains("&amp;std::path::Path"),
+            "expected single-escaped &std::path::Path: {}",
+            parsed.html
+        );
     }
 }

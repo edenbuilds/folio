@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { copyTextToClipboard } from "../lib/clipboard";
 import {
   base64ToUint8,
   formatBytes,
@@ -444,7 +445,7 @@ export function ToolsDrawer({
 
   const copyText = async (text: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyTextToClipboard(text);
       setStatus(`Copied ${label} to clipboard.`);
       onNotify(`Copied ${label}.`);
     } catch {

@@ -953,3 +953,368 @@ test("cleanPastedHtml strips Office tags and comments cleanly", async () => {
   assert.equal(cleaned.includes("<!--"), false);
   assert.ok(cleaned.includes("Hello"));
 });
+
+test("CSS keeps document content selectable and chrome non-selectable in WebKit", async () => {
+  const fs = await import("node:fs");
+  const appCss = fs.readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const jsonCss = fs.readFileSync(new URL("../src/styles/json.css", import.meta.url), "utf8");
+
+  const blocks = (css) => {
+    const out = [];
+    const re = /([^{}]+)\{([^{}]*)\}/g;
+    let m;
+    while ((m = re.exec(css))) {
+      out.push({
+        selectors: m[1].split(",").map((s) => s.trim()).filter(Boolean),
+        body: m[2],
+      });
+    }
+    return out;
+  };
+
+  const hasDecl = (body, prop, value) =>
+    new RegExp(`(^|;)\\s*${prop}\\s*:\\s*${value}\\s*(;|\\s*$)`, "m").test(body);
+
+  const appBlocks = blocks(appCss);
+  for (const container of [".tab-panel", ".doc-shell", ".doc-canvas", ".mode-stage"]) {
+    const disabled = appBlocks.some(
+      (b) =>
+        b.selectors.includes(container) &&
+        (hasDecl(b.body, "user-select", "none") ||
+          hasDecl(b.body, "-webkit-user-select", "none"))
+    );
+    assert.equal(disabled, false, `${container} must not set user-select: none`);
+  }
+
+  for (const sel of [
+    ".doc-prose",
+    ".markdown-prose",
+    ".docx-page",
+    ".tiptap-canvas",
+    ".ProseMirror",
+    ".md-raw-textarea",
+    ".pdf-text-layer",
+    ".pdf-text-layer span",
+    ".cell:not(.row-num):not(.tabular-header-cell):not(.tabular-col-filter-cell)",
+    ".pptx-textbox",
+    ".pptx-table",
+    ".zip-table td",
+  ]) {
+    const enabled = appBlocks.some(
+      (b) =>
+        b.selectors.includes(sel) &&
+        hasDecl(b.body, "user-select", "text") &&
+        hasDecl(b.body, "-webkit-user-select", "text")
+    );
+    assert.equal(enabled, true, `${sel} must set user-select: text and -webkit-user-select: text`);
+  }
+
+  for (const chrome of [".toolbar", ".tab-strip", ".sidebar", ".doc-stats-bar", ".doc-header-meta-bar", ".page-ai-actions", ".selection-action-bar", ".row-num", ".tabular-header-cell"]) {
+    const locked = appBlocks.some(
+      (b) =>
+        b.selectors.includes(chrome) &&
+        hasDecl(b.body, "user-select", "none") &&
+        hasDecl(b.body, "-webkit-user-select", "none")
+    );
+    assert.equal(locked, true, `${chrome} must stay non-selectable chrome`);
+  }
+
+  const jsonBlocks = blocks(jsonCss);
+  for (const sel of [".json-raw", ".json-tree", ".json-row .json-key", ".json-row .json-leaf"]) {
+    const enabled = jsonBlocks.some(
+      (b) =>
+        b.selectors.includes(sel) &&
+        hasDecl(b.body, "user-select", "text") &&
+        hasDecl(b.body, "-webkit-user-select", "text")
+    );
+    assert.equal(enabled, true, `${sel} must be selectable in WebKit`);
+  }
+});
+
+test("copyTextToClipboard falls back to execCommand when navigator.clipboard rejects", async () => {
+  const { copyTextToClipboard } = await import("../src/lib/clipboard.ts");
+  const prevNavigator = globalThis.navigator;
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const prevHTMLElement = globalThis.HTMLElement;
+
+  let copiedValue = "";
+  let removed = false;
+  let restoredRange = false;
+  const fakeRange = { cloneRange: () => fakeRange };
+  const fakeSel = {
+    rangeCount: 1,
+    getRangeAt: () => fakeRange,
+    removeAllRanges: () => {},
+    addRange: (r) => {
+      if (r === fakeRange) restoredRange = true;
+    },
+  };
+  const fakeTextarea = {
+    value: "",
+    style: {},
+    setAttribute: () => {},
+    focus: () => {},
+    select: () => {},
+    setSelectionRange: () => {},
+    remove: () => {
+      removed = true;
+    },
+  };
+
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: async () => {
+          throw new Error("NotAllowedError");
+        },
+      },
+    },
+  });
+  Object.defineProperty(globalThis, "HTMLElement", {
+    configurable: true,
+    value: class FakeHTMLElement {},
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { getSelection: () => fakeSel },
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      activeElement: null,
+      body: { appendChild: () => {} },
+      createElement: () => fakeTextarea,
+      execCommand: (cmd) => {
+        if (cmd === "copy") {
+          copiedValue = fakeTextarea.value;
+          return true;
+        }
+        return false;
+      },
+    },
+  });
+
+  try {
+    await copyTextToClipboard("hello folio");
+    assert.equal(copiedValue, "hello folio");
+    assert.equal(removed, true);
+    assert.equal(restoredRange, true);
+
+    globalThis.document.execCommand = () => false;
+    await assert.rejects(() => copyTextToClipboard("fail case"), /Copy command failed/);
+  } finally {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNavigator });
+    Object.defineProperty(globalThis, "document", { configurable: true, value: prevDocument });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: prevWindow });
+    Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: prevHTMLElement });
+  }
+});
+
+test("lazyLowlight does not throw when global highlight.js registers rust before lazy load", async () => {
+  const { default: hljs } = await import("highlight.js/lib/core");
+  const { default: rust } = await import("highlight.js/lib/languages/rust");
+  const { default: CodeBlockLowlight } = await import("@tiptap/extension-code-block-lowlight");
+  const { Schema } = await import("@tiptap/pm/model");
+  const { EditorState } = await import("@tiptap/pm/state");
+  const { lazyLowlight, ensureLanguageLoaded } = await import("../src/lib/lowlightLazy.ts");
+
+  hljs.registerLanguage("rust", rust);
+  assert.equal(Boolean(hljs.getLanguage("rust")), true);
+  assert.equal(lazyLowlight.registered("rust"), false);
+
+  const emptyResult = lazyLowlight.highlight("rust", "pub fn open() {}");
+  assert.equal(emptyResult.type, "root");
+  assert.deepEqual(emptyResult.children, []);
+
+  const plugins = CodeBlockLowlight.config.addProseMirrorPlugins.call({
+    name: "codeBlock",
+    options: { lowlight: lazyLowlight, defaultLanguage: null },
+    parent: () => [],
+  });
+  const schema = new Schema({
+    nodes: {
+      doc: { content: "block+" },
+      text: { group: "inline" },
+      paragraph: { group: "block", content: "inline*", toDOM: () => ["p", 0] },
+      codeBlock: {
+        group: "block",
+        content: "text*",
+        marks: "",
+        code: true,
+        defining: true,
+        attrs: { language: { default: null } },
+        toDOM: () => ["pre", ["code", 0]],
+      },
+    },
+  });
+  const doc = schema.nodeFromJSON({
+    type: "doc",
+    content: [
+      {
+        type: "codeBlock",
+        attrs: { language: "rust" },
+        content: [{ type: "text", text: "pub fn open() { let x = 1; }" }],
+      },
+    ],
+  });
+
+  const initialState = EditorState.create({ doc, plugins });
+  assert.equal(plugins[0].getState(initialState).find().length, 0);
+
+  const loaded = await ensureLanguageLoaded("rust");
+  assert.equal(loaded, true);
+  assert.equal(lazyLowlight.registered("rust"), true);
+  assert.equal(lazyLowlight.registered("rs"), true);
+
+  const tr = initialState.tr
+    .setNodeMarkup(0, undefined, { ...initialState.doc.nodeAt(0).attrs })
+    .setMeta("addToHistory", false)
+    .setMeta("lowlightRefresh", true);
+  assert.equal(tr.docChanged, true);
+  const refreshedState = initialState.apply(tr);
+  assert.ok(plugins[0].getState(refreshedState).find().length > 0);
+
+  const upperResult = lazyLowlight.highlight("Rust", "fn main() {}");
+  assert.ok(upperResult.children.length > 0);
+});
+
+test("scoped select-all selects only active document content and preserves inputs and editors", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { performScopedSelectAll, resolveSelectAllTarget } = await import("../src/lib/selectAll.ts");
+
+  assert.equal(shortcutAction({ key: "a", metaKey: true }, { editable: false }), "select-all");
+  assert.equal(shortcutAction({ key: "a", metaKey: true }, { editable: true }), undefined);
+
+  const selectedNodes = [];
+  const fakeSel = {
+    removeAllRanges() {
+      selectedNodes.length = 0;
+    },
+    addRange(r) {
+      selectedNodes.push(r.node);
+    },
+  };
+  const makeDoc = ({ activeElement = null, panel = null, modal = null } = {}) => ({
+    activeElement,
+    getSelection: () => fakeSel,
+    createRange: () => ({
+      node: null,
+      selectNodeContents(node) {
+        this.node = node;
+      },
+    }),
+    execCommand: () => false,
+    querySelector(sel) {
+      if (sel.includes("modal-overlay")) return modal;
+      if (sel.includes("tab-panel.is-active")) return panel;
+      return null;
+    },
+  });
+
+  // 1. Input / textarea calls .select() directly (e.g. JSON Raw mode, search bar).
+  let inputSelected = false;
+  const fakeTextarea = { tagName: "TEXTAREA", select() { inputSelected = true; } };
+  const rInput = performScopedSelectAll(makeDoc({ activeElement: fakeTextarea }));
+  assert.equal(rInput.scope, "input");
+  assert.equal(inputSelected, true);
+
+  // 2. ContentEditable root (e.g. Tiptap/ProseMirror) selects only that root.
+  const editableRoot = { isContentEditable: true, getAttribute: () => "true", parentElement: null, parentNode: null };
+  const editableChild = { isContentEditable: true, getAttribute: () => null, parentElement: editableRoot, parentNode: editableRoot };
+  const rEdit = performScopedSelectAll(makeDoc({ activeElement: editableChild }));
+  assert.equal(rEdit.scope, "contenteditable");
+  assert.equal(selectedNodes[0], editableRoot);
+
+  // 3. CSV tabular panel selects .tabular-body, excluding filter bar, header chrome, and RightInspector.
+  const tabularBody = { name: "tabular-body" };
+  const csvPanel = { querySelector: (sel) => (sel === ".tabular-body" ? tabularBody : null) };
+  assert.equal(resolveSelectAllTarget(makeDoc({ panel: csvPanel })), tabularBody);
+  const rCsv = performScopedSelectAll(makeDoc({ panel: csvPanel }));
+  assert.equal(rCsv.scope, "document");
+  assert.equal(selectedNodes[0], tabularBody);
+
+  // 4. JSON Tree panel selects .json-tree, excluding .json-toolbar and .json-message.
+  const jsonTree = { name: "json-tree" };
+  const jsonPanel = { querySelector: (sel) => (sel === ".json-tree" ? jsonTree : null) };
+  assert.equal(resolveSelectAllTarget(makeDoc({ panel: jsonPanel })), jsonTree);
+
+  // 5. Open modal blocks background document selection.
+  const rModal = performScopedSelectAll(makeDoc({ panel: csvPanel, modal: { name: "modal" } }));
+  assert.equal(rModal.scope, "none");
+
+  // 6. Native macOS menu routes Edit > Select All through folio-select-all instead of AppKit DOM-wide select_all().
+  const libRs = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  assert.ok(!libRs.includes(".select_all()"), "native menu should not call unfiltered select_all()");
+  assert.ok(libRs.includes('action("select-all", "Select All", "Cmd+A")'), "native menu should route Select All to Folio");
+
+  // 7. RightInspector root is non-selectable while keeping form inputs and chat threads selectable.
+  const appCss = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  assert.match(appCss, /\.right-inspector,[\s\S]*?user-select:\s*none/);
+  assert.match(appCss, /\.right-inspector :is\(input, textarea, \[contenteditable="true"\], \.chat-thread\)\s*\{[\s\S]*?user-select:\s*text/);
+});
+
+test("icons use lucide-react with zero inline UI SVGs, zero emoji/glyph icons, and v0.3.2 manifests", async () => {
+  const { readdirSync, readFileSync, statSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const {
+    computePreviewScale,
+    pointerDeltaToLogicalWidth,
+    resolveTargetWidth,
+    toggleResponsiveOrientation,
+  } = await import("../src/lib/responsivePreview.ts");
+
+  const iconsSrc = readFileSync(new URL("../src/components/Icons.tsx", import.meta.url), "utf8");
+  assert.ok(iconsSrc.includes('from "lucide-react"'), "Icons.tsx must import from lucide-react");
+  assert.ok(!iconsSrc.includes("<svg"), "Icons.tsx must not contain hand-coded <svg> elements");
+  assert.ok(iconsSrc.includes("ICON_STROKE_WIDTH = 1.5"), "Icons.tsx must use stroke width 1.5");
+  assert.ok(iconsSrc.includes("absoluteStrokeWidth: true"), "Icons.tsx must enable absoluteStrokeWidth");
+  assert.ok(iconsSrc.includes("TOOLBAR_ICON_SIZE = 18"), "Icons.tsx must define 18px toolbar icons");
+
+  const walk = (dir) => {
+    const out = [];
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry);
+      if (statSync(full).isDirectory()) out.push(...walk(full));
+      else if (/\.(ts|tsx|css|html)$/.test(entry)) out.push(full);
+    }
+    return out;
+  };
+
+  const srcRoot = new URL("../src", import.meta.url).pathname;
+  const emojiRx = /[\u{1F000}-\u{1FAFF}\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF]/u;
+  const uiGlyphRx = /[\u2190-\u2190\u2192-\u2192\u21E7\u2318\u2325\u2303\u23CE\u232B\u25B2\u25BC\u25C0\u25B6\u25B8\u25BE\u22EE\u22EF\u2713\u2714\u2715\u2716]/u;
+
+  for (const file of walk(srcRoot)) {
+    const content = readFileSync(file, "utf8");
+    assert.ok(!emojiRx.test(content), `Unexpected emoji/pictograph in ${file}`);
+    assert.ok(!uiGlyphRx.test(content), `Unexpected UI glyph in ${file}`);
+    assert.ok(!content.includes("\u2014"), `Unexpected em dash in ${file}`);
+    // Only PdfViewer annotation overlay canvas may contain an inline <svg>.
+    if (content.includes("<svg")) {
+      assert.ok(file.endsWith("/src/viewers/PdfViewer.tsx"), `Unexpected inline <svg> in ${file}`);
+    }
+  }
+
+  // Version consistency at 0.3.2.
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const tauriConf = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+  assert.equal(pkg.version, "0.3.2");
+  assert.equal(tauriConf.version, "0.3.2");
+
+  // Responsive preview helpers and shortcuts.
+  assert.equal(shortcutAction({ key: "1", metaKey: true, altKey: true }), "preview-fit");
+  assert.equal(shortcutAction({ key: "2", metaKey: true, altKey: true }), "preview-desktop");
+  assert.equal(shortcutAction({ key: "3", metaKey: true, altKey: true }), "preview-tablet");
+  assert.equal(shortcutAction({ key: "4", metaKey: true, altKey: true }), "preview-phone");
+  assert.equal(shortcutAction({ key: "5", metaKey: true, altKey: true }), "preview-custom");
+  assert.equal(shortcutAction({ key: "r", metaKey: true, altKey: true }), "preview-rotate");
+  assert.equal(resolveTargetWidth({ preset: "desktop", orientation: "portrait", customWidth: 960 }), 1280);
+  assert.equal(resolveTargetWidth({ preset: "tablet", orientation: "portrait", customWidth: 960 }), 820);
+  assert.equal(resolveTargetWidth({ preset: "tablet", orientation: "landscape", customWidth: 960 }), 1180);
+  assert.equal(resolveTargetWidth({ preset: "phone", orientation: "portrait", customWidth: 960 }), 390);
+  assert.equal(resolveTargetWidth(toggleResponsiveOrientation({ preset: "phone", orientation: "portrait", customWidth: 960 })), 844);
+  assert.ok(computePreviewScale(1280, 680) < 1);
+  assert.equal(pointerDeltaToLogicalWidth(800, 50, 1, "right"), 900);
+});

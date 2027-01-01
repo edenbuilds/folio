@@ -61,7 +61,7 @@ export function AboutModal({ open, initialTab = "overview", onClose }: Props) {
           <div className="about-brand-row">
             <FolioMark size={56} />
             <div>
-              <h2>Folio v0.3.1</h2>
+              <h2>Folio v0.3.2</h2>
               <p className="about-version">Copyright (c) 2026-2027 Omkar Sonawane / edenbuilds</p>
               <span className="about-license-chip">MIT OR Apache-2.0</span>
             </div>
@@ -115,7 +115,7 @@ export function AboutModal({ open, initialTab = "overview", onClose }: Props) {
               <div className="about-meta-grid">
                 <div>
                   <span className="about-meta-label">Version</span>
-                  <strong>0.3.1</strong>
+                  <strong>0.3.2</strong>
                 </div>
                 <div>
                   <span className="about-meta-label">License</span>
