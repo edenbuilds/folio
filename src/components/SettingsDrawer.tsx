@@ -6,7 +6,7 @@ import {
   type ThemeMode,
   type UserThemeSettings,
 } from "../themes/presets";
-import { CloseIcon, KeyboardIcon, ChatIcon } from "./Icons";
+import { CloseIcon, InfoIcon, KeyboardIcon, ChatIcon, PlugIcon } from "./Icons";
 
 interface SwitchRowProps {
   id: string;
@@ -64,6 +64,8 @@ interface Props {
   onClose: () => void;
   onCopyStyledHtml: () => void;
   onOpenAi: () => void;
+  onOpenConnectAi: () => void;
+  onOpenAbout: () => void;
   onOpenShortcuts: () => void;
   canExportHtml: boolean;
 }
@@ -77,6 +79,8 @@ export function SettingsDrawer({
   onClose,
   onCopyStyledHtml,
   onOpenAi,
+  onOpenConnectAi,
+  onOpenAbout,
   onOpenShortcuts,
   canExportHtml,
 }: Props) {
@@ -273,8 +277,22 @@ export function SettingsDrawer({
           </section>
 
           <section className="drawer-section">
-            <div className="drawer-label">Tools &amp; Help</div>
+            <div className="drawer-label">AI Connections</div>
             <div className="drawer-link-list">
+              <button
+                className="drawer-link-row"
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenConnectAi();
+                }}
+              >
+                <span className="drawer-link-left">
+                  <PlugIcon size={14} />
+                  <span>Connect to AI (MCP, CLI &amp; Skills)</span>
+                </span>
+                <kbd className="kbd-pill">MCP</kbd>
+              </button>
               <button
                 className="drawer-link-row"
                 type="button"
@@ -289,6 +307,15 @@ export function SettingsDrawer({
                 </span>
                 <kbd className="kbd-pill">Cmd+Shift+J</kbd>
               </button>
+            </div>
+            <p className="drawer-hint">
+              Connect Claude, Cursor, Codex, VS Code, Windsurf, Zed, or ChatGPT locally via stdio MCP.
+            </p>
+          </section>
+
+          <section className="drawer-section">
+            <div className="drawer-label">Help &amp; Legal</div>
+            <div className="drawer-link-list">
               <button
                 className="drawer-link-row"
                 type="button"
@@ -303,10 +330,21 @@ export function SettingsDrawer({
                 </span>
                 <kbd className="kbd-pill">Cmd+/</kbd>
               </button>
+              <button
+                className="drawer-link-row"
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAbout();
+                }}
+              >
+                <span className="drawer-link-left">
+                  <InfoIcon size={14} />
+                  <span>About Folio &amp; Acknowledgements</span>
+                </span>
+                <span className="kbd-pill">v0.3.0</span>
+              </button>
             </div>
-            <p className="drawer-hint">
-              Document Chat searches locally. Model connections are off by default.
-            </p>
           </section>
 
           <section className="drawer-section">

@@ -10,6 +10,7 @@ import {
   CropIcon,
   EditIcon,
   HighlightIcon,
+  PlugIcon,
 } from "./Icons";
 
 export interface SelectionSnapshot {
@@ -34,6 +35,7 @@ interface Props {
   onEdit?: () => void;
   onCrop?: (snapshot: SelectionSnapshot) => void;
   onAskAi: (prompt: string) => void;
+  onConnectAi?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -165,6 +167,7 @@ export function SelectionActionBar({
   onEdit,
   onCrop,
   onAskAi,
+  onConnectAi,
   onNotify,
 }: Props) {
   const [snapshot, setSnapshot] = useState<SelectionSnapshot | null>(null);
@@ -489,6 +492,20 @@ export function SelectionActionBar({
           {copiedKey === "ai" ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
           <span>Copy for AI</span>
         </button>
+        {onConnectAi && (
+          <button
+            type="button"
+            className="sel-btn"
+            onClick={() => {
+              onConnectAi();
+              clearSelectionState();
+            }}
+            title="Connect this file to an AI client via MCP"
+          >
+            <PlugIcon size={12} />
+            <span>Connect AI</span>
+          </button>
+        )}
       </div>
 
       {commentOpen && (

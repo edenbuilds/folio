@@ -8,6 +8,7 @@ mod byok;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod capture;
 mod commands;
+mod mcp_connect;
 mod state;
 
 use crate::state::{AppState, SessionBackend};
@@ -45,7 +46,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         }
     };
     let app_menu = SubmenuBuilder::new(app, "Folio")
-        .about_with_text("About Folio", None)
+        .item(&action("about", "About Folio", "")?)
         .separator()
         .item(&action("settings", "Settings...", "Cmd+,")?)
         .separator()
@@ -120,6 +121,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
 
     let help_menu = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "Help")
         .item(&action("help-shortcuts", "Keyboard Shortcuts", "")?)
+        .item(&action("help-acknowledgements", "Acknowledgements", "")?)
         .build()?;
 
     MenuBuilder::new(app)
@@ -558,6 +560,12 @@ pub fn run() {
         commands::esign_keychain_set,
         commands::esign_keychain_get,
         commands::esign_keychain_delete,
+        mcp_connect::detect_mcp_clients,
+        mcp_connect::preview_mcp_config_merge,
+        mcp_connect::connect_mcp_client,
+        mcp_connect::disconnect_mcp_client,
+        mcp_connect::install_folio_cli,
+        mcp_connect::install_folio_skills,
         byok::detect_ollama,
         byok::chat_with_endpoint,
         capture::is_capture_mode,
@@ -613,6 +621,12 @@ pub fn run() {
         commands::esign_keychain_set,
         commands::esign_keychain_get,
         commands::esign_keychain_delete,
+        mcp_connect::detect_mcp_clients,
+        mcp_connect::preview_mcp_config_merge,
+        mcp_connect::connect_mcp_client,
+        mcp_connect::disconnect_mcp_client,
+        mcp_connect::install_folio_cli,
+        mcp_connect::install_folio_skills,
         byok::detect_ollama,
         byok::chat_with_endpoint,
     ]);

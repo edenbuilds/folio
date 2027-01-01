@@ -1,0 +1,18 @@
+Folio
+Copyright (c) 2026-2027 Omkar Sonawane / edenbuilds
+
+This product includes software developed by Omkar Sonawane / edenbuilds,
+licensed under the Apache License, Version 2.0 or the MIT License, at your option.
+
+This product includes or adapts patterns from permissively licensed third-party
+open-source projects. Complete dependency inventories and attribution notices
+are provided in THIRD_PARTY_LICENSES.md (synced with THIRD-PARTY-NOTICES.md).
+
+Notable acknowledgements:
+- extend-hq/ui (MIT License, Copyright (c) 2026 CrowdView Inc, dba Extend)
+- shadcn-labs/mcpcn (MIT License, Copyright (c) 2026 Shadcn Labs)
+- DavidHDev/react-bits (MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz)
+- firecrawl/pdf-inspector (MIT License)
+- mindsurf0176/opendocs (MIT License, English-only inspiration)
+- iib0011/omni-tools (MIT License)
+- bzsanti/oxidizePdf (MIT License, audited)

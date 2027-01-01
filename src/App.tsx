@@ -16,9 +16,15 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { headingSelector, proseRoot, readChatSource } from "./lib/chatSources";
 import type { DocCitation } from "./lib/docIndex";
 import { JsonViewer, type JsonHandle } from "./viewers/JsonViewer";
+import { AboutModal, type AboutModalTab } from "./components/AboutModal";
 import { AiDrawer } from "./components/AiDrawer";
 import { CommandPalette, type PaletteItem, type PaletteMode } from "./components/CommandPalette";
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
+import {
+  ConnectAiModal,
+  type ConnectAiGroupScope,
+  type ConnectAiScopeMode,
+} from "./components/ConnectAiModal";
 import { ExportModal } from "./components/ExportModal";
 import { FileHoverCard, type HoverCardPayload } from "./components/FileHoverCard";
 import { FileInfoPanel } from "./components/FileInfoPanel";
@@ -68,6 +74,7 @@ import {
   KindBadge,
   MoreHorizontalIcon,
   PinIcon,
+  PlugIcon,
   PlusIcon,
   PrinterIcon,
   SearchIcon,
@@ -694,6 +701,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [aboutTab, setAboutTab] = useState<AboutModalTab>("overview");
+  const [connectAiOpen, setConnectAiOpen] = useState(false);
+  const [connectAiScopeMode, setConnectAiScopeMode] = useState<ConnectAiScopeMode>("all");
+  const [connectAiGroupScope, setConnectAiGroupScope] = useState<ConnectAiGroupScope | null>(null);
   const [esignOpen, setEsignOpen] = useState(false);
   const [aiPrefillPrompt, setAiPrefillPrompt] = useState<string | null>(null);
   const [annotationsByTab, setAnnotationsByTab] = useState<Record<string, FolioAnnotation[]>>({});
@@ -2015,6 +2026,27 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         break;
       }
       case "document-chat": toggleChat(); break;
+      case "connect-ai":
+        setPaletteOpen(false);
+        setSettingsOpen(false);
+        setAiOpen(false);
+        setToolsOpen(false);
+        setConnectAiGroupScope(null);
+        setConnectAiScopeMode(activeDoc && effectiveActiveTab.path ? "file" : "all");
+        setConnectAiOpen(true);
+        break;
+      case "about":
+        setPaletteOpen(false);
+        setSettingsOpen(false);
+        setAboutTab("overview");
+        setAboutOpen(true);
+        break;
+      case "help-acknowledgements":
+        setPaletteOpen(false);
+        setSettingsOpen(false);
+        setAboutTab("acknowledgements");
+        setAboutOpen(true);
+        break;
       case "settings": setPaletteOpen(false); setAiOpen(false); setToolsOpen(false); setSettingsOpen(true); break;
       case "document-tools":
         setPaletteOpen(false);
@@ -2813,6 +2845,34 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         shortcut: ["Cmd", "/"],
         icon: <KeyboardIcon size={14} />,
         onSelect: () => setShortcutsOpen(true),
+      },
+      {
+        id: "act:connect-ai",
+        group: "Actions",
+        category: "Tools",
+        label: "Connect to AI (MCP, CLI & Skills)...",
+        keywords: "mcp claude codex cursor vscode windsurf zed chatgpt cli skill plugin",
+        icon: <PlugIcon size={14} />,
+        onSelect: () => {
+          setSettingsOpen(false);
+          setAiOpen(false);
+          setToolsOpen(false);
+          setConnectAiGroupScope(null);
+          setConnectAiScopeMode(activeDoc && effectiveActiveTab.path ? "file" : "all");
+          setConnectAiOpen(true);
+        },
+      },
+      {
+        id: "act:about",
+        group: "Actions",
+        category: "Tools",
+        label: "About Folio & Acknowledgements",
+        keywords: "version license privacy legal credits copyright",
+        icon: <InfoIcon size={14} />,
+        onSelect: () => {
+          setAboutTab("overview");
+          setAboutOpen(true);
+        },
       },
       {
         id: "act:document-chat",
@@ -3621,16 +3681,13 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                               className="sidebar-mini-text-btn"
                               disabled={grp.filePaths.length === 0}
                               onClick={() => {
-                                for (const p of grp.filePaths) {
-                                  if (!tabsRef.current.some((t) => t.path === p)) {
-                                    void loadPath(p);
-                                  }
-                                }
-                                setAiGroupFilter({ name: grp.name, paths: [...grp.filePaths] });
+                                setConnectAiGroupScope({ name: grp.name, paths: [...grp.filePaths] });
+                                setConnectAiScopeMode("group");
                                 setSettingsOpen(false);
                                 setToolsOpen(false);
                                 setFileInfoOpen(false);
-                                setAiOpen(true);
+                                setAiOpen(false);
+                                setConnectAiOpen(true);
                               }}
                             >
                               Connect AI
@@ -4714,15 +4771,18 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       type="button"
                       role="menuitem"
                       className="popover-item"
-                      title="Connect a local Ollama or OpenAI-compatible model"
+                      title="Connect Claude, Cursor, Codex, VS Code, Windsurf, Zed, or ChatGPT via MCP"
                       onClick={() => {
                         setMoreMenuOpen(false);
                         setSettingsOpen(false);
                         setToolsOpen(false);
-                        setAiOpen(true);
+                        setAiOpen(false);
+                        setConnectAiGroupScope(null);
+                        setConnectAiScopeMode(activeDoc && effectiveActiveTab.path ? "file" : "all");
+                        setConnectAiOpen(true);
                       }}
                     >
-                      <SignatureIcon size={14} />
+                      <PlugIcon size={14} />
                       <span>Connect to AI</span>
                     </button>
                     {docKind === "pdf" && (
@@ -4777,6 +4837,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       title="About Folio"
                       onClick={() => {
                         setMoreMenuOpen(false);
+                        setAboutTab("overview");
                         setAboutOpen(true);
                       }}
                     >
@@ -4936,6 +4997,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               docKind={activeDoc.metadata.kind}
               readDocumentText={readActiveDocTextForAi}
               onAskAboutPage={openChatWithPrompt}
+              onConnectAi={() => {
+                setConnectAiGroupScope(null);
+                setConnectAiScopeMode(effectiveActiveTab.path ? "file" : "all");
+                setConnectAiOpen(true);
+              }}
               onNotify={(msg) => setToast(msg)}
             />
           </div>
@@ -5860,6 +5926,15 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           onClose={() => setSettingsOpen(false)}
           onCopyStyledHtml={handleCopyStyledHtml}
           onOpenAi={toggleChat}
+          onOpenConnectAi={() => {
+            setConnectAiGroupScope(null);
+            setConnectAiScopeMode(activeDoc && effectiveActiveTab.path ? "file" : "all");
+            setConnectAiOpen(true);
+          }}
+          onOpenAbout={() => {
+            setAboutTab("overview");
+            setAboutOpen(true);
+          }}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           canExportHtml={canExportHtml}
         />
@@ -6046,6 +6121,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             : undefined
         }
         onAskAi={openChatWithPrompt}
+        onConnectAi={() => {
+          setConnectAiGroupScope(null);
+          setConnectAiScopeMode(effectiveActiveTab.path ? "file" : "all");
+          setConnectAiOpen(true);
+        }}
         onNotify={(msg) => setToast(msg)}
       />
 
@@ -6064,34 +6144,22 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         />
       )}
 
-      {aboutOpen && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="About Folio"
-          onClick={() => setAboutOpen(false)}
-        >
-          <div className="modal-card about-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="about-header">
-              <FolioMark size={48} />
-              <div>
-                <h2>folio</h2>
-                <p className="about-version">Version 0.2.1 · macOS Universal Document Viewer</p>
-              </div>
-            </div>
-            <p className="about-copy">
-              Fast, local-first viewing, editing, annotation, and electronic signing for Markdown, PDF, DOCX, CSV, XLSX, PPTX, JSON, and images.
-            </p>
-            <div className="about-footer">
-              <span className="about-license">MIT OR Apache-2.0</span>
-              <button type="button" className="mac-btn primary" onClick={() => setAboutOpen(false)}>
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConnectAiModal
+        open={connectAiOpen}
+        onClose={() => setConnectAiOpen(false)}
+        activeFileName={activeDoc?.metadata.fileName ?? null}
+        activeFilePath={effectiveActiveTab.path}
+        groupScope={connectAiGroupScope}
+        initialScopeMode={connectAiScopeMode}
+        onOpenChat={() => setAiOpen(true)}
+        onNotify={(msg) => setToast(msg)}
+      />
+
+      <AboutModal
+        open={aboutOpen}
+        initialTab={aboutTab}
+        onClose={() => setAboutOpen(false)}
+      />
 
       <ConfirmCloseModal
         fileName={pendingCloseTab ? tabDisplayTitle(pendingCloseTab) : null}

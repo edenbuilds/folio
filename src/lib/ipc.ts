@@ -231,3 +231,68 @@ export const extractZipAll = (zipPath: string, destDir: string) =>
 
 export const exportFilesToZip = (paths: string[], destZipPath: string) =>
   invoke<ZipExportResult>("export_files_to_zip", { paths, destZipPath });
+
+export interface McpClientStatus {
+  id: string;
+  name: string;
+  description: string;
+  configPath: string | null;
+  configFormat: "json" | "toml" | "snippet" | string;
+  status: "connected" | "detected" | "not_installed" | string;
+  canAutoConnect: boolean;
+  cliCommand: string;
+  configSnippet: string;
+  note: string | null;
+}
+
+export interface McpMergePreview {
+  clientId: string;
+  clientName: string;
+  configPath: string | null;
+  before: string;
+  after: string;
+  cliCommand: string;
+  snippet: string;
+  willCreateFile: boolean;
+  alreadyConnected: boolean;
+  note: string | null;
+}
+
+export interface McpConnectResult {
+  clientId: string;
+  configPath: string;
+  backupPath: string | null;
+  message: string;
+}
+
+export const detectMcpClients = () =>
+  invoke<McpClientStatus[]>("detect_mcp_clients");
+
+export const previewMcpConfigMerge = (
+  clientId: string,
+  scopePaths?: string[] | null
+) =>
+  invoke<McpMergePreview>("preview_mcp_config_merge", {
+    clientId,
+    scopePaths: scopePaths && scopePaths.length > 0 ? scopePaths : null,
+  });
+
+export const connectMcpClient = (
+  clientId: string,
+  scopePaths?: string[] | null
+) =>
+  invoke<McpConnectResult>("connect_mcp_client", {
+    clientId,
+    scopePaths: scopePaths && scopePaths.length > 0 ? scopePaths : null,
+  });
+
+export const disconnectMcpClient = (clientId: string) =>
+  invoke<string>("disconnect_mcp_client", { clientId });
+
+export const installFolioCli = (targetDir?: string | null) =>
+  invoke<string>("install_folio_cli", {
+    targetDir: targetDir ?? null,
+  });
+
+export const installFolioSkills = (target: "claude" | "codex") =>
+  invoke<string>("install_folio_skills", { target });

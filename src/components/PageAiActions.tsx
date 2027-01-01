@@ -6,6 +6,7 @@ import {
   ChevronDownIcon,
   CopyIcon,
   OpenExternalIcon,
+  PlugIcon,
 } from "./Icons";
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
   docKind?: string | null;
   readDocumentText: () => Promise<string>;
   onAskAboutPage: (prefill: string) => void;
+  onConnectAi?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -38,6 +40,7 @@ export function PageAiActions({
   docKind,
   readDocumentText,
   onAskAboutPage,
+  onConnectAi,
   onNotify,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -149,6 +152,20 @@ export function PageAiActions({
             <ChatIcon size={13} />
             <span>Ask about this page</span>
           </button>
+          {onConnectAi && (
+            <button
+              type="button"
+              role="menuitem"
+              className="popover-item"
+              onClick={() => {
+                setOpen(false);
+                onConnectAi();
+              }}
+            >
+              <PlugIcon size={13} />
+              <span>Connect to AI (MCP)</span>
+            </button>
+          )}
           <div className="popover-sep" role="separator" />
           <button type="button" role="menuitem" className="popover-item" onClick={() => void handleOpenProvider("chatgpt")}>
             <OpenExternalIcon size={13} />
