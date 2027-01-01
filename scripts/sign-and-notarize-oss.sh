@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Development-only local signing script. Do NOT publish locally built DMGs;
+# use .github/workflows/release.yml for distributed releases and
+# scripts/verify-release-local.sh to verify built DMGs locally.
+
 export APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:-Developer ID Application: Omkar Sonawane (X62Q8VT4D3)}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-folio}"
 # Use the installed identity and notarytool profile only. Do not let the

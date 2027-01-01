@@ -11,6 +11,7 @@ mod commands;
 mod mcp_connect;
 mod migration;
 mod state;
+mod updater;
 
 use crate::state::{AppState, SessionBackend};
 use folio_core::image::mime_for_image_ext;
@@ -46,8 +47,15 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
             item.accelerator(shortcut).build(app)
         }
     };
-    let app_menu = SubmenuBuilder::new(app, "Folio")
-        .item(&action("about", "About Folio", "")?)
+    #[cfg_attr(not(feature = "oss"), allow(unused_mut))]
+    let mut app_menu_builder = SubmenuBuilder::new(app, "Folio")
+        .item(&action("about", "About Folio", "")?);
+    #[cfg(feature = "oss")]
+    {
+        app_menu_builder = app_menu_builder
+            .item(&action("check-updates", "Check for Updates...", "")?);
+    }
+    let app_menu = app_menu_builder
         .separator()
         .item(&action("settings", "Settings...", "Cmd+,")?)
         .separator()
@@ -544,6 +552,10 @@ pub fn run() {
         commands::uses_native_vibrancy,
         commands::get_samples_dir,
         commands::list_sample_files,
+        commands::open_sample_file,
+        updater::updater_available,
+        updater::check_for_updates,
+        updater::install_update,
         commands::drain_pending_opens,
         commands::open_document,
         commands::get_metadata,
@@ -608,6 +620,10 @@ pub fn run() {
         commands::uses_native_vibrancy,
         commands::get_samples_dir,
         commands::list_sample_files,
+        commands::open_sample_file,
+        updater::updater_available,
+        updater::check_for_updates,
+        updater::install_update,
         commands::drain_pending_opens,
         commands::open_document,
         commands::get_metadata,

@@ -63,82 +63,123 @@ pub fn uses_native_vibrancy() -> bool {
     cfg!(all(target_os = "macos", feature = "oss"))
 }
 
-fn sample_dir_candidates(home: &Path) -> Vec<PathBuf> {
-    #[cfg_attr(not(feature = "mas"), allow(unused_mut))]
-    let mut out = vec![home.join("Documents").join("folio-samples")];
-    // For sandboxed MAS builds, HOME points inside the app container.
-    #[cfg(feature = "mas")]
-    {
-        let home_str = home.to_string_lossy();
-        if let Some(idx) = home_str.find("/Library/Containers/") {
-            let real_home = PathBuf::from(&home_str[..idx]);
-            let real_samples = real_home.join("Documents").join("folio-samples");
-            if real_samples != out[0] {
-                out.push(real_samples);
-            }
+fn bundled_samples_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let bundled = res_dir.join("samples");
+        if bundled.is_dir() {
+            return Some(bundled);
         }
     }
-    out
-}
-
-/// Returns the resolved path to `~/Documents/folio-samples` when available,
-/// suitable for passing as `defaultPath` to the native Open dialog.
-#[tauri::command]
-pub fn get_samples_dir() -> Option<String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    for dir in sample_dir_candidates(&home) {
-        match std::fs::metadata(&dir) {
-            Ok(meta) if meta.is_dir() => return Some(dir.to_string_lossy().into_owned()),
-            // Inside App Sandbox, stat() on ~/Documents returns PermissionDenied;
-            // NSOpenPanel runs out-of-process via Powerbox and can still navigate there.
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                return Some(dir.to_string_lossy().into_owned());
-            }
-            _ => continue,
-        }
+    let dev_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources")
+        .join("samples");
+    if dev_dir.is_dir() {
+        return Some(dev_dir);
     }
     None
 }
 
-/// Lists supported document files inside `~/Documents/folio-samples` for the Welcome screen.
-#[tauri::command]
-pub fn list_sample_files() -> Vec<SampleFileInfo> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+fn user_samples_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
+    use tauri::Manager;
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| ViewerError::Parse(format!("Could not resolve app data directory: {e}")))?;
+    Ok(base.join("samples"))
+}
+
+fn is_safe_sample_name(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('.') || name.contains('/') || name.contains('\\') || name.contains('\0') {
+        return false;
+    }
+    !name.contains("..")
+}
+
+fn copy_sample_no_clobber(src_dir: &Path, dst_dir: &Path, name: &str) -> Result<PathBuf> {
+    if !is_safe_sample_name(name) {
+        return Err(ViewerError::Parse("Invalid sample file name.".into()));
+    }
+    let src = src_dir.join(name);
+    if !src.is_file() {
+        return Err(ViewerError::NotFound(format!("Sample file not found: {name}")));
+    }
+    std::fs::create_dir_all(dst_dir)?;
+    let dst = dst_dir.join(name);
+    if !dst.exists() {
+        let mut reader = std::fs::File::open(&src)?;
+        let mut writer = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dst)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Ok(dst);
+            }
+            Err(e) => return Err(e.into()),
+        };
+        std::io::copy(&mut reader, &mut writer)?;
+        writer.sync_all()?;
+    }
+    Ok(dst)
+}
+
+fn list_samples_in_dir(dir: &Path) -> Vec<SampleFileInfo> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for dir in sample_dir_candidates(&home) {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if !meta.is_file() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let Ok(kind) = detect_doc_kind(&path) else {
-                continue;
-            };
-            out.push(SampleFileInfo {
-                name,
-                path: path.to_string_lossy().into_owned(),
-                kind,
-                size_bytes: meta.len(),
-            });
+        if !meta.is_file() {
+            continue;
         }
-        if !out.is_empty() {
-            break;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_safe_sample_name(&name) {
+            continue;
         }
+        let Ok(kind) = detect_doc_kind(&path) else {
+            continue;
+        };
+        out.push(SampleFileInfo {
+            name,
+            path: path.to_string_lossy().into_owned(),
+            kind,
+            size_bytes: meta.len(),
+        });
     }
     out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
     out
+}
+
+/// Returns the resolved bundled samples directory when available.
+#[tauri::command]
+pub fn get_samples_dir(app: tauri::AppHandle) -> Option<String> {
+    bundled_samples_dir(&app).map(|d| d.to_string_lossy().into_owned())
+}
+
+/// Lists the three self-contained sample files bundled inside the app resources.
+#[tauri::command]
+pub fn list_sample_files(app: tauri::AppHandle) -> Vec<SampleFileInfo> {
+    let Some(dir) = bundled_samples_dir(&app) else {
+        return Vec::new();
+    };
+    list_samples_in_dir(&dir)
+}
+
+/// Copies a bundled sample into the per-user app data directory (no-clobber)
+/// and returns the writable path so the signed app bundle is never modified.
+#[tauri::command]
+pub fn open_sample_file(name: String, app: tauri::AppHandle) -> Result<String> {
+    let src_dir = bundled_samples_dir(&app)
+        .ok_or_else(|| ViewerError::NotFound("Bundled sample files directory not found.".into()))?;
+    let dst_dir = user_samples_dir(&app)?;
+    let dst = copy_sample_no_clobber(&src_dir, &dst_dir, &name)?;
+    Ok(dst.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -3128,5 +3169,54 @@ mod tests {
             Some("pandoc 3.1.11".to_string())
         );
         assert_eq!(parse_pandoc_version(b"\n  \n"), None);
+    }
+
+    #[test]
+    fn bundled_samples_exist_parse_and_copy_without_clobber() {
+        let bundled_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("samples");
+        let items = list_samples_in_dir(&bundled_dir);
+        assert_eq!(items.len(), 3, "Expected exactly 3 bundled sample files");
+
+        let total_bytes: u64 = items.iter().map(|i| i.size_bytes).sum();
+        assert!(total_bytes < 150 * 1024, "Bundled samples exceed 150 KB: {total_bytes}");
+
+        for item in &items {
+            let p = Path::new(&item.path);
+            match item.kind {
+                DocKind::Markdown => {
+                    let md = markdown::parse_markdown_file(p).unwrap();
+                    assert!(md.raw_markdown.contains("Harbor Lantern"));
+                }
+                DocKind::Csv => {
+                    let idx = tabular::CsvIndex::build(p, b',').unwrap();
+                    assert!(idx.data_row_count > 0);
+                    let raw = std::fs::read_to_string(p).unwrap();
+                    assert!(raw.contains("Harbor Lantern"));
+                }
+                DocKind::Pdf => {
+                    let size = pdf::validate_pdf_size(p).unwrap();
+                    assert!(size > 0);
+                    let raw = std::fs::read(p).unwrap();
+                    assert!(raw.starts_with(b"%PDF-"));
+                }
+                other => panic!("Unexpected bundled sample kind: {other:?}"),
+            }
+        }
+
+        let tmp = std::env::temp_dir().join(format!("folio-samples-copy-{}", Uuid::new_v4()));
+        let first = copy_sample_no_clobber(&bundled_dir, &tmp, "Welcome to Folio.md").unwrap();
+        std::fs::write(&first, "# User edited copy\n").unwrap();
+        let second = copy_sample_no_clobber(&bundled_dir, &tmp, "Welcome to Folio.md").unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            std::fs::read_to_string(&second).unwrap(),
+            "# User edited copy\n",
+            "Repeated open must not overwrite edited copy"
+        );
+        assert!(copy_sample_no_clobber(&bundled_dir, &tmp, "../Cargo.toml").is_err());
+        assert!(copy_sample_no_clobber(&bundled_dir, &tmp, "sub/file.md").is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

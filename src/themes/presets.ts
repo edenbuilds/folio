@@ -40,6 +40,7 @@ export interface UserThemeSettings {
   compactToolbar: boolean;
   readingGuides: boolean;
   experimentalFeatures: boolean;
+  autoCheckUpdates: boolean;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -147,6 +148,7 @@ export const DEFAULT_THEME_SETTINGS: UserThemeSettings = {
   compactToolbar: false,
   readingGuides: false,
   experimentalFeatures: false,
+  autoCheckUpdates: true,
 };
 
 const STORAGE_KEY = "folio.themeSettings.v1";
@@ -198,6 +200,8 @@ export function loadThemeSettings(): UserThemeSettings {
       readingGuides: typeof parsed.readingGuides === "boolean" ? parsed.readingGuides : false,
       experimentalFeatures:
         typeof parsed.experimentalFeatures === "boolean" ? parsed.experimentalFeatures : false,
+      autoCheckUpdates:
+        typeof parsed.autoCheckUpdates === "boolean" ? parsed.autoCheckUpdates : true,
     };
   } catch {
     return DEFAULT_THEME_SETTINGS;

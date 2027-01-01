@@ -1362,7 +1362,7 @@ test("scoped select-all selects only active document content and preserves input
   assert.match(appCss, /\.right-inspector :is\(input, textarea, \[contenteditable="true"\], \.chat-thread\)\s*\{[\s\S]*?user-select:\s*text/);
 });
 
-test("icons use lucide-react with zero inline UI SVGs, zero emoji/glyph icons, and v0.3.2 manifests", async () => {
+test("icons use lucide-react with zero inline UI SVGs, zero emoji/glyph icons, and v0.3.3 manifests", async () => {
   const { readdirSync, readFileSync, statSync } = await import("node:fs");
   const { join } = await import("node:path");
   const {
@@ -1411,11 +1411,11 @@ test("icons use lucide-react with zero inline UI SVGs, zero emoji/glyph icons, a
     }
   }
 
-  // Version consistency at 0.3.2.
+  // Version consistency at 0.3.3.
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const tauriConf = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
-  assert.equal(pkg.version, "0.3.2");
-  assert.equal(tauriConf.version, "0.3.2");
+  assert.equal(pkg.version, "0.3.3");
+  assert.equal(tauriConf.version, "0.3.3");
 
   // Responsive preview helpers and shortcuts.
   assert.equal(shortcutAction({ key: "1", metaKey: true, altKey: true }), "preview-fit");

@@ -114,14 +114,18 @@ import {
   type FriendlyError,
 } from "./lib/format";
 import {
+  checkForUpdates,
   closeDocument,
   detectStaleMcpEntries,
   drainPendingOpens,
   exportHtml,
+  installUpdate,
   listSampleFiles,
   openDocument,
+  openSampleFile,
   promptSaveAs,
   updateStaleMcpEntries,
+  updaterAvailable as fetchUpdaterAvailable,
   usesNativeVibrancy,
   writeBinaryFile,
   type StaleMcpClientEntry,
@@ -777,6 +781,9 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [staleMcpEntries, setStaleMcpEntries] = useState<StaleMcpClientEntry[]>([]);
   const [updatingStaleMcp, setUpdatingStaleMcp] = useState(false);
+  const [isUpdaterSupported, setIsUpdaterSupported] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const checkingUpdatesRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -819,6 +826,79 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [sidebarListFilter, setSidebarListFilter] = useState("");
   const [sampleFiles, setSampleFiles] = useState<SampleFileInfo[]>([]);
   const [themeSettings, setThemeSettings] = useState<UserThemeSettings>(() => loadThemeSettings());
+  const autoCheckUpdatesRef = useRef(themeSettings.autoCheckUpdates);
+  autoCheckUpdatesRef.current = themeSettings.autoCheckUpdates;
+
+  const handleCheckForUpdates = useCallback(async (silent = false) => {
+    if (checkingUpdatesRef.current) return;
+    checkingUpdatesRef.current = true;
+    if (!silent) {
+      setCheckingUpdates(true);
+      setToast("Checking for updates...");
+    }
+    try {
+      const result = await checkForUpdates();
+      if (result.status === "available" && result.availableVersion) {
+        const hasDirty = tabsRef.current.some((t) => t.isDirty);
+        const dirtyNote = hasDirty
+          ? "\n\nYou have unsaved changes. Save your documents before restarting."
+          : "";
+        const notes = result.body ? `\n\n${result.body.slice(0, 400)}` : "";
+        const confirmed = window.confirm(
+          `Folio v${result.availableVersion} is available (current: v${result.currentVersion}).${notes}${dirtyNote}\n\nInstall now and restart Folio?`
+        );
+        if (!confirmed) {
+          setToast(`Update v${result.availableVersion} skipped for now.`);
+          return;
+        }
+        if (tabsRef.current.some((t) => t.isDirty)) {
+          setToast("Save or close unsaved tabs before installing the update.");
+          return;
+        }
+        setToast(`Downloading Folio v${result.availableVersion}...`);
+        const installed = await installUpdate();
+        setToast(installed.message);
+        return;
+      }
+      if (!silent || result.status === "error") {
+        if (!silent) setToast(result.message);
+      }
+    } catch (err) {
+      if (!silent) {
+        setToast(`Could not check for updates: ${formatError(err)}`);
+      }
+    } finally {
+      checkingUpdatesRef.current = false;
+      if (!silent) setCheckingUpdates(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchUpdaterAvailable()
+      .then((supported) => {
+        if (cancelled) return;
+        setIsUpdaterSupported(supported);
+        if (!supported || !autoCheckUpdatesRef.current) return;
+        const key = "folio.lastUpdateCheckAt";
+        const now = Date.now();
+        const last = Number(localStorage.getItem(key) || "0");
+        const oneDayMs = 24 * 60 * 60 * 1000;
+        if (Number.isFinite(last) && now - last < oneDayMs) return;
+        localStorage.setItem(key, String(now));
+        window.setTimeout(() => {
+          if (!cancelled && autoCheckUpdatesRef.current) {
+            void handleCheckForUpdates(true);
+          }
+        }, 4000);
+      })
+      .catch(() => {
+        // Silent outside Tauri.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [handleCheckForUpdates]);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getSystemPrefersDark());
   const [pendingCloseTabId, setPendingCloseTabId] = useState<string | null>(null);
   const [focusMode, setFocusMode] = useState(false);
@@ -2246,6 +2326,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         setAboutTab("overview");
         setAboutOpen(true);
         break;
+      case "check-updates":
+        setPaletteOpen(false);
+        setSettingsOpen(false);
+        void handleCheckForUpdates(false);
+        break;
       case "help-acknowledgements":
         setPaletteOpen(false);
         setSettingsOpen(false);
@@ -2728,6 +2813,18 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     else if (kind === "tabular") tabularRefs.current[currentTabId]?.jumpToRow(n);
   };
 
+  const handleOpenSample = useCallback(
+    async (sample: SampleFileInfo) => {
+      try {
+        const copyPath = await openSampleFile(sample.name);
+        await loadPath(copyPath);
+      } catch {
+        await loadPath(sample.path);
+      }
+    },
+    [loadPath]
+  );
+
   const handleSelectHeading = (id: string) => {
     setActiveHeadingId(id);
     if (activeDoc?.initial.kind === "json") {
@@ -2860,7 +2957,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         active: openPaths.has(sample.path),
         icon: <FileKindIcon kind={fileBadgeFromDocKind(sample.kind, sample.name)} />,
         onSelect: () => {
-          void loadPath(sample.path);
+          void handleOpenSample(sample);
         },
       }));
       return [...tabItems, ...recentItems, ...sampleItems];
@@ -3119,6 +3216,33 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           setAboutOpen(true);
         },
       },
+      ...(isUpdaterSupported
+        ? [
+            {
+              id: "act:check-updates",
+              group: "Actions",
+              category: "Tools" as const,
+              label: checkingUpdates ? "Checking for Updates..." : "Check for Updates...",
+              keywords: "update upgrade release version signed",
+              icon: <InfoIcon />,
+              onSelect: () => {
+                void handleCheckForUpdates(false);
+              },
+            },
+          ]
+        : []),
+      ...sampleFiles.map((sample): PaletteItem => ({
+        id: `act:open-sample:${sample.name}`,
+        group: "Sample Files",
+        category: "Files",
+        label: `Open Sample: ${sample.name}`,
+        hint: `${formatBytes(sample.sizeBytes)} · Bundled sample`,
+        keywords: `open sample ${sample.kind} ${sample.name} harbor lantern`,
+        icon: <FileKindIcon kind={fileBadgeFromDocKind(sample.kind, sample.name)} />,
+        onSelect: () => {
+          void handleOpenSample(sample);
+        },
+      })),
       ...(themeSettings.experimentalFeatures
         ? [
             {
@@ -4356,6 +4480,22 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       <InfoIcon />
                       <span>About Folio</span>
                     </button>
+                    {isUpdaterSupported && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="popover-item"
+                        disabled={checkingUpdates}
+                        title="Check for signed Folio updates"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleCheckForUpdates(false);
+                        }}
+                      >
+                        <InfoIcon />
+                        <span>{checkingUpdates ? "Checking for Updates..." : "Check for Updates..."}</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -5028,7 +5168,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                               <button
                                 className="recent-item"
                                 type="button"
-                                onClick={() => void loadPath(sample.path)}
+                                onClick={() => void handleOpenSample(sample)}
                                 title={sample.name}
                               >
                                 <span className="recent-item-left">
@@ -5379,6 +5519,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             setAboutOpen(true);
           }}
           onOpenShortcuts={() => setShortcutsOpen(true)}
+          onCheckForUpdates={() => void handleCheckForUpdates(false)}
+          updaterAvailable={isUpdaterSupported}
           canExportHtml={canExportHtml}
         />
 

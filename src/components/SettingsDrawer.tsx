@@ -67,6 +67,8 @@ interface Props {
   onOpenConnectAi: () => void;
   onOpenAbout: () => void;
   onOpenShortcuts: () => void;
+  onCheckForUpdates: () => void;
+  updaterAvailable: boolean;
   canExportHtml: boolean;
 }
 
@@ -82,6 +84,8 @@ export function SettingsDrawer({
   onOpenConnectAi,
   onOpenAbout,
   onOpenShortcuts,
+  onCheckForUpdates,
+  updaterAvailable,
   canExportHtml,
 }: Props) {
   const update = <K extends keyof UserThemeSettings>(key: K, val: UserThemeSettings[K]) =>
@@ -183,6 +187,15 @@ export function SettingsDrawer({
                 checked={settings.readingGuides}
                 onToggle={() => update("readingGuides", !settings.readingGuides)}
               />
+              {updaterAvailable && (
+                <MacSwitchRow
+                  id="switch-auto-updates"
+                  label="Automatic update checks"
+                  description="Check GitHub Releases once a day for signed updates."
+                  checked={settings.autoCheckUpdates}
+                  onToggle={() => update("autoCheckUpdates", !settings.autoCheckUpdates)}
+                />
+              )}
             </div>
           </section>
 
@@ -357,8 +370,24 @@ export function SettingsDrawer({
                   <InfoIcon />
                   <span>About Folio &amp; Acknowledgements</span>
                 </span>
-                <span className="kbd-pill">v0.3.2</span>
+                <span className="kbd-pill">v0.3.3</span>
               </button>
+              {updaterAvailable && (
+                <button
+                  className="drawer-link-row"
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onCheckForUpdates();
+                  }}
+                >
+                  <span className="drawer-link-left">
+                    <InfoIcon />
+                    <span>Check for Updates...</span>
+                  </span>
+                  <span className="kbd-pill">Signed</span>
+                </button>
+              )}
             </div>
           </section>
 

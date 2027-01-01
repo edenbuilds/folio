@@ -85,10 +85,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Frontend typecheck and production build
+      - name: Frontend typecheck, build, and tests
         run: |
           npm run typecheck
           npm run build
+          node --test tests/*.test.mjs
 
       - name: Build universal folio-mcp sidecar
         run: ./scripts/build-mcp-sidecar.sh --universal
@@ -108,6 +109,8 @@ jobs:
           APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           for v in APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_NOTARY_KEY_P8_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
@@ -126,6 +129,8 @@ jobs:
           APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           TMPDIR_SEC="$(mktemp -d)"
@@ -179,6 +184,13 @@ jobs:
           codesign --verify --strict --verbose=2 "$MAIN_BIN"
           codesign --verify --strict --deep --verbose=2 "$APP"
 
+          # Verify bundled folio-mcp answers MCP initialize over stdio.
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"1.0"}}}\n' \
+            | "$MCP_BIN" | grep -q '"protocolVersion"' || {
+              echo "Error: bundled folio-mcp failed MCP initialize smoke test" >&2
+              exit 1
+            }
+
           # Verify every Mach-O inside the app bundle is universal (arm64 + x86_64)
           while IFS= read -r -d '' bin; do
             if grep -q "Mach-O" <<<"$(file -b "$bin")"; then
@@ -192,18 +204,32 @@ jobs:
           done < <(find "$APP" -type f -print0)
 
           mkdir -p dist-release
+          STAGE_DMG="$(mktemp -d)"
+          ditto "$APP" "$STAGE_DMG/Folio.app"
+          ln -s /Applications "$STAGE_DMG/Applications"
           OUT_DMG="dist-release/Folio-${VERSION}-universal.dmg"
-          hdiutil create -volname "Folio" -srcfolder "$APP" -ov -format UDZO "$OUT_DMG"
+          hdiutil create -volname "Folio" -srcfolder "$STAGE_DMG" -ov -format ULFO "$OUT_DMG"
+          rm -rf "$STAGE_DMG"
           codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$OUT_DMG"
 
           xcrun notarytool submit "$OUT_DMG" \
             --key "$API_KEY_FILE" \
             --key-id "$APPLE_NOTARY_KEY_ID" \
             --issuer "$APPLE_NOTARY_ISSUER_ID" \
-            --wait
+            --wait --output-format json > "$TMPDIR_SEC/notary.json"
+          cat "$TMPDIR_SEC/notary.json"
+          if [ "$(plutil -extract status raw "$TMPDIR_SEC/notary.json")" != "Accepted" ]; then
+            echo "Error: notarization was not Accepted" >&2
+            exit 1
+          fi
           xcrun stapler staple "$OUT_DMG"
           xcrun stapler validate "$OUT_DMG"
           spctl --assess --type open --context context:primary-signature --verbose "$OUT_DMG"
+
+          # Generate signed updater archive and latest.json when updater key secrets are configured.
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            ./scripts/build-updater-manifest.sh "$APP" "$VERSION" dist-release
+          fi
 
       - name: Generate checksums and lightweight dependency SBOM
         env:
@@ -275,6 +301,9 @@ jobs:
           files: |
             dist-release/Folio-${{ needs.build-and-sign.outputs.version }}-universal.dmg
             dist-release/Folio-${{ needs.build-and-sign.outputs.version }}-universal.dmg.sha256
+            dist-release/Folio.app.tar.gz
+            dist-release/Folio.app.tar.gz.sig
+            dist-release/latest.json
             dist-release/SHA256SUMS
             dist-release/Folio-${{ needs.build-and-sign.outputs.version }}-sbom.json
             dist-release/THIRD-PARTY-NOTICES.md

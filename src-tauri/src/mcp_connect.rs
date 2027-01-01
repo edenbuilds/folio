@@ -1244,7 +1244,7 @@ case "$cmd" in
     usage
     ;;
   --version|-v)
-    echo "folio 0.3.2"
+    echo "folio 0.3.3"
     ;;
   *)
     echo "Unknown command: $cmd" >&2

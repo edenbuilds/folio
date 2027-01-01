@@ -2,6 +2,42 @@
 
 All notable changes to Folio will be documented in this file.
 
+## [0.3.3] - 2027-01-02
+
+### Added
+- **Bundled `folio-mcp` sidecar:** Packaged as a universal (`arm64` + `x86_64`) Tauri `externalBin` inside `Folio.app/Contents/MacOS/folio-mcp`, signed with Developer ID, Hardened Runtime, and timestamp (no App Sandbox on the direct helper). Added `scripts/build-mcp-sidecar.sh`, App Translocation detection, and startup detection for stale client config entries.
+- **Signed auto-updates (OSS only):** Configured `tauri-plugin-updater` in `src-tauri/tauri.oss.conf.json` with minisign public key verification and GitHub Releases `latest.json` endpoint. Added Rust `check_for_updates` / `install_update` commands, **Check for Updates...** in the macOS app menu, Settings, More menu, and `Cmd+K`, daily automatic check toggle (default on), calm offline/error notices, and unsaved-tab warnings. Added `scripts/build-updater-manifest.sh`. Mac App Store builds exclude the updater completely.
+- **Bundled sample files:** Added three small self-contained original files in `src-tauri/resources/samples/` (`Welcome to Folio.md`, `Folio sample.csv`, and two-page `Folio sample.pdf`, under 10 KB total) sharing the searchable phrase `"Harbor Lantern"`. Accessible from Home on a clean install (labeled "Sample") and from `Cmd+K` ("Open Sample"), copied no-clobber into user app data so edits never modify the signed app bundle.
+- **CI and local verification:** Expanded `.github/workflows/ci.yml` and `release.yml` to run `node --test tests/*.test.mjs`, `cargo test --workspace --locked`, `folio-mcp` smoke tests, explicit notarization `Accepted` status checks, ULFO universal DMG packaging with `/Applications` symlink, and updater artifact publishing. Added `scripts/verify-release-local.sh` for full local release verification (including DMG size < 10 MB, universal `lipo`, `codesign`, `spctl`, and secret scan).
+- **Security contact and docs:** Updated `README.md`, `CHANGELOG.md`, `SECURITY.md`, `PRIVACY.md`, `CONTRIBUTING.md`, and `AboutModal.tsx` with `omkar@affiniti.tech` and GitHub private vulnerability reporting.
+
+### Changed
+- **Calm UI declutter (>50% reduction in always-visible controls):** Consolidated chrome into one top bar, switched the left sidebar to document-only navigation (hidden on Home), simplified Home to one drop area and one Recents list, neutralized format badges (reserving lime for citations and the logo), adopted macOS system typography with Geist headings, switched spreadsheets to `A, B, C...` headers with sheets solely in the sidebar, tucked E-Sign/redaction/conversions/ZIP export behind `Cmd+K` and More menus, and gated Canvas, Plugins, Groups & Tags, Custom CSS, and In-app Chat behind a single **Experimental features** toggle (default OFF). See [docs/declutter-audit.md](docs/declutter-audit.md).
+- **Direct OSS sandbox removal:** Removed `com.apple.security.app-sandbox` from `src-tauri/Entitlements.direct.plist` (Hardened Runtime retained) so **Connect to AI** writes directly to real AI client config files with timestamped backups and preserved permissions. Added one-time non-destructive migration from older sandbox containers (`src-tauri/src/migration.rs`). Mac App Store builds stay sandboxed.
+
+### Security (Breaking)
+- **Deny-by-default MCP scope:** `folio-mcp` and its `--json` CLI now deny all document reads, searches, listings, resources, prompts, and exports when `FOLIO_MCP_SCOPE_PATHS` is unset, empty, or contains only invalid entries. Existing unscoped AI client configs must be reconnected via **Connect to AI**.
+- **Scoped, no-clobber ZIP export:** `export_zip` requires an explicit `FOLIO_MCP_EXPORT_DIR`, validates canonicalized parent directories against traversal and symlink escapes, fails if any input disappears, and writes atomically with no-clobber guarantees. Applied no-clobber protection to UI ZIP exports as well.
+
+## [0.3.2] - 2027-01-01
+
+### Fixed
+- **Scoped `Cmd+A` select-all:** Stopped closed modal backdrops and stale selectors from swallowing `Cmd+A` inside active documents and inputs.
+- **Icon standardization:** Migrated all UI icons to per-icon `lucide-react` imports standardized at 16px / 18px with consistent stroke weight and zero inline UI SVGs.
+- **Responsive preview:** Hardened viewport preset sizing, orientation rotation, and `Cmd+Alt+1..5` / `Cmd+Alt+R` shortcuts.
+
+## [0.3.1] - 2027-01-01
+
+### Changed
+- **Release size optimization:** Tuned LTO, stripping, font loading, lazy-loaded frontend chunks, and ULFO DMG compression.
+- **Editor and inspector upgrade:** Upgraded the MIT Tiptap editor, added the collapsible Right Inspector sidebar, and refined 8px-grid spacing.
+
+## [0.3.0] - 2027-01-01
+
+### Added
+- **Connect to AI:** Added local stdio MCP configuration preview, timestamped backups, safe merge, and disconnect for 9 AI clients, plus the `folio` CLI wrapper, Claude/Codex Skills pack, and declarative plugin manifests.
+- **Expanded workspace tools:** Added JSON viewer/schema tools, PDF E-Sign with SHA-256 audit trail, ZIP archive browsing and batch export, About/Legal modal, `PRIVACY.md`, and complete third-party license notices.
+
 ## [0.2.1] - 2027-01-01
 
 ### Fixed

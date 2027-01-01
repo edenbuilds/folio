@@ -18,10 +18,12 @@ Requirements:
 npm ci
 npm run typecheck
 npm run build
-cargo test -p folio-core
-cargo clippy -p folio-core --all-targets -- -D warnings
-cargo check -p folio --no-default-features --features mas
-cargo check -p folio --no-default-features --features oss
+node --test tests/*.test.mjs
+cargo test --workspace --locked
+cargo clippy -p folio-core -p folio-mcp --all-targets --locked -- -D warnings
+cargo check -p folio --no-default-features --features mas --locked
+cargo check -p folio --no-default-features --features oss --locked
+./scripts/verify-release-local.sh
 ```
 
 ## Development Rules

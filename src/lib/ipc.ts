@@ -22,6 +22,29 @@ export const getSamplesDir = () => invoke<string | null>("get_samples_dir");
 
 export const listSampleFiles = () => invoke<SampleFileInfo[]>("list_sample_files");
 
+export const openSampleFile = (name: string) => invoke<string>("open_sample_file", { name });
+
+export interface UpdateCheckResult {
+  status: "available" | "up_to_date" | "offline" | "error" | "unavailable";
+  currentVersion: string;
+  availableVersion?: string | null;
+  body?: string | null;
+  date?: string | null;
+  message: string;
+}
+
+export interface UpdateInstallResult {
+  status: "up_to_date" | "error" | "offline" | "unavailable";
+  version?: string | null;
+  message: string;
+}
+
+export const updaterAvailable = () => invoke<boolean>("updater_available");
+
+export const checkForUpdates = () => invoke<UpdateCheckResult>("check_for_updates");
+
+export const installUpdate = () => invoke<UpdateInstallResult>("install_update");
+
 export const drainPendingOpens = () => invoke<string[]>("drain_pending_opens");
 
 export const openDocument = (path: string) =>

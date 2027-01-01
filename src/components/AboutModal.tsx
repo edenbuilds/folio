@@ -61,7 +61,7 @@ export function AboutModal({ open, initialTab = "overview", onClose }: Props) {
           <div className="about-brand-row">
             <FolioMark size={56} />
             <div>
-              <h2>Folio v0.3.2</h2>
+              <h2>Folio v0.3.3</h2>
               <p className="about-version">Copyright (c) 2026-2027 Omkar Sonawane / edenbuilds</p>
               <span className="about-license-chip">MIT OR Apache-2.0</span>
             </div>
@@ -115,7 +115,7 @@ export function AboutModal({ open, initialTab = "overview", onClose }: Props) {
               <div className="about-meta-grid">
                 <div>
                   <span className="about-meta-label">Version</span>
-                  <strong>0.3.2</strong>
+                  <strong>0.3.3</strong>
                 </div>
                 <div>
                   <span className="about-meta-label">License</span>
@@ -174,7 +174,7 @@ export function AboutModal({ open, initialTab = "overview", onClose }: Props) {
                 <li>MCP auto-connect creates a timestamped <code>.folio-backup</code> before merging only the <code>folio</code> server entry.</li>
               </ul>
               <p className="about-small-note">
-                See <code>PRIVACY.md</code> and <code>SECURITY.md</code> in the repository for full details.
+                Security contact: <code>omkar@affiniti.tech</code> or GitHub private advisories (<code>github.com/edenbuilds/folio/security/advisories/new</code>). See <code>PRIVACY.md</code> and <code>SECURITY.md</code> for details.
               </p>
             </div>
           )}
