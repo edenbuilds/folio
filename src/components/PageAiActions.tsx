@@ -114,7 +114,7 @@ export function PageAiActions({
           onClick={() => void handleCopyMarkdown()}
           title="Copy whole document as clean Markdown for AI"
         >
-          {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+          {copied ? <CheckIcon /> : <CopyIcon />}
           <span>{copied ? "Copied" : "Copy for AI"}</span>
         </button>
         <button
@@ -126,18 +126,18 @@ export function PageAiActions({
           title="More AI actions"
           onClick={() => setOpen((v) => !v)}
         >
-          <ChevronDownIcon size={11} />
+          <ChevronDownIcon />
         </button>
       </div>
 
       {open && (
         <div className="page-ai-menu" role="menu">
           <button type="button" role="menuitem" className="popover-item" onClick={() => void handleCopyMarkdown()}>
-            <CopyIcon size={13} />
+            <CopyIcon />
             <span>Copy Markdown for AI</span>
           </button>
           <button type="button" role="menuitem" className="popover-item" onClick={() => void handleAsk()}>
-            <ChatIcon size={13} />
+            <ChatIcon />
             <span>Ask about this page</span>
           </button>
           {onConnectAi && (
@@ -150,17 +150,17 @@ export function PageAiActions({
                 onConnectAi();
               }}
             >
-              <PlugIcon size={13} />
+              <PlugIcon />
               <span>Connect to AI (MCP)</span>
             </button>
           )}
           <div className="popover-sep" role="separator" />
           <button type="button" role="menuitem" className="popover-item" onClick={() => void handleOpenProvider("chatgpt")}>
-            <OpenExternalIcon size={13} />
+            <OpenExternalIcon />
             <span>Open in ChatGPT</span>
           </button>
           <button type="button" role="menuitem" className="popover-item" onClick={() => void handleOpenProvider("claude")}>
-            <OpenExternalIcon size={13} />
+            <OpenExternalIcon />
             <span>Open in Claude</span>
           </button>
         </div>

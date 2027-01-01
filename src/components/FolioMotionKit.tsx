@@ -257,7 +257,7 @@ export function Stepper({
             <>
               <span className="fm-step-circle" aria-hidden="true">
                 {isComplete ? (
-                  <CheckIcon size={12} />
+                  <CheckIcon />
                 ) : (
                   index + 1
                 )}

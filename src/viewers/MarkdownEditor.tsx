@@ -349,7 +349,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
                 aria-label="Undo"
                 title="Undo (Cmd+Z)"
               >
-                <UndoIcon size={15} />
+                <UndoIcon />
               </button>
               <button
                 type="button"
@@ -359,7 +359,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
                 aria-label="Redo"
                 title="Redo (Cmd+Shift+Z)"
               >
-                <RedoIcon size={15} />
+                <RedoIcon />
               </button>
               <span className="editor-bar-sep" aria-hidden="true" />
               <button
@@ -371,7 +371,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
                 aria-label="Insert Table"
                 title="Insert Table"
               >
-                <TableIcon size={15} />
+                <TableIcon />
               </button>
               <button
                 type="button"
@@ -380,7 +380,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
                 aria-label="Insert Code Block"
                 title="Insert Code Block"
               >
-                <CodeBlockIcon size={15} />
+                <CodeBlockIcon />
               </button>
               <span className="editor-bar-meta" aria-live="polite">
                 {lineCount.toLocaleString()} {lineCount === 1 ? "line" : "lines"}

@@ -408,11 +408,11 @@ export function SelectionActionBar({
     >
       <div className="selection-action-row">
         <button type="button" className="sel-btn" onClick={() => void handleCopy()} title="Copy plain text">
-          {copiedKey === "copy" ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+          {copiedKey === "copy" ? <CheckIcon /> : <CopyIcon />}
           <span>Copy</span>
         </button>
         <button type="button" className="sel-btn" onClick={() => void handleCopyMd()} title="Copy as Markdown">
-          {copiedKey === "md" ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+          {copiedKey === "md" ? <CheckIcon /> : <CopyIcon />}
           <span>Copy MD</span>
         </button>
         {canEdit && onEdit && (
@@ -425,7 +425,7 @@ export function SelectionActionBar({
             }}
             title="Edit document (Cmd+E)"
           >
-            <EditIcon size={12} />
+            <EditIcon />
             <span>Edit</span>
           </button>
         )}
@@ -441,7 +441,7 @@ export function SelectionActionBar({
           }}
           title="Highlight selection"
         >
-          <HighlightIcon size={12} />
+          <HighlightIcon />
           <span>Highlight</span>
         </button>
         <button
@@ -450,11 +450,11 @@ export function SelectionActionBar({
           onClick={() => setCommentOpen((v) => !v)}
           title="Add comment annotation"
         >
-          <CommentIcon size={12} />
+          <CommentIcon />
           <span>Comment</span>
         </button>
         <button type="button" className="sel-btn" onClick={() => void handleScreenshot()} title="Screenshot selection as PNG">
-          <CameraIcon size={12} />
+          <CameraIcon />
           <span>PNG</span>
         </button>
         {canCrop && onCrop && (
@@ -467,17 +467,17 @@ export function SelectionActionBar({
             }}
             title="Crop region"
           >
-            <CropIcon size={12} />
+            <CropIcon />
             <span>Crop</span>
           </button>
         )}
         <span className="sel-divider" aria-hidden="true" />
         <button type="button" className="sel-btn sel-btn-ai" onClick={handleAskAi} title="Ask Document Chat about selection">
-          <ChatIcon size={12} />
+          <ChatIcon />
           <span>Ask AI</span>
         </button>
         <button type="button" className="sel-btn" onClick={() => void handleCopyForAi()} title="Copy Markdown with file and section context for AI">
-          {copiedKey === "ai" ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+          {copiedKey === "ai" ? <CheckIcon /> : <CopyIcon />}
           <span>Copy for AI</span>
         </button>
         {onConnectAi && (
@@ -490,7 +490,7 @@ export function SelectionActionBar({
             }}
             title="Connect this file to an AI client via MCP"
           >
-            <PlugIcon size={12} />
+            <PlugIcon />
             <span>Connect AI</span>
           </button>
         )}

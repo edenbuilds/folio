@@ -9,7 +9,7 @@ import {
   CloseIcon,
   ExportIcon,
   FileTextIcon,
-  KindBadge,
+  FileKindIcon,
   PrinterIcon,
   SearchIcon,
 } from "./Icons";
@@ -366,7 +366,7 @@ export function ExportModal({
               ) : (
                 <>
                   {docKind && (
-                    <KindBadge kind={fileBadgeFromDocKind(docKind, fileName ?? undefined)} compact />
+                    <FileKindIcon kind={fileBadgeFromDocKind(docKind, fileName ?? undefined)} />
                   )}
                   <span>{fileName ?? "Untitled"}</span>
                 </>
@@ -380,7 +380,7 @@ export function ExportModal({
             aria-label="Close export dialog"
             title="Close (Esc)"
           >
-            <CloseIcon size={14} />
+            <CloseIcon />
           </button>
         </div>
 
@@ -410,7 +410,7 @@ export function ExportModal({
               setStatusMessage(null);
             }}
           >
-            <ArchiveIcon size={12} />
+            <ArchiveIcon />
             <span>Batch / Group ZIP</span>
           </button>
         </div>
@@ -480,7 +480,7 @@ export function ExportModal({
                         checked={checked}
                         onChange={() => toggleBatchPath(item.path)}
                       />
-                      <KindBadge kind={item.badge} compact />
+                      <FileKindIcon kind={item.badge} />
                       <span className="export-batch-copy">
                         <span className="export-batch-name">{item.name}</span>
                         <span className="export-batch-path">{item.path}</span>
@@ -495,7 +495,7 @@ export function ExportModal({
           <>
             <div className="export-filter-row">
           <div className="export-filter-input-wrap">
-            <SearchIcon size={13} />
+            <SearchIcon />
             <input
               type="text"
               className="export-filter-input"
@@ -511,7 +511,7 @@ export function ExportModal({
                 aria-label="Clear format filter"
                 onClick={() => setFilterQuery("")}
               >
-                <CloseIcon size={11} />
+                <CloseIcon />
               </button>
             )}
           </div>
@@ -556,14 +556,14 @@ export function ExportModal({
                 }}
               >
                 <span className="export-option-icon" aria-hidden="true">
-                  {option.isPrint ? <PrinterIcon size={15} /> : <FileTextIcon size={15} />}
+                  {option.isPrint ? <PrinterIcon /> : <FileTextIcon />}
                 </span>
                 <span className="export-option-copy">
                   <span className="export-option-label">{option.label}</span>
                   <span className="export-option-desc">{option.description}</span>
                 </span>
                 <span className={`export-option-check ${isActive ? "is-checked" : ""}`} aria-hidden="true">
-                  {isActive && <CheckIcon size={12} />}
+                  {isActive && <CheckIcon />}
                 </span>
               </button>
             );
@@ -624,7 +624,7 @@ export function ExportModal({
 
         {statusMessage && (
           <div className="export-success-banner" role="status">
-            <CheckIcon size={14} />
+            <CheckIcon />
             <span>{statusMessage}</span>
           </div>
         )}
@@ -648,11 +648,11 @@ export function ExportModal({
               onClick={() => void handleExport()}
             >
               {mode === "batch" ? (
-                <ArchiveIcon size={14} />
+                <ArchiveIcon />
               ) : selectedOption?.isPrint ? (
-                <PrinterIcon size={14} />
+                <PrinterIcon />
               ) : (
-                <ExportIcon size={14} />
+                <ExportIcon />
               )}
               <span>
                 {exporting

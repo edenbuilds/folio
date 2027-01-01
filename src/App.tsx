@@ -74,6 +74,7 @@ import {
   EditIcon,
   ExportIcon,
   FileEmptyIcon,
+  FileKindIcon,
   FileTextIcon,
   FilterIcon,
   FocusModeIcon,
@@ -85,7 +86,6 @@ import {
   InfoIcon,
   InspectorRightIcon,
   KeyboardIcon,
-  KindBadge,
   MoreHorizontalIcon,
   PinIcon,
   PlugIcon,
@@ -143,13 +143,17 @@ import { performScopedSelectAll } from "./lib/selectAll";
 import {
   DEFAULT_RESPONSIVE_STATE,
   loadResponsiveMap,
+  resolveTargetWidth,
   saveResponsiveMap,
   tabResponsiveStorageKey,
   toggleResponsiveOrientation,
   type ResponsivePreset,
   type ResponsivePreviewState,
 } from "./lib/responsivePreview";
-import { ResponsivePreviewControl } from "./components/ResponsivePreviewMenu";
+import {
+  ResponsivePreviewControl,
+  ResponsivePreviewShell,
+} from "./components/ResponsivePreviewMenu";
 import {
   addFileTag,
   addFileToGroup,
@@ -241,11 +245,6 @@ const GlobalSearchModal = lazy(() =>
 );
 const AboutModal = lazy(() =>
   import("./components/AboutModal").then((m) => ({ default: m.AboutModal }))
-);
-const ResponsivePreviewFrame = lazy(() =>
-  import("./components/ResponsivePreviewFrame").then((m) => ({
-    default: m.ResponsivePreviewFrame,
-  }))
 );
 
 function ViewerFallback({ label = "Loading..." }: { label?: string }) {
@@ -1117,16 +1116,31 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         // Plain Vite preview outside Tauri.
       });
 
-    void listSampleFiles()
-      .then((items) => {
-        if (mountedRef.current) setSampleFiles(items);
-      })
-      .catch(() => {
-        // Ignore when running outside Tauri.
-      });
+    const loadSamples = () => {
+      void listSampleFiles()
+        .then((items) => {
+          if (mountedRef.current) setSampleFiles(items);
+        })
+        .catch(() => {
+          // Ignore when running outside Tauri.
+        });
+    };
+    const idleApi = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let cancelDeferred: (() => void) | undefined;
+    if (typeof idleApi.requestIdleCallback === "function") {
+      const id = idleApi.requestIdleCallback(loadSamples, { timeout: 600 });
+      cancelDeferred = () => idleApi.cancelIdleCallback?.(id);
+    } else {
+      const id = window.setTimeout(loadSamples, 120);
+      cancelDeferred = () => window.clearTimeout(id);
+    }
 
     return () => {
       mountedRef.current = false;
+      cancelDeferred?.();
     };
   }, []);
 
@@ -2802,9 +2816,9 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         active: tab.id === currentTabId,
         icon:
           badge === "HOME" ? (
-            <HomeTabIcon size={13} />
+            <HomeTabIcon />
           ) : (
-            <KindBadge kind={badge} compact />
+            <FileKindIcon kind={badge} />
           ),
         onSelect: () => {
           if (tab.id === splitTabIdRef.current) {
@@ -2828,7 +2842,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         hint: dir,
         keywords: filePath,
         active: openPaths.has(filePath),
-        icon: <KindBadge kind={fileBadgeFromPath(filePath)} compact />,
+        icon: <FileKindIcon kind={fileBadgeFromPath(filePath)} />,
         onSelect: () => {
           void loadPath(filePath);
         },
@@ -2844,7 +2858,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         hint: formatBytes(sample.sizeBytes),
         keywords: `${sample.kind} ${sample.name} sample`,
         active: openPaths.has(sample.path),
-        icon: <KindBadge kind={fileBadgeFromDocKind(sample.kind, sample.name)} compact />,
+        icon: <FileKindIcon kind={fileBadgeFromDocKind(sample.kind, sample.name)} />,
         onSelect: () => {
           void loadPath(sample.path);
         },
@@ -2860,7 +2874,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Open File...",
         keywords: "browse disk pick document",
         shortcut: ["Cmd", "O"],
-        icon: <FolderOpenIcon size={14} />,
+        icon: <FolderOpenIcon />,
         onSelect: () => void pickFile(),
       },
       {
@@ -2870,7 +2884,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "New Welcome Tab",
         keywords: "create tab home",
         shortcut: ["Cmd", "T"],
-        icon: <PlusIcon size={14} />,
+        icon: <PlusIcon />,
         onSelect: () => openWelcomeTab(),
       },
       {
@@ -2880,7 +2894,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: isSplitActive ? "Close Split View" : "Toggle Split View",
         keywords: "side by side dual compare pane",
         shortcut: ["Cmd", "\\"],
-        icon: <SplitViewIcon size={14} />,
+        icon: <SplitViewIcon />,
         onSelect: () => {
           setCanvasMode(false);
           toggleSplitView();
@@ -2893,7 +2907,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: canvasMode ? "Exit Workspace Canvas" : "Workspace Canvas",
         keywords: "canvas grid cards spatial overview board map",
         shortcut: ["Cmd", "Shift", "G"],
-        icon: <CanvasGridIcon size={14} />,
+        icon: <CanvasGridIcon />,
         onSelect: () => setCanvasMode((v) => !v),
       },
       {
@@ -2903,7 +2917,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: focusMode ? "Exit Focus Mode" : "Toggle Focus / Zen Mode",
         keywords: "zen distraction free hide chrome fullscreen",
         shortcut: ["Cmd", "Opt", "F"],
-        icon: <FocusModeIcon size={14} />,
+        icon: <FocusModeIcon />,
         onSelect: () => toggleFocusMode(),
       },
       {
@@ -2913,7 +2927,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: effectiveActiveTab.editMode ? "Exit Edit Mode" : "Toggle Edit Mode",
         keywords: "write read done editor",
         shortcut: ["Cmd", "E"],
-        icon: <EditIcon size={14} />,
+        icon: <EditIcon />,
         onSelect: () => toggleEdit(),
       },
       {
@@ -2923,7 +2937,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: sidebarOpen ? "Hide Sidebar" : "Show Sidebar",
         keywords: "outline navigation recents panel",
         shortcut: ["Cmd", "Ctrl", "S"],
-        icon: <SidebarIcon size={14} />,
+        icon: <SidebarIcon />,
         onSelect: () => runAction("toggle-sidebar"),
       },
       {
@@ -2933,7 +2947,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: `Toggle Appearance (${themeModeLabel(themeSettings.themeMode)})`,
         keywords: "theme light dark system mode",
         shortcut: ["Cmd", "Shift", "D"],
-        icon: <ThemeModeIcon mode={themeSettings.themeMode} size={14} />,
+        icon: <ThemeModeIcon mode={themeSettings.themeMode} />,
         onSelect: () => cycleTheme(),
       },
       {
@@ -2943,7 +2957,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Find in Document",
         keywords: "search text highlight",
         shortcut: ["Cmd", "F"],
-        icon: <SearchIcon size={14} />,
+        icon: <SearchIcon />,
         onSelect: () => showFind(),
       },
       {
@@ -2953,7 +2967,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Search Across Files",
         keywords: "global search multi file folder open tabs find",
         shortcut: ["Cmd", "Shift", "F"],
-        icon: <SearchIcon size={14} />,
+        icon: <SearchIcon />,
         onSelect: () => runAction("global-search"),
       },
       {
@@ -2963,7 +2977,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Export Document...",
         keywords: "export convert markdown txt csv json html pdf",
         shortcut: ["Cmd", "Shift", "E"],
-        icon: <ExportIcon size={14} />,
+        icon: <ExportIcon />,
         onSelect: () => runAction("export"),
       },
       {
@@ -2973,7 +2987,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Zoom In",
         keywords: "scale larger",
         shortcut: ["Cmd", "+"],
-        icon: <ZoomInIcon size={14} />,
+        icon: <ZoomInIcon />,
         onSelect: () => handleZoom("in"),
       },
       {
@@ -2983,7 +2997,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Zoom Out",
         keywords: "scale smaller",
         shortcut: ["Cmd", "-"],
-        icon: <ZoomOutIcon size={14} />,
+        icon: <ZoomOutIcon />,
         onSelect: () => handleZoom("out"),
       },
       {
@@ -2993,7 +3007,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Reset Zoom",
         keywords: "actual size 100%",
         shortcut: ["Cmd", "0"],
-        icon: <ZoomResetIcon size={14} />,
+        icon: <ZoomResetIcon />,
         onSelect: () => handleZoom("reset"),
       },
       {
@@ -3003,7 +3017,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Document Tools...",
         keywords: "tools pdf merge split watermark sign compress convert pandoc json csv image",
         shortcut: ["Cmd", "Shift", "T"],
-        icon: <ToolsIcon size={14} />,
+        icon: <ToolsIcon />,
         onSelect: () => {
           setSettingsOpen(false);
           setAiOpen(false);
@@ -3018,7 +3032,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: tool.name,
         hint: tool.category,
         keywords: `${tool.category} ${tool.description} ${tool.keywords}`,
-        icon: <ToolsIcon size={14} />,
+        icon: <ToolsIcon />,
         onSelect: () => {
           setSettingsOpen(false);
           setAiOpen(false);
@@ -3033,7 +3047,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Settings",
         keywords: "preferences theme autosave guides font",
         shortcut: ["Cmd", ","],
-        icon: <SettingsIcon size={14} />,
+        icon: <SettingsIcon />,
         onSelect: () => {
           setAiOpen(false);
           setToolsOpen(false);
@@ -3047,7 +3061,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Keyboard Shortcuts",
         keywords: "help keys hotkeys",
         shortcut: ["Cmd", "/"],
-        icon: <KeyboardIcon size={14} />,
+        icon: <KeyboardIcon />,
         onSelect: () => setShortcutsOpen(true),
       },
       {
@@ -3056,7 +3070,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         category: "Tools",
         label: "Connect to AI (MCP, CLI & Skills)...",
         keywords: "mcp claude codex cursor vscode windsurf zed chatgpt cli skill plugin",
-        icon: <PlugIcon size={14} />,
+        icon: <PlugIcon />,
         onSelect: () => {
           setSettingsOpen(false);
           setAiOpen(false);
@@ -3072,7 +3086,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         category: "Tools",
         label: "About Folio & Acknowledgements",
         keywords: "version license privacy legal credits copyright",
-        icon: <InfoIcon size={14} />,
+        icon: <InfoIcon />,
         onSelect: () => {
           setAboutTab("overview");
           setAboutOpen(true);
@@ -3085,7 +3099,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Chat with Documents...",
         keywords: "pdf search index summarize prompt ollama openai",
         shortcut: ["Cmd", "Shift", "J"],
-        icon: <ChatIcon size={14} />,
+        icon: <ChatIcon />,
         onSelect: toggleChat,
       },
       {
@@ -3095,7 +3109,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         label: "Print / Save as PDF...",
         keywords: "export pdf print",
         shortcut: ["Cmd", "Shift", "P"],
-        icon: <PrinterIcon size={14} />,
+        icon: <PrinterIcon />,
         onSelect: () => {
           if (activeDoc) void Promise.resolve(window.print()).catch((err) => setBannerError(formatError(err)));
         },
@@ -3109,7 +3123,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         category: "Export",
         label: "Copy Styled HTML",
         keywords: "copy html inline styles clipboard mail notion substack",
-        icon: <FileTextIcon size={14} />,
+        icon: <FileTextIcon />,
         onSelect: () => handleCopyStyledHtml(),
       });
     }
@@ -3121,7 +3135,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         category: "Export",
         label: "Export Styled HTML...",
         keywords: "save html standalone webpage export",
-        icon: <ExportIcon size={14} />,
+        icon: <ExportIcon />,
         onSelect: () => runAction("export-html"),
       });
     }
@@ -3133,7 +3147,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         category: "View",
         label: docKind === "pdf" ? "Toggle PDF Thumbnails" : "Toggle Slide Thumbnails",
         keywords: "pages slides sidebar thumbnails",
-        icon: <SidebarIcon size={14} />,
+        icon: <SidebarIcon />,
         onSelect: () => toggleFormatSidebar(),
       });
     }
@@ -3145,7 +3159,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         category: "Tools",
         label: "E-Sign PDF...",
         keywords: "fill sign signature initials audit trail keychain request",
-        icon: <SignatureIcon size={14} />,
+        icon: <SignatureIcon />,
         onSelect: () => setEsignOpen(true),
       });
     }
@@ -3156,7 +3170,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       category: "Tools",
       label: "About Folio",
       keywords: "version info license",
-      icon: <InfoIcon size={14} />,
+      icon: <InfoIcon />,
       onSelect: () => setAboutOpen(true),
     });
 
@@ -3625,7 +3639,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               }}
               title="Open File (Cmd+O)"
             >
-              <FolderOpenIcon size={14} />
+              <FolderOpenIcon />
               <span>Open...</span>
               <span className="sidebar-shortcut-hint">Cmd+O</span>
             </button>
@@ -3673,7 +3687,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               onClick={() => setGroupsSectionExpanded((v) => !v)}
             >
               <span className="sidebar-disclosure-icon">
-                {groupsSectionExpanded ? <ChevronDownIcon size={11} /> : <ChevronRightIcon size={11} />}
+                {groupsSectionExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
               </span>
               <span>Groups</span>
               {workspaceGroups.groups.length > 0 && (
@@ -3691,7 +3705,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 setNewGroupName("");
               }}
             >
-              <FolderPlusIcon size={12} />
+              <FolderPlusIcon />
             </button>
           </div>
 
@@ -3863,7 +3877,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                                 setToast(`Added to "${grp.name}"`);
                               }}
                             >
-                              <PlusIcon size={11} />
+                              <PlusIcon />
                             </button>
                           )}
                           <button
@@ -3876,7 +3890,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                               setToast(`Deleted group "${grp.name}"`);
                             }}
                           >
-                            <TrashIcon size={11} />
+                            <TrashIcon />
                           </button>
                         </div>
                       </div>
@@ -3969,11 +3983,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                                         dismissOverlaySidebar();
                                       }}
                                     >
-                                      <KindBadge kind={item.badge} compact />
+                                      <FileKindIcon kind={item.badge} />
                                       <span className="sidebar-item-label">{item.name}</span>
                                       {item.pinned && (
                                         <span className="sidebar-pin-dot" title="Pinned">
-                                          <PinIcon size={10} filled />
+                                          <PinIcon filled />
                                         </span>
                                       )}
                                     </button>
@@ -3988,7 +4002,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                                         )
                                       }
                                     >
-                                      <CloseIcon size={10} />
+                                      <CloseIcon />
                                     </button>
                                   </div>
                                 );
@@ -4013,7 +4027,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             onClick={() => setOpenFilesExpanded((v) => !v)}
           >
             <span className="sidebar-disclosure-icon">
-              {openFilesExpanded ? <ChevronDownIcon size={11} /> : <ChevronRightIcon size={11} />}
+              {openFilesExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
             </span>
             <span>Open Files</span>
             {visibleOpenFiles.length > 0 && (
@@ -4060,11 +4074,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           dismissOverlaySidebar();
                         }}
                       >
-                        <KindBadge kind={item.badge} compact />
+                        <FileKindIcon kind={item.badge} />
                         <span className="sidebar-item-label">{item.name}</span>
                         {item.pinned && (
                           <span className="sidebar-pin-dot" title="Pinned">
-                            <PinIcon size={10} filled />
+                            <PinIcon filled />
                           </span>
                         )}
                       </button>
@@ -4078,7 +4092,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                             setWorkspaceGroups((prev) => togglePinFile(prev, item.path!))
                           }
                         >
-                          <PinIcon size={10} filled={item.pinned} />
+                          <PinIcon filled={item.pinned} />
                         </button>
                       )}
                     </div>
@@ -4110,14 +4124,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     title="Filter headings"
                     onClick={() => setOutlineFilterOpen((v) => !v)}
                   >
-                    <FilterIcon size={11} />
+                    <FilterIcon />
                   </button>
                 )}
               </span>
             </div>
             {(headings.length > 3 || outlineFilterOpen) && (
               <div className="sidebar-filter-wrap">
-                <SearchIcon size={11} />
+                <SearchIcon />
                 <input
                   type="text"
                   className="sidebar-filter-input"
@@ -4133,7 +4147,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     aria-label="Clear outline filter"
                     onClick={() => setOutlineFilter("")}
                   >
-                    <CloseIcon size={10} />
+                    <CloseIcon />
                   </button>
                 )}
               </div>
@@ -4177,7 +4191,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             </div>
             {effectiveActiveTab.pdfMeta && effectiveActiveTab.pdfMeta.pageCount > 1 && (
               <div className="sidebar-filter-wrap">
-                <SearchIcon size={11} />
+                <SearchIcon />
                 <input
                   type="text"
                   className="sidebar-filter-input"
@@ -4193,7 +4207,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     aria-label="Clear page filter"
                     onClick={() => setSidebarListFilter("")}
                   >
-                    <CloseIcon size={10} />
+                    <CloseIcon />
                   </button>
                 )}
               </div>
@@ -4257,7 +4271,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         onDragEnd={() => setSidebarDragState(null)}
                       >
                         <span className="sidebar-grip-icon" aria-hidden="true">
-                          <GripDotsIcon size={10} />
+                          <GripDotsIcon />
                         </span>
                         <span className="sidebar-num-badge">{p}</span>
                         <span className="sidebar-item-label">Page {p}</span>
@@ -4282,7 +4296,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             </div>
             {sheets.length > 1 && (
               <div className="sidebar-filter-wrap">
-                <SearchIcon size={11} />
+                <SearchIcon />
                 <input
                   type="text"
                   className="sidebar-filter-input"
@@ -4298,7 +4312,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     aria-label="Clear sheet filter"
                     onClick={() => setSidebarListFilter("")}
                   >
-                    <CloseIcon size={10} />
+                    <CloseIcon />
                   </button>
                 )}
               </div>
@@ -4363,7 +4377,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   >
                     {orderedSheets.length > 1 && (
                       <span className="sidebar-grip-icon" aria-hidden="true">
-                        <GripDotsIcon size={10} />
+                        <GripDotsIcon />
                       </span>
                     )}
                     <span className="sidebar-item-label">
@@ -4396,7 +4410,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             </div>
             {effectiveActiveTab.pptxMeta && effectiveActiveTab.pptxMeta.slideCount > 1 && (
               <div className="sidebar-filter-wrap">
-                <SearchIcon size={11} />
+                <SearchIcon />
                 <input
                   type="text"
                   className="sidebar-filter-input"
@@ -4412,7 +4426,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     aria-label="Clear slide filter"
                     onClick={() => setSidebarListFilter("")}
                   >
-                    <CloseIcon size={10} />
+                    <CloseIcon />
                   </button>
                 )}
               </div>
@@ -4476,7 +4490,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         onDragEnd={() => setSidebarDragState(null)}
                       >
                         <span className="sidebar-grip-icon" aria-hidden="true">
-                          <GripDotsIcon size={10} />
+                          <GripDotsIcon />
                         </span>
                         <span className="sidebar-num-badge">{idx + 1}</span>
                         <span className="sidebar-item-label">{title}</span>
@@ -4534,7 +4548,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               onClick={() => setAnnotationsExpanded((v) => !v)}
             >
               <span className="sidebar-disclosure-icon">
-                {annotationsExpanded ? <ChevronDownIcon size={11} /> : <ChevronRightIcon size={11} />}
+                {annotationsExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
               </span>
               <span>Annotations</span>
               {activeAnnotations.length > 0 && (
@@ -4623,7 +4637,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           title="Delete annotation"
                           onClick={() => handleDeleteAnnotation(ann.id)}
                         >
-                          <TrashIcon size={11} />
+                          <TrashIcon />
                         </button>
                       </div>
                     ))}
@@ -4648,7 +4662,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             onClick={() => setRecentExpanded((v) => !v)}
           >
             <span className="sidebar-disclosure-icon">
-              {recentExpanded ? <ChevronDownIcon size={11} /> : <ChevronRightIcon size={11} />}
+              {recentExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
             </span>
             <span>Recent Files</span>
           </button>
@@ -4657,7 +4671,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               <>
                 <div className="sidebar-recents-controls">
                   <div className="sidebar-filter-wrap">
-                    <SearchIcon size={11} />
+                    <SearchIcon />
                     <input
                       type="text"
                       className="sidebar-filter-input"
@@ -4673,7 +4687,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         aria-label="Clear recent files filter"
                         onClick={() => setRecentFilter("")}
                       >
-                        <CloseIcon size={10} />
+                        <CloseIcon />
                       </button>
                     )}
                   </div>
@@ -4729,7 +4743,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                             }}
                             title={item.path}
                           >
-                            <KindBadge kind={item.badge} compact />
+                            <FileKindIcon kind={item.badge} />
                             <span className="sidebar-item-label">{item.name}</span>
                             {recentSort === "size" && item.sizeBytes !== undefined && (
                               <span className="sidebar-item-meta tabular-nums">
@@ -4738,7 +4752,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                             )}
                             {item.pinned && (
                               <span className="sidebar-pin-dot" title="Pinned">
-                                <PinIcon size={10} filled />
+                                <PinIcon filled />
                               </span>
                             )}
                           </button>
@@ -4751,7 +4765,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                               setWorkspaceGroups((prev) => togglePinFile(prev, item.path))
                             }
                           >
-                            <PinIcon size={10} filled={item.pinned} />
+                            <PinIcon filled={item.pinned} />
                           </button>
                           {workspaceGroups.groups.length > 0 && (
                             <button
@@ -4767,7 +4781,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                                 setToast(`Added to "${target.name}"`);
                               }}
                             >
-                              <PlusIcon size={10} />
+                              <PlusIcon />
                             </button>
                           )}
                         </div>
@@ -4794,7 +4808,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               onClick={toggleFocusMode}
               title="Exit Focus Mode (Esc or Cmd+Option+F)"
             >
-              <FocusModeIcon size={13} />
+              <FocusModeIcon />
               <span>Exit Focus</span>
             </button>
           </div>
@@ -4817,7 +4831,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               {activeDoc ? (
                 <div className="toolbar-doc-meta" data-tauri-drag-region>
                   <div className="toolbar-title-row" data-tauri-drag-region>
-                    {activeBadge && <KindBadge kind={activeBadge} compact />}
+                    {activeBadge && <FileKindIcon kind={activeBadge} />}
                     <span className="toolbar-title">{activeDoc.metadata.fileName}</span>
                     {effectiveActiveTab.isDirty && !saveStatusText && (
                       <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />
@@ -4932,7 +4946,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         setCanvasMode((v) => !v);
                       }}
                     >
-                      <CanvasGridIcon size={14} />
+                      <CanvasGridIcon />
                       <span>Workspace Canvas</span>
                       <kbd className="popover-kbd">Cmd+Shift+G</kbd>
                     </button>
@@ -4947,7 +4961,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         toggleSplitView();
                       }}
                     >
-                      <SplitViewIcon size={14} />
+                      <SplitViewIcon />
                       <span>Split View</span>
                       <kbd className="popover-kbd">Cmd+\</kbd>
                     </button>
@@ -4961,7 +4975,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         toggleFocusMode();
                       }}
                     >
-                      <FocusModeIcon size={14} />
+                      <FocusModeIcon />
                       <span>Focus Mode</span>
                       <kbd className="popover-kbd">Cmd+Opt+F</kbd>
                     </button>
@@ -4999,7 +5013,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         runAction("file-info");
                       }}
                     >
-                      <InfoIcon size={14} />
+                      <InfoIcon />
                       <span>File Info</span>
                       <kbd className="popover-kbd">Cmd+I</kbd>
                     </button>
@@ -5016,7 +5030,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         setToolsOpen((v) => !v);
                       }}
                     >
-                      <ToolsIcon size={14} />
+                      <ToolsIcon />
                       <span>Document Tools</span>
                       <kbd className="popover-kbd">Cmd+Shift+T</kbd>
                     </button>
@@ -5030,7 +5044,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         toggleChat();
                       }}
                     >
-                      <ChatIcon size={14} />
+                      <ChatIcon />
                       <span>Document Chat</span>
                       <kbd className="popover-kbd">Cmd+Shift+J</kbd>
                     </button>
@@ -5049,7 +5063,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         setConnectAiOpen(true);
                       }}
                     >
-                      <PlugIcon size={14} />
+                      <PlugIcon />
                       <span>Connect to AI</span>
                     </button>
                     {docKind === "pdf" && (
@@ -5063,7 +5077,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           setEsignOpen(true);
                         }}
                       >
-                        <SignatureIcon size={14} />
+                        <SignatureIcon />
                         <span>E-Sign PDF</span>
                       </button>
                     )}
@@ -5077,7 +5091,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         cycleTheme();
                       }}
                     >
-                      <ThemeModeIcon mode={themeSettings.themeMode} size={14} />
+                      <ThemeModeIcon mode={themeSettings.themeMode} />
                       <span>Appearance ({themeModeLabel(themeSettings.themeMode)})</span>
                       <kbd className="popover-kbd">Cmd+Shift+D</kbd>
                     </button>
@@ -5093,7 +5107,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         setSettingsOpen((v) => !v);
                       }}
                     >
-                      <SettingsIcon size={14} />
+                      <SettingsIcon />
                       <span>Settings</span>
                       <kbd className="popover-kbd">Cmd+,</kbd>
                     </button>
@@ -5108,7 +5122,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         setAboutOpen(true);
                       }}
                     >
-                      <InfoIcon size={14} />
+                      <InfoIcon />
                       <span>About Folio</span>
                     </button>
                   </div>
@@ -5212,10 +5226,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     >
                       {badge === "HOME" ? (
                         <span className="tab-home-icon">
-                          <HomeTabIcon size={12} />
+                          <HomeTabIcon />
                         </span>
                       ) : (
-                        <KindBadge kind={badge} compact />
+                        <FileKindIcon kind={badge} />
                       )}
                       <span className="doc-tab-title">
                         {tab.loading ? `Opening ${title}...` : title}
@@ -5233,7 +5247,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           requestCloseTab(tab.id);
                         }}
                       >
-                        <CloseIcon size={10} />
+                        <CloseIcon />
                       </button>
                     </div>
                   );
@@ -5245,7 +5259,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   title="New Tab (Cmd+T)"
                   aria-label="New tab"
                 >
-                  <PlusIcon size={13} />
+                  <PlusIcon />
                 </button>
               </div>
             </nav>
@@ -5276,7 +5290,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
         {showSearch && (
           <div className="search-cluster" role="search">
-            <SearchIcon size={14} />
+            <SearchIcon />
             <input
               ref={searchInputRef}
               autoFocus
@@ -5310,7 +5324,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   aria-label="Previous match"
                   title="Previous match (Shift+Enter)"
                 >
-                  <ChevronUpIcon size={13} />
+                  <ChevronUpIcon />
                 </button>
                 <button
                   className="icon-btn find-nav-btn"
@@ -5320,7 +5334,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   aria-label="Next match"
                   title="Next match (Enter)"
                 >
-                  <ChevronDownIcon size={13} />
+                  <ChevronDownIcon />
                 </button>
               </>
             )}
@@ -5331,7 +5345,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               aria-label="Close Find"
               title="Close Find (Esc)"
             >
-              <CloseIcon size={12} />
+              <CloseIcon />
             </button>
           </div>
         )}
@@ -5360,7 +5374,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               onClick={() => setBannerError(null)}
               aria-label="Dismiss error"
             >
-              <CloseIcon size={12} />
+              <CloseIcon />
             </button>
           </div>
         )}
@@ -5622,7 +5636,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 {isSecondary && (
                   <div className="split-pane-header">
                     <span className="split-pane-label">
-                      <KindBadge kind={tabBadgeKind(tab)} compact />
+                      <FileKindIcon kind={tabBadgeKind(tab)} />
                       <span className="split-pane-title">{tabDisplayTitle(tab)}</span>
                     </span>
                     <div className="split-pane-actions">
@@ -5652,7 +5666,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         aria-label="Close split view"
                         title="Close split view (Cmd+\)"
                       >
-                        <CloseIcon size={11} />
+                        <CloseIcon />
                       </button>
                     </div>
                   </div>
@@ -5695,13 +5709,13 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   <section className="state-stage" role="alert">
                     <div className="error-state-card">
                       <div className="error-state-icon" aria-hidden="true">
-                        <AlertIcon size={20} />
+                        <AlertIcon />
                       </div>
                       <h2>{tab.error.title}</h2>
                       <p>{tab.error.description}</p>
                       {tab.errorPath && (
                         <div className="error-path-pill" title={tab.errorPath}>
-                          <KindBadge kind={fileBadgeFromPath(tab.errorPath)} compact />
+                          <FileKindIcon kind={fileBadgeFromPath(tab.errorPath)} />
                           <span>{splitDisplayPath(tab.errorPath).name}</span>
                         </div>
                       )}
@@ -5771,7 +5785,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           >
                             <span>Open File</span>
                             <span className="lime-arrow-badge" aria-hidden="true">
-                              <ArrowRightIcon size={12} />
+                              <ArrowRightIcon />
                             </span>
                           </button>
                           <button
@@ -5785,7 +5799,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         <div className="welcome-format-chips" aria-label="Supported formats">
                           {FORMAT_CHIPS.map((chip) => (
                             <span key={chip.label} className="format-chip">
-                              <KindBadge kind={chip.badge} compact />
+                              <FileKindIcon kind={chip.badge} />
                               <span>{chip.label}</span>
                             </span>
                           ))}
@@ -5843,7 +5857,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           )}
                           {recentFiles.length > 1 && (
                             <div className="welcome-filter-wrap">
-                              <SearchIcon size={12} />
+                              <SearchIcon />
                               <input
                                 type="text"
                                 className="sidebar-filter-input"
@@ -5859,7 +5873,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                                   aria-label="Clear recent files filter"
                                   onClick={() => setRecentFilter("")}
                                 >
-                                  <CloseIcon size={10} />
+                                  <CloseIcon />
                                 </button>
                               )}
                             </div>
@@ -5876,7 +5890,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                                       title={item.path}
                                     >
                                       <span className="recent-item-left">
-                                        <KindBadge kind={item.badge} compact />
+                                        <FileKindIcon kind={item.badge} />
                                         <span className="recent-name">{item.name}</span>
                                       </span>
                                       <span className="recent-dir">
@@ -5924,7 +5938,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                                     title={sample.name}
                                   >
                                     <span className="recent-item-left">
-                                      <KindBadge kind={fileBadgeFromDocKind(sample.kind, sample.name)} compact />
+                                      <FileKindIcon kind={fileBadgeFromDocKind(sample.kind, sample.name)} />
                                       <span className="recent-name">{sample.name}</span>
                                     </span>
                                     <span className="sample-size">{formatBytes(sample.sizeBytes)}</span>
@@ -6004,14 +6018,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       <section className="state-stage">
                         <div className="empty-document">
                           <div className="empty-doc-icon" aria-hidden="true">
-                            <FileEmptyIcon size={20} />
+                            <FileEmptyIcon />
                           </div>
                           <h2>This Markdown file is empty</h2>
                           <p>Start typing to add content, headings, or notes.</p>
                           <button type="button" className="ink-pill-btn" onClick={toggleEdit}>
                             <span>Start Editing</span>
                             <span className="lime-arrow-badge" aria-hidden="true">
-                              <ArrowRightIcon size={12} />
+                              <ArrowRightIcon />
                             </span>
                           </button>
                         </div>
@@ -6101,14 +6115,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     <section className="state-stage">
                       <div className="empty-document">
                         <div className="empty-doc-icon" aria-hidden="true">
-                          <FileEmptyIcon size={20} />
+                          <FileEmptyIcon />
                         </div>
                         <h2>This {doc.metadata.kind.toUpperCase()} file is empty</h2>
                         <p>Switch to Edit mode to add columns and rows.</p>
                         <button type="button" className="ink-pill-btn" onClick={toggleEdit}>
                           <span>Start Editing</span>
                           <span className="lime-arrow-badge" aria-hidden="true">
-                            <ArrowRightIcon size={12} />
+                            <ArrowRightIcon />
                           </span>
                         </button>
                       </div>
@@ -6158,6 +6172,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       editMode={tab.editMode}
                       isActive={isActive}
                       searchQuery={tab.searchQuery}
+                      responsiveWidth={resolveTargetWidth(tabResp)}
                       onDirtyChange={getDirtyHandler(tab.id)}
                       onMatchStateChange={getMatchHandler(tab.id)}
                       onMetaChange={getPdfMetaHandler(tab.id)}
@@ -6223,31 +6238,28 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 )}
                     </>
                   );
-                  if (tabResp.preset === "fit") return viewerNode;
                   return (
-                    <Suspense fallback={viewerNode}>
-                      <ResponsivePreviewFrame
-                        state={tabResp}
-                        onCustomWidthChange={(width) =>
-                          updateResponsiveForTab(tab.id, tab.path, (prev) => ({
-                            ...prev,
-                            preset: "custom",
-                            customWidth: width,
-                          }))
-                        }
-                        onRotate={() =>
-                          updateResponsiveForTab(tab.id, tab.path, toggleResponsiveOrientation)
-                        }
-                        onResetFit={() =>
-                          updateResponsiveForTab(tab.id, tab.path, (prev) => ({
-                            ...prev,
-                            preset: "fit",
-                          }))
-                        }
-                      >
-                        {viewerNode}
-                      </ResponsivePreviewFrame>
-                    </Suspense>
+                    <ResponsivePreviewShell
+                      state={tabResp}
+                      onCustomWidthChange={(width) =>
+                        updateResponsiveForTab(tab.id, tab.path, (prev) => ({
+                          ...prev,
+                          preset: "custom",
+                          customWidth: width,
+                        }))
+                      }
+                      onRotate={() =>
+                        updateResponsiveForTab(tab.id, tab.path, toggleResponsiveOrientation)
+                      }
+                      onResetFit={() =>
+                        updateResponsiveForTab(tab.id, tab.path, (prev) => ({
+                          ...prev,
+                          preset: "fit",
+                        }))
+                      }
+                    >
+                      {viewerNode}
+                    </ResponsivePreviewShell>
                   );
                 })()}
               </div>
@@ -6316,7 +6328,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 onClick={() => runAction("command-palette")}
                 title="Open Command Palette (Cmd+K)"
               >
-                <CommandIcon size={11} />
+                <CommandIcon />
                 <span>Commands</span>
                 <kbd className="stats-kbd">Cmd+K</kbd>
               </button>
@@ -6326,7 +6338,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 onClick={() => runAction("global-search")}
                 title="Search across open tabs or folder (Cmd+Shift+F)"
               >
-                <SearchIcon size={11} />
+                <SearchIcon />
                 <span>Search Files</span>
               </button>
             </div>

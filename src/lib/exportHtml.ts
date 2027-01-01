@@ -104,14 +104,19 @@ export function buildPptxStandaloneHtml(title: string, slides: PptxSlide[]): str
 <style>
   body { margin: 0; padding: 32px 24px; background: #f1f2f6; color: #17161b; font-family: -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", sans-serif; line-height: 1.5; }
   .deck { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
-  .slide { background: #ffffff; border: 1px solid #e4e6ee; border-radius: 12px; padding: 28px 32px; }
+  .slide { background: #ffffff; border: 1px solid #e4e6ee; border-radius: 12px; padding: 28px 32px; overflow-wrap: anywhere; }
   .slide-num { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #686776; margin-bottom: 6px; }
   h2 { margin: 0 0 12px; font-size: 22px; letter-spacing: -0.02em; }
   p, li { margin: 0 0 8px; font-size: 14px; }
-  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13px; }
+  table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; border-collapse: collapse; width: 100%; max-width: 100%; margin: 12px 0; font-size: 13px; }
   th, td { border: 1px solid #e4e6ee; padding: 6px 10px; text-align: left; }
   th { background: #f1f2f6; font-weight: 600; }
   .notes { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e4e6ee; font-size: 12.5px; color: #52515e; }
+  @media (max-width: 600px) {
+    body { padding: 16px 12px; }
+    .slide { padding: 18px 16px; }
+    h2 { font-size: 18px; }
+  }
 </style>
 </head>
 <body><main class="deck">${sections}</main></body>

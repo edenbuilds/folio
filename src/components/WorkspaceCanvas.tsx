@@ -36,7 +36,7 @@ import {
 import type { FileBadgeKind } from "../lib/format";
 import {
   CloseIcon,
-  KindBadge,
+  FileKindIcon,
   OpenExternalIcon,
   PinIcon,
   PlusIcon,
@@ -811,13 +811,13 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
               >
                 <header className="canvas-card-header">
                   <div className="canvas-card-title-row">
-                    <KindBadge kind={item.badge} compact />
+                    <FileKindIcon kind={item.badge} />
                     <span className="canvas-card-title" title={item.path ?? item.title}>
                       {item.title}
                     </span>
                     {item.pinned && (
                       <span className="canvas-card-pin" title="Pinned" aria-label="Pinned">
-                        <PinIcon size={10} filled />
+                        <PinIcon filled />
                       </span>
                     )}
                     {item.isDirty && (
@@ -839,7 +839,7 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
                         onOpenCard(item.tabId);
                       }}
                     >
-                      <OpenExternalIcon size={12} />
+                      <OpenExternalIcon />
                     </button>
                     {!item.isWelcome && (
                       <button
@@ -852,7 +852,7 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
                           onSplitCard(item.tabId);
                         }}
                       >
-                        <SplitViewIcon size={12} />
+                        <SplitViewIcon />
                       </button>
                     )}
                     <button
@@ -865,7 +865,7 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
                         onCloseCard(item.tabId);
                       }}
                     >
-                      <CloseIcon size={11} />
+                      <CloseIcon />
                     </button>
                   </div>
                 </header>

@@ -62,6 +62,6 @@ export function CitationHighlightOverlay({ layer, page, snippet, revision, dismi
   return <div className="review-citation" style={{ top }} ref={banner} onMouseDown={e => e.stopPropagation()}>
     <strong>Page {page}</strong>
     <span title={snippet}>{snippet || "Cited page"}</span>
-    <button aria-label="Dismiss citation" onClick={dismiss}><CloseIcon size={14} /></button>
+    <button aria-label="Dismiss citation" onClick={dismiss}><CloseIcon /></button>
   </div>;
 }

@@ -180,11 +180,11 @@ function enhanceSortableTables(root: HTMLElement): () => void {
       }
       root.render(
         dir === "asc" ? (
-          <ChevronUpIcon size={12} />
+          <ChevronUpIcon />
         ) : dir === "desc" ? (
-          <ChevronDownIcon size={12} />
+          <ChevronDownIcon />
         ) : (
-          <SortNeutralIcon size={12} />
+          <SortNeutralIcon />
         )
       );
     };

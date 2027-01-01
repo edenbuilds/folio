@@ -58,12 +58,12 @@ const DEFAULT_W = 320;
 const RAIL_W = 44;
 
 const TABS: Array<{ id: InspectorTabId; label: string; icon: ReactNode }> = [
-  { id: "info", label: "Info", icon: <InfoIcon size={15} /> },
-  { id: "outline", label: "Outline", icon: <ListTreeIcon size={15} /> },
-  { id: "annotations", label: "Annotations", icon: <StickyNoteIcon size={15} /> },
-  { id: "comments", label: "Comments", icon: <CommentIcon size={15} /> },
-  { id: "ask", label: "Ask", icon: <ChatIcon size={15} /> },
-  { id: "properties", label: "Properties", icon: <SlidersIcon size={15} /> },
+  { id: "info", label: "Info", icon: <InfoIcon /> },
+  { id: "outline", label: "Outline", icon: <ListTreeIcon /> },
+  { id: "annotations", label: "Annotations", icon: <StickyNoteIcon /> },
+  { id: "comments", label: "Comments", icon: <CommentIcon /> },
+  { id: "ask", label: "Ask", icon: <ChatIcon /> },
+  { id: "properties", label: "Properties", icon: <SlidersIcon /> },
 ];
 
 const HIGHLIGHT_SWATCHES = [
@@ -559,7 +559,7 @@ export function RightInspector(props: RightInspectorProps) {
                 title="Delete annotation"
                 onClick={() => props.onDeleteAnnotation(ann.id)}
               >
-                <TrashIcon size={12} />
+                <TrashIcon />
               </button>
             </div>
           ))}
@@ -641,7 +641,7 @@ export function RightInspector(props: RightInspectorProps) {
                       title={cmt.resolved ? "Reopen" : "Mark resolved"}
                       onClick={() => toggleCommentResolved(cmt.id)}
                     >
-                      <CheckIcon size={12} />
+                      <CheckIcon />
                     </button>
                     <button
                       type="button"
@@ -650,7 +650,7 @@ export function RightInspector(props: RightInspectorProps) {
                       title="Delete comment"
                       onClick={() => deleteComment(cmt.id)}
                     >
-                      <TrashIcon size={12} />
+                      <TrashIcon />
                     </button>
                   </div>
                 </div>
@@ -689,10 +689,10 @@ export function RightInspector(props: RightInspectorProps) {
             <div className="ri-align-row" role="group" aria-label="Text alignment">
               {(
                 [
-                  { id: "left", label: "Left", icon: <AlignLeftIcon size={14} /> },
-                  { id: "center", label: "Center", icon: <AlignCenterIcon size={14} /> },
-                  { id: "right", label: "Right", icon: <AlignRightIcon size={14} /> },
-                  { id: "justify", label: "Justify", icon: <AlignJustifyIcon size={14} /> },
+                  { id: "left", label: "Left", icon: <AlignLeftIcon /> },
+                  { id: "center", label: "Center", icon: <AlignCenterIcon /> },
+                  { id: "right", label: "Right", icon: <AlignRightIcon /> },
+                  { id: "justify", label: "Justify", icon: <AlignJustifyIcon /> },
                 ] as const
               ).map((item) => (
                 <button
@@ -1046,7 +1046,7 @@ export function RightInspector(props: RightInspectorProps) {
                   title="Collapse to rail (Cmd+Option+0)"
                   onClick={() => onModeChange("rail")}
                 >
-                  <ChevronRightIcon size={13} />
+                  <ChevronRightIcon />
                 </button>
                 <button
                   type="button"
@@ -1055,7 +1055,7 @@ export function RightInspector(props: RightInspectorProps) {
                   title="Hide inspector"
                   onClick={() => onModeChange("hidden")}
                 >
-                  <CloseIcon size={13} />
+                  <CloseIcon />
                 </button>
               </div>
             </header>

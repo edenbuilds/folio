@@ -191,7 +191,7 @@ export function CommandPalette({ open, mode, items, onClose, onSwitchMode }: Pro
       >
         <div className="palette-input-row">
           <span className="palette-search-icon" aria-hidden="true">
-            <SearchIcon size={15} />
+            <SearchIcon />
           </span>
           <input
             ref={inputRef}

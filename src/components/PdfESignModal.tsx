@@ -479,17 +479,17 @@ export function PdfESignModal({
   const fieldButtons: Array<{ type: ESignFieldType; label: string; icon: React.ReactNode }> =
     mode === "fill-and-sign"
       ? [
-          { type: "signature", label: "Signature", icon: <SignatureIcon size={13} /> },
-          { type: "initials", label: "Initials", icon: <PenIcon size={13} /> },
-          { type: "date", label: "Date", icon: <CalendarIcon size={13} /> },
-          { type: "text", label: "Text", icon: <TypeIcon size={13} /> },
-          { type: "checkbox", label: "Checkbox", icon: <SquareCheckIcon size={13} /> },
+          { type: "signature", label: "Signature", icon: <SignatureIcon /> },
+          { type: "initials", label: "Initials", icon: <PenIcon /> },
+          { type: "date", label: "Date", icon: <CalendarIcon /> },
+          { type: "text", label: "Text", icon: <TypeIcon /> },
+          { type: "checkbox", label: "Checkbox", icon: <SquareCheckIcon /> },
         ]
       : [
-          { type: "request-placeholder", label: "Signature Box", icon: <SignatureIcon size={13} /> },
-          { type: "initials", label: "Initials Box", icon: <PenIcon size={13} /> },
-          { type: "date", label: "Date Box", icon: <CalendarIcon size={13} /> },
-          { type: "text", label: "Text Box", icon: <TypeIcon size={13} /> },
+          { type: "request-placeholder", label: "Signature Box", icon: <SignatureIcon /> },
+          { type: "initials", label: "Initials Box", icon: <PenIcon /> },
+          { type: "date", label: "Date Box", icon: <CalendarIcon /> },
+          { type: "text", label: "Text Box", icon: <TypeIcon /> },
         ];
 
   return (
@@ -529,7 +529,7 @@ export function PdfESignModal({
           </div>
 
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close E-Sign modal">
-            <CloseIcon size={13} />
+            <CloseIcon />
           </button>
         </div>
 
@@ -727,7 +727,7 @@ export function PdfESignModal({
                     aria-label="Remove selected field"
                     title="Remove field"
                   >
-                    <TrashIcon size={12} />
+                    <TrashIcon />
                   </button>
                 </div>
                 {mode === "prepare-request" || selectedField.type === "request-placeholder" ? (
@@ -789,7 +789,7 @@ export function PdfESignModal({
                 onClick={() => setPageNum((p) => p - 1)}
                 aria-label="Previous page"
               >
-                <ChevronLeftIcon size={13} />
+                <ChevronLeftIcon />
               </button>
               <span>Page {pageNum} of {pageCount || 1}</span>
               <button
@@ -799,7 +799,7 @@ export function PdfESignModal({
                 onClick={() => setPageNum((p) => p + 1)}
                 aria-label="Next page"
               >
-                <ChevronRightIcon size={13} />
+                <ChevronRightIcon />
               </button>
               <span className="esign-field-count">{fields.length} field{fields.length === 1 ? "" : "s"} placed</span>
             </div>

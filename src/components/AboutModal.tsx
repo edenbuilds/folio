@@ -72,7 +72,7 @@ export function AboutModal({ open, initialTab = "overview", onClose }: Props) {
             onClick={onClose}
             aria-label="Close About Folio"
           >
-            <CloseIcon size={14} />
+            <CloseIcon />
           </button>
         </div>
 

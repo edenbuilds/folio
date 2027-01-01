@@ -115,7 +115,7 @@ export function SettingsDrawer({
             aria-label="Close settings"
             title="Close (Esc)"
           >
-            <CloseIcon size={13} />
+            <CloseIcon />
           </button>
         </div>
 
@@ -288,7 +288,7 @@ export function SettingsDrawer({
                 }}
               >
                 <span className="drawer-link-left">
-                  <PlugIcon size={14} />
+                  <PlugIcon />
                   <span>Connect to AI (MCP, CLI &amp; Skills)</span>
                 </span>
                 <kbd className="kbd-pill">MCP</kbd>
@@ -302,7 +302,7 @@ export function SettingsDrawer({
                 }}
               >
                 <span className="drawer-link-left">
-                  <ChatIcon size={14} />
+                  <ChatIcon />
                   <span>Document Chat</span>
                 </span>
                 <kbd className="kbd-pill">Cmd+Shift+J</kbd>
@@ -325,7 +325,7 @@ export function SettingsDrawer({
                 }}
               >
                 <span className="drawer-link-left">
-                  <KeyboardIcon size={14} />
+                  <KeyboardIcon />
                   <span>Keyboard Shortcuts</span>
                 </span>
                 <kbd className="kbd-pill">Cmd+/</kbd>
@@ -339,7 +339,7 @@ export function SettingsDrawer({
                 }}
               >
                 <span className="drawer-link-left">
-                  <InfoIcon size={14} />
+                  <InfoIcon />
                   <span>About Folio &amp; Acknowledgements</span>
                 </span>
                 <span className="kbd-pill">v0.3.2</span>

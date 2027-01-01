@@ -1106,8 +1106,8 @@ html.vibrant .sidebar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 5px;
@@ -4180,8 +4180,8 @@ mark.folio-find.folio-find-active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -4356,7 +4356,7 @@ mark.folio-find.folio-find-active {
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
-  padding-right: 26px;
+  padding-right: 28px;
   transition: background-color 120ms var(--ease-spring), color 120ms var(--ease-spring);
 }
 
@@ -4509,6 +4509,7 @@ mark.folio-find.folio-find-active {
 .pdf-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--hairline);
@@ -6282,8 +6283,8 @@ mark.folio-find.folio-find-active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -7153,15 +7154,16 @@ textarea,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-height: 40px;
-  padding: 4px 2px;
+  gap: 3px;
+  min-height: 46px;
+  padding: 6px 6px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--fg-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: default;
   transition: background-color 140ms ease, color 140ms ease;
 }
@@ -7190,16 +7192,29 @@ textarea,
   margin-left: auto;
 }
 
+.rp-passthrough,
+.rp-passthrough-wrap,
+.rp-passthrough-frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
 .rp-stage {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 100%;
-  padding: 12px 20px 32px;
+  height: 100%;
+  min-height: 0;
+  padding: 12px 20px 24px;
   background: var(--canvas);
-  overflow-x: auto;
+  overflow: auto;
 }
 
 .rp-stage.is-dragging {
@@ -7211,6 +7226,7 @@ textarea,
 .rp-status-bar {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
   padding: 4px 10px;
   border: 1px solid var(--hairline);
@@ -7250,6 +7266,7 @@ textarea,
   display: flex;
   justify-content: flex-start;
   align-items: stretch;
+  flex-shrink: 0;
   transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -7259,26 +7276,57 @@ textarea,
 }
 
 .rp-frame {
+  display: flex;
+  flex-direction: column;
   flex-shrink: 0;
-  min-height: 480px;
+  min-width: 0;
+  min-height: 0;
   border: 1px solid var(--hairline);
   border-radius: 10px;
   background: var(--elevated);
-  overflow: hidden;
+  overflow: auto;
   container-type: inline-size;
+  container-name: folio-preview;
   transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rp-frame > * {
+  min-width: 0;
+}
+
+.rp-frame > .mode-stage:not(.is-locked-stage) {
+  min-height: 100%;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.rp-frame > .mode-stage.is-locked-stage,
+.rp-frame > .pdf-shell,
+.rp-frame > .tabular-shell,
+.rp-frame > .json-viewer,
+.rp-frame > .pptx-shell,
+.rp-frame > .image-shell {
+  height: 100%;
+  min-height: 0;
+  flex: 1 1 0;
 }
 
 .rp-handle {
   position: absolute;
   top: 24px;
   bottom: 24px;
-  width: 10px;
+  width: 12px;
   cursor: ew-resize;
   z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;
+  border-radius: 6px;
+}
+
+.rp-handle:focus-visible {
+  outline: 2px solid var(--folio-blue);
+  outline-offset: 1px;
 }
 
 .rp-handle::after {
@@ -7291,16 +7339,138 @@ textarea,
 }
 
 .rp-handle.is-active::after,
-.rp-handle:hover::after {
+.rp-handle:hover::after,
+.rp-handle:focus-visible::after {
   background: var(--folio-blue);
 }
 
 .rp-handle-left {
-  left: -14px;
+  left: -16px;
 }
 
 .rp-handle-right {
-  right: -14px;
+  right: -16px;
+}
+
+/* Container-query reflow inside Responsive Preview frames */
+@container folio-preview (max-width: 860px) {
+  .docx-page {
+    padding: 36px 28px;
+    min-height: 0;
+    border-radius: 8px;
+  }
+
+  .doc-prose,
+  .markdown-prose {
+    padding-left: 24px;
+    padding-right: 24px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .pdf-thumbs-sidebar {
+    width: 104px;
+  }
+
+  .editor-unified-bar {
+    height: auto;
+    min-height: 40px;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 12px;
+  }
+
+  .tiptap-canvas {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+}
+
+@container folio-preview (max-width: 560px) {
+  .docx-page {
+    padding: 20px 16px;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .doc-prose,
+  .markdown-prose {
+    padding: 20px 16px 36px;
+    font-size: 14.5px;
+    overflow-wrap: anywhere;
+  }
+
+  .doc-prose table,
+  .markdown-prose table,
+  .docx-page table {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
+  .doc-prose pre,
+  .markdown-prose pre,
+  .docx-page pre {
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
+  .pdf-thumbs-sidebar {
+    display: none;
+  }
+
+  .pdf-controls {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .tabular-filter-bar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .tabular-quick-search {
+    min-width: 0;
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  .json-toolbar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .json-toolbar .mac-search {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .editor-unified-bar {
+    padding: 6px 10px;
+  }
+
+  .editor-bar-left,
+  .editor-bar-right {
+    flex-wrap: wrap;
+  }
+
+  .tiptap-canvas {
+    padding: 18px 14px 36px;
+  }
+
+  .zip-viewer {
+    padding: 16px 12px 32px;
+  }
+
+  .zip-viewer-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pptx-stage,
+  .image-stage {
+    padding: 12px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -7506,7 +7676,8 @@ textarea,
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  min-width: 248px;
+  min-width: 320px;
+  max-width: calc(100vw - 24px);
   padding: 6px;
   border: 1px solid var(--hairline);
   border-radius: 10px;

@@ -177,7 +177,7 @@ export function ZipViewer({
             disabled={extractingAll || fileEntries.length === 0}
             onClick={() => void handleExtractAll()}
           >
-            <FolderOpenIcon size={14} />
+            <FolderOpenIcon />
             <span>{extractingAll ? "Extracting..." : "Extract All..."}</span>
           </button>
         </div>
@@ -185,7 +185,7 @@ export function ZipViewer({
 
       <div className="zip-controls-bar">
         <div className="zip-search-wrap">
-          <SearchIcon size={13} />
+          <SearchIcon />
           <input
             type="text"
             className="zip-search-input"
@@ -201,7 +201,7 @@ export function ZipViewer({
               aria-label="Clear archive filter"
               onClick={() => setLocalFilter("")}
             >
-              <CloseIcon size={11} />
+              <CloseIcon />
             </button>
           )}
         </div>
@@ -246,7 +246,7 @@ export function ZipViewer({
                   onClick={() => handleSort("name")}
                 >
                   <span>Name</span>
-                  {sortKey === "name" && (sortDir === "asc" ? <ChevronUpIcon size={12} /> : <ChevronDownIcon size={12} />)}
+                  {sortKey === "name" && (sortDir === "asc" ? <ChevronUpIcon /> : <ChevronDownIcon />)}
                 </button>
               </th>
               <th className="zip-col-type">
@@ -256,7 +256,7 @@ export function ZipViewer({
                   onClick={() => handleSort("type")}
                 >
                   <span>Type</span>
-                  {sortKey === "type" && (sortDir === "asc" ? <ChevronUpIcon size={12} /> : <ChevronDownIcon size={12} />)}
+                  {sortKey === "type" && (sortDir === "asc" ? <ChevronUpIcon /> : <ChevronDownIcon />)}
                 </button>
               </th>
               <th className="zip-col-size">
@@ -266,7 +266,7 @@ export function ZipViewer({
                   onClick={() => handleSort("size")}
                 >
                   <span>Size</span>
-                  {sortKey === "size" && (sortDir === "asc" ? <ChevronUpIcon size={12} /> : <ChevronDownIcon size={12} />)}
+                  {sortKey === "size" && (sortDir === "asc" ? <ChevronUpIcon /> : <ChevronDownIcon />)}
                 </button>
               </th>
               <th className="zip-col-action">Open</th>
@@ -323,7 +323,7 @@ export function ZipViewer({
                           }}
                           title={`Open ${entry.name} in a new tab`}
                         >
-                          <OpenExternalIcon size={12} />
+                          <OpenExternalIcon />
                           <span>{isOpening ? "Opening..." : "Open"}</span>
                         </button>
                       ) : (

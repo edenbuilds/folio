@@ -70,6 +70,7 @@ interface Props {
   editMode: boolean;
   isActive?: boolean;
   searchQuery: string;
+  responsiveWidth?: number | null;
   onDirtyChange: (dirty: boolean) => void;
   onMatchStateChange?: (state: SearchMatchState) => void;
   onMetaChange?: (meta: { pageNum: number; pageCount: number; scale: number }) => void;
@@ -161,6 +162,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     editMode,
     isActive = true,
     searchQuery,
+    responsiveWidth = null,
     onDirtyChange,
     onMatchStateChange,
     onMetaChange,
@@ -601,10 +603,37 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     if (!doc || !stage || pageCount === 0) return;
     const page = await doc.getPage(pageNum);
     const vp = page.getViewport({ scale: 1 });
-    const avail = Math.max(240, stage.clientWidth - 48);
-    const nextScale = Math.min(3, Math.max(0.5, +(avail / vp.width).toFixed(2)));
+    const avail = Math.max(180, stage.clientWidth - 48);
+    const nextScale = Math.min(3, Math.max(0.25, +(avail / vp.width).toFixed(2)));
     updateScale(nextScale);
   }, [pageNum, pageCount, updateScale]);
+
+  // Refit PDF width automatically when responsive preview width changes.
+  useEffect(() => {
+    if (responsiveWidth === null || pageCount === 0) return;
+    const raf = requestAnimationFrame(() => {
+      void fitWidth();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [responsiveWidth, pageCount, fitWidth]);
+
+  useEffect(() => {
+    if (responsiveWidth === null || pageCount === 0) return;
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        void fitWidth();
+      });
+    });
+    ro.observe(stage);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [responsiveWidth, pageCount, fitWidth]);
 
   // Render active page HiDPI canvas + real selectable text layer.
   useEffect(() => {

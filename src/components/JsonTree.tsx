@@ -117,7 +117,7 @@ export function JsonTree({ value, source, query = "", order = "original", expans
               else next.add(path);
               return next;
             })}>
-            {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+            {open ? <ChevronDownIcon /> : <ChevronRightIcon />}
             <span>{label}</span>
           </button> : <span className="json-key" title={path}>{label}</span>}
           <span className="json-type">{type}</span>

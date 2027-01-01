@@ -970,7 +970,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
 
       <div className="tabular-filter-bar" role="region" aria-label="Filter and sort controls">
         <div className="tabular-quick-search">
-          <SearchIcon size={13} />
+          <SearchIcon />
           <input
             type="text"
             className="tabular-filter-input"
@@ -986,7 +986,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
               aria-label="Clear quick filter"
               onClick={() => setQuickFilter("")}
             >
-              <CloseIcon size={11} />
+              <CloseIcon />
             </button>
           )}
         </div>
@@ -997,7 +997,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
           onClick={() => setShowColFilters((v) => !v)}
           title="Show per-column filter inputs"
         >
-          <FilterIcon size={12} />
+          <FilterIcon />
           <span>Column Filters</span>
           {activeColFilterEntries.length > 0 && (
             <span className="tabular-filter-badge">{activeColFilterEntries.length}</span>
@@ -1085,12 +1085,12 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
                         )}
                         {sortState ? (
                           sortState.dir === "asc" ? (
-                            <ChevronUpIcon size={11} />
+                            <ChevronUpIcon />
                           ) : (
-                            <ChevronDownIcon size={11} />
+                            <ChevronDownIcon />
                           )
                         ) : (
-                          <SortNeutralIcon size={11} />
+                          <SortNeutralIcon />
                         )}
                       </span>
                     </span>
@@ -1105,7 +1105,7 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
               style={{ gridTemplateColumns: `60px repeat(${displayCols}, minmax(124px, 1fr))` }}
             >
               <div className="cell row-num tabular-filter-corner" aria-hidden="true">
-                <FilterIcon size={11} />
+                <FilterIcon />
               </div>
               {Array.from({ length: displayCols }, (_, c) => {
                 const colLabel = getCellValue(0, c) || columnIndexToLabel(c);

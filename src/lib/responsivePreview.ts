@@ -35,10 +35,10 @@ export interface ResponsivePresetOption {
 
 export const RESPONSIVE_PRESETS: ResponsivePresetOption[] = [
   { id: "fit", label: "Fit", shortLabel: "Fit", shortcut: "Cmd+Opt+1" },
-  { id: "desktop", label: "Desktop", shortLabel: "Desk", shortcut: "Cmd+Opt+2" },
-  { id: "tablet", label: "Tablet", shortLabel: "Tab", shortcut: "Cmd+Opt+3" },
-  { id: "phone", label: "Phone", shortLabel: "Ph", shortcut: "Cmd+Opt+4" },
-  { id: "custom", label: "Custom", shortLabel: "Cust", shortcut: "Cmd+Opt+5" },
+  { id: "desktop", label: "Desktop", shortLabel: "Desktop", shortcut: "Cmd+Opt+2" },
+  { id: "tablet", label: "Tablet", shortLabel: "Tablet", shortcut: "Cmd+Opt+3" },
+  { id: "phone", label: "Phone", shortLabel: "Phone", shortcut: "Cmd+Opt+4" },
+  { id: "custom", label: "Custom", shortLabel: "Custom", shortcut: "Cmd+Opt+5" },
 ];
 
 export interface StorageLike {
@@ -115,6 +115,23 @@ export function computePreviewScale(
   const usable = Math.max(120, availableWidth - gutterPx);
   if (usable >= targetWidth) return 1;
   return Math.max(MIN_PREVIEW_SCALE, Math.min(1, usable / targetWidth));
+}
+
+export function computeScaledFrameHeight(
+  availableHeight: number,
+  scale: number,
+  minLogicalHeight = 360
+): number {
+  const safeScale = Number.isFinite(scale) && scale > 0.05 ? scale : 1;
+  const safeAvail = Number.isFinite(availableHeight) && availableHeight > 0 ? availableHeight : 600;
+  return Math.max(minLogicalHeight, Math.floor(safeAvail / safeScale));
+}
+
+export function stepPreviewWidth(
+  currentWidth: number,
+  delta: number
+): number {
+  return clampPreviewWidth(currentWidth + delta);
 }
 
 /**

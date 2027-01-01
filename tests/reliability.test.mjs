@@ -1266,11 +1266,14 @@ test("icons use lucide-react with zero inline UI SVGs, zero emoji/glyph icons, a
   } = await import("../src/lib/responsivePreview.ts");
 
   const iconsSrc = readFileSync(new URL("../src/components/Icons.tsx", import.meta.url), "utf8");
-  assert.ok(iconsSrc.includes('from "lucide-react"'), "Icons.tsx must import from lucide-react");
+  assert.ok(iconsSrc.includes('from "lucide-react/icons/'), "Icons.tsx must use per-icon lucide-react imports");
+  assert.ok(!iconsSrc.includes('from "lucide-react"'), "Icons.tsx must not import from the lucide-react barrel");
   assert.ok(!iconsSrc.includes("<svg"), "Icons.tsx must not contain hand-coded <svg> elements");
+  assert.ok(iconsSrc.includes("ICON_SIZE = 16"), "Icons.tsx must define 16px UI icons");
   assert.ok(iconsSrc.includes("ICON_STROKE_WIDTH = 1.5"), "Icons.tsx must use stroke width 1.5");
   assert.ok(iconsSrc.includes("absoluteStrokeWidth: true"), "Icons.tsx must enable absoluteStrokeWidth");
   assert.ok(iconsSrc.includes("TOOLBAR_ICON_SIZE = 18"), "Icons.tsx must define 18px toolbar icons");
+  assert.ok(iconsSrc.includes("normalizeIconSize"), "Icons.tsx must enforce 16/18px sizes centrally");
 
   const walk = (dir) => {
     const out = [];
@@ -1285,12 +1288,16 @@ test("icons use lucide-react with zero inline UI SVGs, zero emoji/glyph icons, a
   const srcRoot = new URL("../src", import.meta.url).pathname;
   const emojiRx = /[\u{1F000}-\u{1FAFF}\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF]/u;
   const uiGlyphRx = /[\u2190-\u2190\u2192-\u2192\u21E7\u2318\u2325\u2303\u23CE\u232B\u25B2\u25BC\u25C0\u25B6\u25B8\u25BE\u22EE\u22EF\u2713\u2714\u2715\u2716]/u;
+  const badIconSizeRx = /<[A-Za-z0-9_]+Icon\b[^>]*\bsize=\{(?!16\}|18\}|TOOLBAR_ICON_SIZE\}|ICON_SIZE\}|size\})/;
 
   for (const file of walk(srcRoot)) {
     const content = readFileSync(file, "utf8");
     assert.ok(!emojiRx.test(content), `Unexpected emoji/pictograph in ${file}`);
     assert.ok(!uiGlyphRx.test(content), `Unexpected UI glyph in ${file}`);
     assert.ok(!content.includes("\u2014"), `Unexpected em dash in ${file}`);
+    if (/\.(ts|tsx)$/.test(file) && !file.endsWith("/src/components/Icons.tsx")) {
+      assert.ok(!badIconSizeRx.test(content), `Unexpected non-16/18 icon size in ${file}`);
+    }
     // Only PdfViewer annotation overlay canvas may contain an inline <svg>.
     if (content.includes("<svg")) {
       assert.ok(file.endsWith("/src/viewers/PdfViewer.tsx"), `Unexpected inline <svg> in ${file}`);
@@ -1317,4 +1324,33 @@ test("icons use lucide-react with zero inline UI SVGs, zero emoji/glyph icons, a
   assert.equal(resolveTargetWidth(toggleResponsiveOrientation({ preset: "phone", orientation: "portrait", customWidth: 960 })), 844);
   assert.ok(computePreviewScale(1280, 680) < 1);
   assert.equal(pointerDeltaToLogicalWidth(800, 50, 1, "right"), 900);
+
+  const {
+    RESPONSIVE_PRESETS,
+    computeScaledFrameHeight,
+    stepPreviewWidth,
+  } = await import("../src/lib/responsivePreview.ts");
+  assert.deepEqual(
+    RESPONSIVE_PRESETS.map((p) => p.label),
+    ["Fit", "Desktop", "Tablet", "Phone", "Custom"]
+  );
+  assert.equal(computeScaledFrameHeight(500, 0.5), 1000);
+  assert.equal(computeScaledFrameHeight(500, 1), 500);
+  assert.equal(stepPreviewWidth(800, 16), 816);
+  assert.equal(stepPreviewWidth(280, -32), 280);
+  assert.equal(stepPreviewWidth(1920, 64), 1920);
+
+  // ResponsivePreviewShell preserves mounted viewers across Fit <-> device and exposes keyboard resize handles.
+  const rpMenuSrc = readFileSync(new URL("../src/components/ResponsivePreviewMenu.tsx", import.meta.url), "utf8");
+  assert.ok(rpMenuSrc.includes("ResponsivePreviewShell"));
+  assert.ok(rpMenuSrc.includes("tabIndex={0}"));
+  assert.ok(rpMenuSrc.includes("aria-valuenow={targetWidth}"));
+  assert.ok(rpMenuSrc.includes('import("./ResponsivePreviewFrame")'));
+  const rpFrameSrc = readFileSync(new URL("../src/components/ResponsivePreviewFrame.tsx", import.meta.url), "utf8");
+  assert.ok(rpFrameSrc.includes("ArrowLeft") && rpFrameSrc.includes("ArrowRight"));
+  assert.ok(rpFrameSrc.includes("Home") && rpFrameSrc.includes("End"));
+  assert.ok(!rpFrameSrc.includes("export function ResponsivePreviewControl"));
+  const appSrc = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.ok(appSrc.includes("<ResponsivePreviewShell"));
+  assert.ok(!appSrc.includes('if (tabResp.preset === "fit") return viewerNode;'));
 });

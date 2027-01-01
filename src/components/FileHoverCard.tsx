@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { formatBytes, type FileBadgeKind } from "../lib/format";
-import { KindBadge, PinIcon } from "./Icons";
+import { FileKindIcon, PinIcon } from "./Icons";
 
 export interface HoverCardPayload {
   badge: FileBadgeKind;
@@ -63,11 +63,11 @@ export function FileHoverCard({ data }: { data: HoverCardPayload | null }) {
       }}
     >
       <div className="hover-card-head">
-        <KindBadge kind={data.badge} compact />
+        <FileKindIcon kind={data.badge} />
         <span className="hover-card-name">{data.name}</span>
         {data.pinned && (
           <span className="hover-card-pin" aria-label="Pinned">
-            <PinIcon size={11} filled />
+            <PinIcon filled />
           </span>
         )}
       </div>

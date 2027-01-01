@@ -691,7 +691,7 @@ export function ToolsDrawer({
                       aria-label={`Remove ${fileNameFromPath(p)}`}
                       onClick={() => setMergePaths((prev) => prev.filter((_, i) => i !== idx))}
                     >
-                      <TrashIcon size={12} />
+                      <TrashIcon />
                     </button>
                   </li>
                 ))}
@@ -917,7 +917,7 @@ export function ToolsDrawer({
                     type="button"
                     onClick={() => void copyText(extractedText, "PDF text")}
                   >
-                    <CopyIcon size={13} />
+                    <CopyIcon />
                     <span>Copy Text</span>
                   </button>
                   <button
@@ -1221,7 +1221,7 @@ export function ToolsDrawer({
                       aria-label={`Remove ${fileNameFromPath(p)}`}
                       onClick={() => setImagesToPdfPaths((prev) => prev.filter((_, i) => i !== idx))}
                     >
-                      <TrashIcon size={12} />
+                      <TrashIcon />
                     </button>
                   </li>
                 ))}
@@ -1266,10 +1266,10 @@ export function ToolsDrawer({
                 onClick={onOpenExportModal}
               >
                 <span className="drawer-link-left">
-                  <ExportIcon size={13} />
+                  <ExportIcon />
                   <span>MD / DOCX / CSV / XLSX Export...</span>
                 </span>
-                <ChevronRightIcon size={12} />
+                <ChevronRightIcon />
               </button>
               <button
                 className="drawer-link-row"
@@ -1278,10 +1278,10 @@ export function ToolsDrawer({
                 onClick={onPrintPdf}
               >
                 <span className="drawer-link-left">
-                  <FileTextIcon size={13} />
+                  <FileTextIcon />
                   <span>MD / DOCX / PPTX to PDF (Print)</span>
                 </span>
-                <ChevronRightIcon size={12} />
+                <ChevronRightIcon />
               </button>
               <button
                 className="drawer-link-row"
@@ -1289,10 +1289,10 @@ export function ToolsDrawer({
                 onClick={() => setActiveTool("csv-json")}
               >
                 <span className="drawer-link-left">
-                  <FileTextIcon size={13} />
+                  <FileTextIcon />
                   <span>CSV &lt;-&gt; JSON Converter</span>
                 </span>
-                <ChevronRightIcon size={12} />
+                <ChevronRightIcon />
               </button>
             </div>
 
@@ -1300,7 +1300,7 @@ export function ToolsDrawer({
             <div className="drawer-label">Optional External Pandoc</div>
             {pandocVersion ? (
               <div className="tool-badge is-ok">
-                <CheckIcon size={12} />
+                <CheckIcon />
                 <span>Detected: {pandocVersion}</span>
               </div>
             ) : (
@@ -1424,7 +1424,7 @@ export function ToolsDrawer({
                 disabled={!output}
                 onClick={() => void copyText(output, "converted text")}
               >
-                <CopyIcon size={13} />
+                <CopyIcon />
                 <span>Copy</span>
               </button>
               <button
@@ -1515,7 +1515,7 @@ export function ToolsDrawer({
                     type="button"
                     onClick={() => void copyText(jsonOutput, "JSON")}
                   >
-                    <CopyIcon size={13} />
+                    <CopyIcon />
                     <span>Copy</span>
                   </button>
                   <button
@@ -1622,7 +1622,7 @@ export function ToolsDrawer({
                       )
                     }
                   >
-                    <CopyIcon size={13} />
+                    <CopyIcon />
                     <span>Copy</span>
                   </button>
                   <button
@@ -1842,7 +1842,7 @@ export function ToolsDrawer({
                   setActiveTool(null);
                 }}
               >
-                <ChevronLeftIcon size={14} />
+                <ChevronLeftIcon />
               </button>
             ) : null}
             <strong>{activeToolDef ? activeToolDef.name : "Document Tools"}</strong>
@@ -1854,7 +1854,7 @@ export function ToolsDrawer({
             aria-label="Close document tools"
             title="Close (Esc)"
           >
-            <CloseIcon size={13} />
+            <CloseIcon />
           </button>
         </div>
 
@@ -1863,7 +1863,7 @@ export function ToolsDrawer({
             <>
               <div className="tools-filter-controls">
                 <div className="export-filter-input-wrap">
-                  <SearchIcon size={13} />
+                  <SearchIcon />
                   <input
                     ref={searchRef}
                     type="text"
@@ -1880,7 +1880,7 @@ export function ToolsDrawer({
                       aria-label="Clear tools filter"
                       onClick={() => setQuery("")}
                     >
-                      <CloseIcon size={11} />
+                      <CloseIcon />
                     </button>
                   )}
                 </div>
@@ -1942,7 +1942,7 @@ export function ToolsDrawer({
               )}
 
               <div className="tools-footer-note">
-                <ImageIcon size={12} />
+                <ImageIcon />
                 <span>All tools save to a new file. Originals are never overwritten.</span>
               </div>
             </>
@@ -1957,7 +1957,7 @@ export function ToolsDrawer({
               )}
               {status && (
                 <div className="export-success-banner tool-feedback" role="status">
-                  <CheckIcon size={13} />
+                  <CheckIcon />
                   <span>{status}</span>
                 </div>
               )}

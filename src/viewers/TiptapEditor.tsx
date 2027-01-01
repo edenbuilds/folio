@@ -158,7 +158,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Heading 1",
     description: "Large section title",
     keywords: ["h1", "heading", "title"],
-    icon: <Heading1Icon size={14} />,
+    icon: <Heading1Icon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).setHeading({ level: 1 }).run();
     },
@@ -168,7 +168,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Heading 2",
     description: "Medium section heading",
     keywords: ["h2", "heading", "subtitle"],
-    icon: <Heading2Icon size={14} />,
+    icon: <Heading2Icon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).setHeading({ level: 2 }).run();
     },
@@ -178,7 +178,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Heading 3",
     description: "Small subsection heading",
     keywords: ["h3", "heading", "sub"],
-    icon: <Heading3Icon size={14} />,
+    icon: <Heading3Icon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).setHeading({ level: 3 }).run();
     },
@@ -188,7 +188,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Bullet List",
     description: "Unordered list item",
     keywords: ["ul", "bullet", "list"],
-    icon: <ListBulletIcon size={14} />,
+    icon: <ListBulletIcon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).toggleBulletList().run();
     },
@@ -198,7 +198,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Ordered List",
     description: "Numbered list item",
     keywords: ["ol", "ordered", "number", "list"],
-    icon: <ListOrderedIcon size={14} />,
+    icon: <ListOrderedIcon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).toggleOrderedList().run();
     },
@@ -208,7 +208,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Task List",
     description: "Interactive checklist items",
     keywords: ["todo", "task", "check", "checkbox", "list"],
-    icon: <SquareCheckIcon size={14} />,
+    icon: <SquareCheckIcon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).toggleTaskList().run();
     },
@@ -218,7 +218,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Table",
     description: "3 x 3 editable table",
     keywords: ["table", "grid", "rows", "columns"],
-    icon: <TableIcon size={14} />,
+    icon: <TableIcon />,
     run: (editor, range) => {
       editor
         .chain()
@@ -233,7 +233,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Code Block",
     description: "Syntax-highlighted snippet",
     keywords: ["code", "pre", "fence", "snippet"],
-    icon: <CodeBlockIcon size={14} />,
+    icon: <CodeBlockIcon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).toggleCodeBlock().run();
     },
@@ -243,7 +243,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Blockquote",
     description: "Quoted callout block",
     keywords: ["blockquote", "quote", "cite"],
-    icon: <QuoteIcon size={14} />,
+    icon: <QuoteIcon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).toggleBlockquote().run();
     },
@@ -253,7 +253,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Image",
     description: "Insert from URL or file",
     keywords: ["image", "img", "photo", "picture"],
-    icon: <ImageIcon size={14} />,
+    icon: <ImageIcon />,
     run: (editor, range, requestImage) => {
       editor.chain().focus().deleteRange(range).run();
       requestImage?.();
@@ -264,7 +264,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     label: "Divider",
     description: "Horizontal rule",
     keywords: ["hr", "divider", "rule", "line"],
-    icon: <DividerIcon size={14} />,
+    icon: <DividerIcon />,
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).setHorizontalRule().run();
     },
@@ -1033,7 +1033,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             aria-label="Undo"
             title="Undo (Cmd+Z)"
           >
-            <UndoIcon size={15} />
+            <UndoIcon />
           </button>
           <button
             type="button"
@@ -1043,7 +1043,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             aria-label="Redo"
             title="Redo (Cmd+Shift+Z)"
           >
-            <RedoIcon size={15} />
+            <RedoIcon />
           </button>
           <span className="editor-bar-sep" aria-hidden="true" />
           <button
@@ -1053,7 +1053,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             aria-label="Task List"
             title="Task List (/task)"
           >
-            <SquareCheckIcon size={15} />
+            <SquareCheckIcon />
           </button>
           <button
             type="button"
@@ -1064,7 +1064,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             aria-label="Insert Table"
             title="Insert Table (/table)"
           >
-            <TableIcon size={15} />
+            <TableIcon />
           </button>
           <button
             type="button"
@@ -1073,7 +1073,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             aria-label="Code Block"
             title="Code Block (/code)"
           >
-            <CodeBlockIcon size={15} />
+            <CodeBlockIcon />
           </button>
           <button
             type="button"
@@ -1082,7 +1082,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             aria-label="Insert Image"
             title="Insert Image (/image)"
           >
-            <ImageIcon size={15} />
+            <ImageIcon />
           </button>
           <span className="editor-bar-meta" aria-live="polite">
             {wordCount.toLocaleString()} {wordCount === 1 ? "word" : "words"} / {charCount.toLocaleString()} chars
@@ -1162,7 +1162,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Bold"
                 title="Bold (Cmd+B)"
               >
-                <BoldIcon size={14} />
+                <BoldIcon />
               </button>
               <button
                 type="button"
@@ -1172,7 +1172,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Italic"
                 title="Italic (Cmd+I)"
               >
-                <ItalicIcon size={14} />
+                <ItalicIcon />
               </button>
               <button
                 type="button"
@@ -1182,7 +1182,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Underline"
                 title="Underline (Cmd+U)"
               >
-                <UnderlineIcon size={14} />
+                <UnderlineIcon />
               </button>
               <button
                 type="button"
@@ -1192,7 +1192,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Strikethrough"
                 title="Strikethrough (Cmd+Shift+S)"
               >
-                <StrikeIcon size={14} />
+                <StrikeIcon />
               </button>
               <button
                 type="button"
@@ -1204,7 +1204,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Highlight"
                 title="Highlight color"
               >
-                <HighlightIcon size={14} />
+                <HighlightIcon />
               </button>
               <button
                 type="button"
@@ -1216,7 +1216,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Text Color"
                 title="Text color"
               >
-                <BaselineIcon size={14} />
+                <BaselineIcon />
               </button>
               <button
                 type="button"
@@ -1226,7 +1226,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Inline Code"
                 title="Inline Code (`text`)"
               >
-                <InlineCodeIcon size={14} />
+                <InlineCodeIcon />
               </button>
               <button
                 type="button"
@@ -1236,7 +1236,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Subscript"
                 title="Subscript"
               >
-                <SubscriptIcon size={13} />
+                <SubscriptIcon />
               </button>
               <button
                 type="button"
@@ -1246,7 +1246,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Superscript"
                 title="Superscript"
               >
-                <SuperscriptIcon size={13} />
+                <SuperscriptIcon />
               </button>
               <span className="bubble-sep" aria-hidden="true" />
               <button
@@ -1259,7 +1259,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Alignment"
                 title="Text alignment"
               >
-                <AlignLeftIcon size={14} />
+                <AlignLeftIcon />
               </button>
               <button
                 type="button"
@@ -1273,7 +1273,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Link"
                 title="Add or edit link"
               >
-                <LinkIcon size={14} />
+                <LinkIcon />
               </button>
               <span className="bubble-sep" aria-hidden="true" />
               <button
@@ -1284,7 +1284,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Heading 2"
                 title="Heading 2 (Cmd+Alt+2)"
               >
-                <Heading2Icon size={14} />
+                <Heading2Icon />
               </button>
               <button
                 type="button"
@@ -1294,7 +1294,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 aria-label="Quote"
                 title="Quote (Cmd+Shift+B)"
               >
-                <QuoteIcon size={14} />
+                <QuoteIcon />
               </button>
             </div>
 
@@ -1364,10 +1364,10 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
               <div className="bubble-submenu" role="group" aria-label="Text alignment">
                 {(
                   [
-                    { id: "left", label: "Left", icon: <AlignLeftIcon size={13} /> },
-                    { id: "center", label: "Center", icon: <AlignCenterIcon size={13} /> },
-                    { id: "right", label: "Right", icon: <AlignRightIcon size={13} /> },
-                    { id: "justify", label: "Justify", icon: <AlignJustifyIcon size={13} /> },
+                    { id: "left", label: "Left", icon: <AlignLeftIcon /> },
+                    { id: "center", label: "Center", icon: <AlignCenterIcon /> },
+                    { id: "right", label: "Right", icon: <AlignRightIcon /> },
+                    { id: "justify", label: "Justify", icon: <AlignJustifyIcon /> },
                   ] as const
                 ).map((item) => (
                   <button
@@ -1487,7 +1487,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
               title="Drag to reorder, click for block actions"
               onPointerDown={handleGripPointerDown}
             >
-              <GripDotsIcon size={12} />
+              <GripDotsIcon />
             </button>
           )}
 
@@ -1503,44 +1503,44 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             >
               <div className="block-menu-label">Turn into</div>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("paragraph")}>
-                <TypeIcon size={13} />
+                <TypeIcon />
                 <span>Text</span>
               </button>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("heading1")}>
-                <Heading1Icon size={13} />
+                <Heading1Icon />
                 <span>Heading 1</span>
               </button>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("heading2")}>
-                <Heading2Icon size={13} />
+                <Heading2Icon />
                 <span>Heading 2</span>
               </button>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("heading3")}>
-                <Heading3Icon size={13} />
+                <Heading3Icon />
                 <span>Heading 3</span>
               </button>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("bulletList")}>
-                <ListBulletIcon size={13} />
+                <ListBulletIcon />
                 <span>Bullet List</span>
               </button>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("orderedList")}>
-                <ListOrderedIcon size={13} />
+                <ListOrderedIcon />
                 <span>Ordered List</span>
               </button>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("taskList")}>
-                <SquareCheckIcon size={13} />
+                <SquareCheckIcon />
                 <span>Task List</span>
               </button>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("blockquote")}>
-                <QuoteIcon size={13} />
+                <QuoteIcon />
                 <span>Blockquote</span>
               </button>
               <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("codeBlock")}>
-                <CodeBlockIcon size={13} />
+                <CodeBlockIcon />
                 <span>Code Block</span>
               </button>
               <div className="popover-sep" role="separator" />
               <button type="button" role="menuitem" onClick={duplicateHoveredBlock}>
-                <CopyIcon size={13} />
+                <CopyIcon />
                 <span>Duplicate</span>
               </button>
               <button
@@ -1549,7 +1549,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
                 className="is-danger"
                 onClick={deleteHoveredBlock}
               >
-                <TrashIcon size={13} />
+                <TrashIcon />
                 <span>Delete</span>
               </button>
             </div>

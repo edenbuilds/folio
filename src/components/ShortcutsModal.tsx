@@ -116,7 +116,7 @@ export function ShortcutsModal({ open, onClose }: Props) {
             aria-label="Close shortcuts"
             title="Close (Esc)"
           >
-            <CloseIcon size={14} />
+            <CloseIcon />
           </button>
         </div>
 

@@ -4,7 +4,7 @@ import { fileBadgeFromDocKind, formatError } from "../lib/format";
 import { searchFolder, searchOpenDocuments } from "../lib/ipc";
 import type { GlobalSearchHit } from "../types/document";
 import { AnimatedList, SourceStack, type SourceStackItem } from "./FolioMotionKit";
-import { CloseIcon, FolderOpenIcon, KindBadge, SearchIcon } from "./Icons";
+import { CloseIcon, FileKindIcon, FolderOpenIcon, SearchIcon } from "./Icons";
 
 type SearchScope = "tabs" | "folder";
 type SearchTypeFilter = "ALL" | "MD" | "DOCX" | "PDF" | "XLSX" | "CSV" | "PPTX";
@@ -272,7 +272,7 @@ export function GlobalSearchModal({
             aria-label="Close global search"
             title="Close (Esc)"
           >
-            <CloseIcon size={14} />
+            <CloseIcon />
           </button>
         </div>
 
@@ -313,7 +313,7 @@ export function GlobalSearchModal({
                 className="global-folder-path"
                 title={folderPath ?? "No folder selected"}
               >
-                <FolderOpenIcon size={13} />
+                <FolderOpenIcon />
                 <span>
                   {folderPath
                     ? formatDisplayDir(folderPath)
@@ -332,7 +332,7 @@ export function GlobalSearchModal({
         </div>
 
         <div className="palette-input-row global-search-input-row">
-          <SearchIcon size={15} />
+          <SearchIcon />
           <input
             ref={inputRef}
             className="palette-input"
@@ -377,7 +377,7 @@ export function GlobalSearchModal({
               }}
               aria-label="Clear search"
             >
-              <CloseIcon size={12} />
+              <CloseIcon />
             </button>
           )}
         </div>
@@ -497,7 +497,7 @@ export function GlobalSearchModal({
                   >
                     <div className="global-hit-header">
                       <span className="global-hit-title">
-                        <KindBadge kind={fileBadgeFromDocKind(hit.kind, hit.fileName)} compact />
+                        <FileKindIcon kind={fileBadgeFromDocKind(hit.kind, hit.fileName)} />
                         <span className="global-hit-name">{hit.fileName}</span>
                       </span>
                       <span className="global-hit-pills">

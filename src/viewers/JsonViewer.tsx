@@ -197,7 +197,7 @@ export function JsonViewer({ ref, docId, name, raw, editable, initialQuery, onCh
     {error && <button className="json-message is-error" onClick={() => setError("")}>{error}</button>}
     {schema && <JsonSchemaPanel result={result} />}
     {result.ok ? <div className="json-message" role="status">
-      <CheckIcon size={13} /> Valid JSON · {count} {noun}{count !== 1 && "s"}
+      <CheckIcon /> Valid JSON · {count} {noun}{count !== 1 && "s"}
     </div> : <button className="json-message is-error" onClick={() => jump(result.offset)}>
       Line {result.line}, Col {result.column} · {result.message} · Jump to error
     </button>}

@@ -296,7 +296,7 @@ export function AiDrawer(props: Props) {
         <div className="drawer-header">
           <strong>Document Chat</strong>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close Document Chat" title="Close (Esc)">
-            <CloseIcon size={13} />
+            <CloseIcon />
           </button>
         </div>
         <AiChatContent

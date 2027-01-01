@@ -8,7 +8,7 @@ import {
   ChatIcon,
   CloseIcon,
   CopyIcon,
-  KindBadge,
+  FileKindIcon,
   PinIcon,
   PlusIcon,
   RevealIcon,
@@ -169,7 +169,7 @@ export function FileInfoContent({
             onClick={onTogglePin}
             disabled={!filePath}
           >
-            <PinIcon size={12} filled={pinned} />
+            <PinIcon filled={pinned} />
             <span>{pinned ? "Pinned" : "Pin"}</span>
           </button>
           <button
@@ -178,7 +178,7 @@ export function FileInfoContent({
             onClick={() => void handleCopyPath()}
             disabled={!filePath}
           >
-            <CopyIcon size={12} />
+            <CopyIcon />
             <span>Copy Path</span>
           </button>
           <button
@@ -187,7 +187,7 @@ export function FileInfoContent({
             onClick={() => void handleReveal()}
             disabled={!filePath}
           >
-            <RevealIcon size={12} />
+            <RevealIcon />
             <span>Finder</span>
           </button>
         </div>
@@ -269,7 +269,7 @@ export function FileInfoContent({
       {filePath && (
         <section className="file-info-section">
           <span className="drawer-label">
-            <TagIcon size={11} />
+            <TagIcon />
             <span>Tags</span>
           </span>
           <div className="file-tags-list">
@@ -282,7 +282,7 @@ export function FileInfoContent({
                   aria-label={`Remove tag ${tag}`}
                   onClick={() => onRemoveTag(tag)}
                 >
-                  <CloseIcon size={9} />
+                  <CloseIcon />
                 </button>
               </span>
             ))}
@@ -308,7 +308,7 @@ export function FileInfoContent({
               disabled={!tagDraft.trim()}
               onClick={submitTag}
             >
-              <PlusIcon size={12} />
+              <PlusIcon />
               <span>Add</span>
             </button>
           </div>
@@ -357,7 +357,7 @@ export function FileInfoContent({
               )
             }
           >
-            <ChatIcon size={13} />
+            <ChatIcon />
             <span>Summarize with AI</span>
           </button>
         )}
@@ -393,7 +393,7 @@ export function FileInfoPanel(props: Props) {
       >
         <div className="drawer-header">
           <div className="file-info-header-title">
-            {badge && <KindBadge kind={badge} compact />}
+            {badge && <FileKindIcon kind={badge} />}
             <strong>File Info</strong>
           </div>
           <button
@@ -403,7 +403,7 @@ export function FileInfoPanel(props: Props) {
             aria-label="Close File Info"
             title="Close (Esc or Cmd+I)"
           >
-            <CloseIcon size={13} />
+            <CloseIcon />
           </button>
         </div>
         <FileInfoContent

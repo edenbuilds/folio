@@ -440,7 +440,7 @@ export function ConnectAiModal({
               onClick={onClose}
               aria-label="Close Connect to AI"
             >
-              <CloseIcon size={14} />
+              <CloseIcon />
             </button>
           </div>
         </div>
@@ -492,7 +492,7 @@ export function ConnectAiModal({
         <div className="mcp-modal-body">
           {statusMessage && (
             <div className="mcp-status-banner" role="status">
-              <ShieldIcon size={14} />
+              <ShieldIcon />
               <span>{statusMessage}</span>
             </div>
           )}
@@ -549,7 +549,7 @@ export function ConnectAiModal({
                     className="mcp-inline-btn"
                     onClick={() => void handleCopy("prompt", copyPrompt, "Copied starter prompt.")}
                   >
-                    {copiedKey === "prompt" ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                    {copiedKey === "prompt" ? <CheckIcon /> : <CopyIcon />}
                     <span>{copiedKey === "prompt" ? "Copied" : "Copy prompt"}</span>
                   </button>
                 </div>
@@ -660,7 +660,7 @@ export function ConnectAiModal({
                               )
                             }
                           >
-                            {copiedKey === `cfg-${client.id}` ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                            {copiedKey === `cfg-${client.id}` ? <CheckIcon /> : <CopyIcon />}
                             <span>Config</span>
                           </button>
                           <button
@@ -674,7 +674,7 @@ export function ConnectAiModal({
                               )
                             }
                           >
-                            {copiedKey === `cli-${client.id}` ? <CheckIcon size={12} /> : <TerminalIcon size={12} />}
+                            {copiedKey === `cli-${client.id}` ? <CheckIcon /> : <TerminalIcon />}
                             <span>CLI</span>
                           </button>
                         </div>
@@ -724,7 +724,7 @@ export function ConnectAiModal({
             <div className="mcp-cli-pane">
               {cliResult && (
                 <div className="mcp-status-banner" role="status">
-                  <CheckIcon size={14} />
+                  <CheckIcon />
                   <span>{cliResult}</span>
                 </div>
               )}

@@ -1,108 +1,56 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from "react";
 import {
   canRotatePreset,
-  formatResponsiveLabel,
-  pointerDeltaToLogicalWidth,
   computePreviewScale,
+  computeScaledFrameHeight,
+  formatResponsiveLabel,
+  MAX_PREVIEW_WIDTH,
+  MIN_PREVIEW_WIDTH,
+  pointerDeltaToLogicalWidth,
   resolveTargetWidth,
-  RESPONSIVE_PRESETS,
-  type ResponsivePreset,
+  stepPreviewWidth,
   type ResponsivePreviewState,
 } from "../lib/responsivePreview";
+import { FitWidthIcon, RotateIcon } from "./Icons";
 import {
-  DesktopIcon,
-  FitWidthIcon,
-  PhoneIcon,
-  ResizeWidthIcon,
-  RotateIcon,
-  TabletIcon,
-} from "./Icons";
+  ResponsivePresetIcon,
+  type ResponsiveFrameLayout,
+  type ResponsiveHandleHandlers,
+} from "./ResponsivePreviewMenu";
 
-function PresetIcon({ preset, size = 14 }: { preset: ResponsivePreset; size?: number }) {
-  switch (preset) {
-    case "fit":
-      return <FitWidthIcon size={size} />;
-    case "desktop":
-      return <DesktopIcon size={size} />;
-    case "tablet":
-      return <TabletIcon size={size} />;
-    case "phone":
-      return <PhoneIcon size={size} />;
-    case "custom":
-      return <ResizeWidthIcon size={size} />;
-  }
-}
+const STAGE_CHROME_GAP_PX = 12;
+const STAGE_PADDING_Y_PX = 12 + 24;
 
-export function ResponsivePreviewControl({
-  state,
-  onSelectPreset,
-  onRotate,
-}: {
+interface ChromeProps {
   state: ResponsivePreviewState;
-  onSelectPreset: (preset: ResponsivePreset) => void;
-  onRotate: () => void;
-}) {
-  const rotatable = canRotatePreset(state.preset);
-  return (
-    <div className="rp-menu-block" role="group" aria-label="Responsive preview">
-      <div className="rp-menu-head">
-        <span className="rp-menu-title">Responsive Preview</span>
-        <span className="rp-menu-readout">{formatResponsiveLabel(state)}</span>
-      </div>
-      <div className="rp-segmented" role="radiogroup" aria-label="Viewport preset">
-        {RESPONSIVE_PRESETS.map((opt) => {
-          const active = state.preset === opt.id;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              className={`rp-seg-btn ${active ? "is-active" : ""}`}
-              title={`${opt.label} (${opt.shortcut})`}
-              onClick={() => onSelectPreset(opt.id)}
-            >
-              <PresetIcon preset={opt.id} size={14} />
-              <span>{opt.shortLabel}</span>
-            </button>
-          );
-        })}
-      </div>
-      {rotatable && (
-        <button
-          type="button"
-          className="rp-rotate-btn"
-          title="Rotate orientation (Cmd+Opt+R)"
-          onClick={onRotate}
-        >
-          <RotateIcon size={14} />
-          <span>
-            Rotate to {state.orientation === "portrait" ? "Landscape" : "Portrait"}
-          </span>
-          <kbd className="popover-kbd">Cmd+Opt+R</kbd>
-        </button>
-      )}
-    </div>
-  );
-}
-
-interface FrameProps {
-  state: ResponsivePreviewState;
+  stageRef: RefObject<HTMLDivElement | null>;
+  handlersRef: MutableRefObject<ResponsiveHandleHandlers | null>;
   onCustomWidthChange: (width: number) => void;
   onRotate: () => void;
   onResetFit: () => void;
-  children: ReactNode;
+  onLayoutChange: (layout: ResponsiveFrameLayout) => void;
 }
 
-export function ResponsivePreviewFrame({
+export function ResponsivePreviewChrome({
   state,
+  stageRef,
+  handlersRef,
   onCustomWidthChange,
   onRotate,
   onResetFit,
-  children,
-}: FrameProps) {
-  const outerRef = useRef<HTMLDivElement>(null);
-  const [availableWidth, setAvailableWidth] = useState(1024);
+  onLayoutChange,
+}: ChromeProps) {
+  const statusBarRef = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ width: 1024, height: 720, statusHeight: 30 });
   const [draggingSide, setDraggingSide] = useState<"left" | "right" | null>(null);
   const dragRef = useRef<{
     side: "left" | "right";
@@ -111,125 +59,132 @@ export function ResponsivePreviewFrame({
     scale: number;
   } | null>(null);
 
-  const targetWidth = resolveTargetWidth(state);
-  const scale = computePreviewScale(targetWidth, availableWidth);
+  const targetWidth = resolveTargetWidth(state) ?? 1280;
+  const scale = computePreviewScale(targetWidth, stageSize.width);
+  const wrapWidth = Math.round(targetWidth * scale);
+  const wrapHeight = Math.max(
+    240,
+    Math.floor(stageSize.height - stageSize.statusHeight - STAGE_CHROME_GAP_PX - STAGE_PADDING_Y_PX)
+  );
+  const frameHeight = computeScaledFrameHeight(wrapHeight, scale);
   const rotatable = canRotatePreset(state.preset);
 
-  useEffect(() => {
-    const el = outerRef.current;
-    if (!el) return;
-    const measure = () => setAvailableWidth(el.clientWidth || window.innerWidth);
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const measure = () => {
+      const width = stage.clientWidth || window.innerWidth;
+      const height = stage.clientHeight || window.innerHeight;
+      const statusHeight = statusBarRef.current?.offsetHeight ?? 30;
+      setStageSize((prev) =>
+        prev.width === width && prev.height === height && prev.statusHeight === statusHeight
+          ? prev
+          : { width, height, statusHeight }
+      );
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
-    ro.observe(el);
+    ro.observe(stage);
+    if (statusBarRef.current) ro.observe(statusBarRef.current);
     return () => ro.disconnect();
-  }, []);
+  }, [stageRef]);
 
-  if (targetWidth === null) {
-    return <>{children}</>;
-  }
+  useLayoutEffect(() => {
+    onLayoutChange({
+      wrapWidth,
+      wrapHeight,
+      frameWidth: targetWidth,
+      frameHeight,
+      scale,
+      draggingSide,
+    });
+  }, [wrapWidth, wrapHeight, targetWidth, frameHeight, scale, draggingSide, onLayoutChange]);
 
-  const startDrag = (side: "left" | "right") => (e: ReactPointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { side, startX: e.clientX, startWidth: targetWidth, scale };
-    setDraggingSide(side);
-  };
-
-  const onDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = dragRef.current;
-    if (!d) return;
-    const nextWidth = pointerDeltaToLogicalWidth(
-      d.startWidth,
-      e.clientX - d.startX,
-      d.scale,
-      d.side
-    );
-    onCustomWidthChange(nextWidth);
-  };
-
-  const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore if capture was already released.
-    }
-    dragRef.current = null;
-    setDraggingSide(null);
-  };
+  useEffect(() => {
+    handlersRef.current = {
+      onPointerDown: (side: "left" | "right", e: ReactPointerEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragRef.current = { side, startX: e.clientX, startWidth: targetWidth, scale };
+        setDraggingSide(side);
+      },
+      onPointerMove: (e: ReactPointerEvent<HTMLDivElement>) => {
+        const d = dragRef.current;
+        if (!d) return;
+        const nextWidth = pointerDeltaToLogicalWidth(
+          d.startWidth,
+          e.clientX - d.startX,
+          d.scale,
+          d.side
+        );
+        onCustomWidthChange(nextWidth);
+      },
+      onPointerUp: (e: ReactPointerEvent<HTMLDivElement>) => {
+        if (!dragRef.current) return;
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore if capture was already released.
+        }
+        dragRef.current = null;
+        setDraggingSide(null);
+      },
+      onKeyDown: (side: "left" | "right", e: ReactKeyboardEvent<HTMLDivElement>) => {
+        const step = e.shiftKey ? 64 : 16;
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          const delta = side === "left" ? step : -step;
+          onCustomWidthChange(stepPreviewWidth(targetWidth, delta));
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          const delta = side === "left" ? -step : step;
+          onCustomWidthChange(stepPreviewWidth(targetWidth, delta));
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          onCustomWidthChange(MIN_PREVIEW_WIDTH);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          onCustomWidthChange(MAX_PREVIEW_WIDTH);
+        }
+      },
+    };
+    return () => {
+      handlersRef.current = null;
+    };
+  }, [handlersRef, onCustomWidthChange, scale, targetWidth]);
 
   const zoomPercent = Math.round(scale * 100);
 
   return (
-    <div ref={outerRef} className={`rp-stage ${draggingSide ? "is-dragging" : ""}`}>
-      <div className="rp-status-bar" aria-label="Responsive preview controls">
-        <PresetIcon preset={state.preset} size={14} />
-        <span className="rp-status-label">{formatResponsiveLabel(state)}</span>
-        {zoomPercent < 100 && <span className="rp-status-zoom">{zoomPercent}% fit</span>}
-        {rotatable && (
-          <button
-            type="button"
-            className="rp-status-btn"
-            aria-label="Rotate preview orientation"
-            title="Rotate (Cmd+Opt+R)"
-            onClick={onRotate}
-          >
-            <RotateIcon size={14} />
-          </button>
-        )}
+    <div ref={statusBarRef} className="rp-status-bar" aria-label="Responsive preview controls">
+      <ResponsivePresetIcon preset={state.preset} />
+      <span className="rp-status-label">{formatResponsiveLabel(state)}</span>
+      {zoomPercent < 100 && <span className="rp-status-zoom">{zoomPercent}% fit</span>}
+      {rotatable && (
         <button
           type="button"
           className="rp-status-btn"
-          aria-label="Reset preview to Fit"
-          title="Fit to window (Cmd+Opt+1)"
-          onClick={onResetFit}
+          aria-label="Rotate preview orientation"
+          title="Rotate (Cmd+Opt+R)"
+          onClick={onRotate}
         >
-          <FitWidthIcon size={14} />
-          <span>Fit</span>
+          <RotateIcon />
         </button>
-      </div>
-
-      <div
-        className="rp-viewport-wrap"
-        style={{
-          width: `${Math.round(targetWidth * scale)}px`,
-        }}
+      )}
+      <button
+        type="button"
+        className="rp-status-btn"
+        aria-label="Reset preview to Fit"
+        title="Fit to window (Cmd+Opt+1)"
+        onClick={onResetFit}
       >
-        <div
-          className={`rp-handle rp-handle-left ${draggingSide === "left" ? "is-active" : ""}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize preview left edge"
-          onPointerDown={startDrag("left")}
-          onPointerMove={onDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-        />
-        <div
-          className="rp-frame"
-          style={{
-            width: `${targetWidth}px`,
-            transform: scale < 1 ? `scale(${scale})` : undefined,
-            transformOrigin: "top left",
-          }}
-        >
-          {children}
-        </div>
-        <div
-          className={`rp-handle rp-handle-right ${draggingSide === "right" ? "is-active" : ""}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize preview right edge"
-          onPointerDown={startDrag("right")}
-          onPointerMove={onDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-        />
-      </div>
+        <FitWidthIcon />
+        <span>Fit</span>
+      </button>
     </div>
   );
 }
-export default ResponsivePreviewFrame;
+
+export default ResponsivePreviewChrome;
