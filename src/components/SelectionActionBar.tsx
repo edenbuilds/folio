@@ -212,7 +212,15 @@ export function SelectionActionBar({
       return;
     }
 
-    const rect = range.getBoundingClientRect();
+    let rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+      if (rects.length > 0) {
+        rect = rects[0];
+      } else if (activeEl) {
+        rect = activeEl.getBoundingClientRect();
+      }
+    }
     if (rect.width === 0 && rect.height === 0) {
       clearSelectionState();
       return;

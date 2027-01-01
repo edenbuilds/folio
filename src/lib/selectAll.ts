@@ -5,11 +5,29 @@ export const DOC_SELECT_ROOT_SELECTORS = [
   ".doc-prose.docx-page",
   ".doc-prose.markdown-prose",
   ".ProseMirror",
+  ".pdf-text-layer",
   ".pdf-canvas-wrap",
   ".pptx-canvas",
   ".zip-table",
   ".doc-prose",
 ] as const;
+
+export const SELECT_EXCLUDE_SELECTOR = [
+  "[data-select-exclude='true']",
+  ".pdf-status",
+  ".pdf-thumbs-sidebar",
+  ".pdf-thumb-label",
+  ".pdf-page-pin-cluster",
+  ".pdf-freetext-chip",
+  ".pdf-forms-sidebar",
+  ".inline-pdf-loading",
+  ".review-citation",
+  ".doc-stats-bar",
+  ".doc-header-meta-bar",
+  ".json-row-actions",
+  ".json-type",
+  ".json-count",
+].join(", ");
 
 export const OPEN_MODAL_SELECTOR =
   ".modal-overlay, .modal-backdrop, .palette-backdrop.is-open, .global-search-backdrop.is-open, dialog[open]";
@@ -60,6 +78,22 @@ export function findContentEditableRoot(node: unknown): HTMLElement | null {
   return null;
 }
 
+function refineSelectAllTarget(el: Element): Element {
+  const isPdfWrap =
+    (typeof (el as { classList?: { contains?: (c: string) => boolean } }).classList?.contains ===
+      "function" &&
+      (el as { classList: { contains: (c: string) => boolean } }).classList.contains(
+        "pdf-canvas-wrap"
+      )) ||
+    (typeof (el as { className?: unknown }).className === "string" &&
+      (el as { className: string }).className.split(/\s+/).includes("pdf-canvas-wrap"));
+  if (isPdfWrap && typeof (el as { querySelector?: (sel: string) => Element | null }).querySelector === "function") {
+    const textLayer = el.querySelector(".pdf-text-layer");
+    if (textLayer) return textLayer;
+  }
+  return el;
+}
+
 export function resolveSelectAllTarget(doc: {
   querySelector: (selector: string) => Element | null;
 }): Element | null {
@@ -69,7 +103,7 @@ export function resolveSelectAllTarget(doc: {
   if (!activePanel) return null;
   for (const selector of DOC_SELECT_ROOT_SELECTORS) {
     const match = activePanel.querySelector(selector);
-    if (match) return match;
+    if (match) return refineSelectAllTarget(match);
   }
   return activePanel;
 }
@@ -125,6 +159,19 @@ export function performScopedSelectAll(doc: Document = document): SelectAllResul
   if (!sel || typeof doc.createRange !== "function") {
     return { scope: "none" };
   }
+
+  // Move focus to the focusable document root (e.g. .json-tree with tabIndex={0})
+  // so WKWebView applies and copies the Range even when focus was on a tree row button
+  // or outside the viewer immediately after opening the file.
+  const focusFn = (target as { focus?: (opts?: { preventScroll?: boolean }) => void }).focus;
+  if (typeof focusFn === "function" && active !== target) {
+    try {
+      focusFn.call(target, { preventScroll: true });
+    } catch {
+      // Ignore focus errors in non-interactive containers.
+    }
+  }
+
   const range = doc.createRange();
   range.selectNodeContents(target);
   sel.removeAllRanges();

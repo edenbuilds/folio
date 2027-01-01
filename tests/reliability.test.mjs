@@ -1302,6 +1302,7 @@ test("scoped select-all selects only active document content and preserves input
     ".ProseMirror",
     ".tabular-body",
     ".json-tree",
+    ".pdf-text-layer",
     ".pdf-canvas-wrap",
     ".pptx-canvas",
     ".zip-table",
@@ -1315,6 +1316,37 @@ test("scoped select-all selects only active document content and preserves input
       `expected ${cls} to resolve as select-all target`
     );
   }
+
+  // PDF wrapper drills down to .pdf-text-layer so page indicator badges and overlays are excluded.
+  const pdfTextLayerNode = { name: "pdf-text-layer" };
+  const pdfCanvasWrapNode = {
+    name: "pdf-canvas-wrap",
+    className: "pdf-canvas-wrap",
+    querySelector: (sel) => (sel === ".pdf-text-layer" ? pdfTextLayerNode : null),
+  };
+  const pdfWrapPanel = {
+    querySelector: (sel) => (sel === "[data-doc-select-root='true']" ? pdfCanvasWrapNode : null),
+  };
+  assert.equal(resolveSelectAllTarget(makeSelectorDoc({ panel: pdfWrapPanel })), pdfTextLayerNode);
+
+  // Focusing JSON tree root during Cmd+A works immediately even when activeElement is a row button or body.
+  let treeFocusedWith = null;
+  const focusableJsonTree = {
+    name: "json-tree",
+    focus(opts) {
+      treeFocusedWith = opts;
+    },
+  };
+  const rowButton = { tagName: "BUTTON", isContentEditable: false };
+  const jsonFocusPanel = {
+    querySelector: (sel) => (sel === ".json-tree" ? focusableJsonTree : null),
+  };
+  const rJson = performScopedSelectAll(
+    makeDoc({ activeElement: rowButton, panel: jsonFocusPanel })
+  );
+  assert.equal(rJson.scope, "document");
+  assert.equal(selectedNodes[0], focusableJsonTree);
+  assert.deepEqual(treeFocusedWith, { preventScroll: true });
 
   // Unfocused raw JSON textarea resolved via [data-doc-select-root='true'] calls .select().
   let rawSelected = false;
@@ -1340,25 +1372,44 @@ test("scoped select-all selects only active document content and preserves input
   assert.match(tiptapSrc, /"data-doc-select-root":\s*"true"/);
   const jsonViewerSrc = readFileSync(new URL("../src/viewers/JsonViewer.tsx", import.meta.url), "utf8");
   assert.match(jsonViewerSrc, /className="json-raw"\s+data-doc-select-root="true"/);
+  assert.match(jsonViewerSrc, /performScopedSelectAll\(document\)/);
+  assert.match(jsonViewerSrc, /fullText=\{raw\}/);
   const jsonTreeSrc = readFileSync(new URL("../src/components/JsonTree.tsx", import.meta.url), "utf8");
   assert.match(jsonTreeSrc, /className="json-tree"\s+data-doc-select-root="true"/);
+  assert.match(jsonTreeSrc, /viewport\.current\?\.focus\(\{\s*preventScroll:\s*true\s*\}\)/);
+  assert.match(jsonTreeSrc, /className="json-type"\s+data-select-exclude="true"/);
+  assert.match(jsonTreeSrc, /className="json-count"\s+data-select-exclude="true"/);
+  assert.match(jsonTreeSrc, /className="json-row-actions"\s+data-select-exclude="true"/);
   const tabularSrc = readFileSync(new URL("../src/viewers/TabularViewer.tsx", import.meta.url), "utf8");
   assert.match(tabularSrc, /className="tabular-body"\s+data-doc-select-root="true"/);
+  assert.match(tabularSrc, /!scrollRef\.current\?\.contains\(e\.target\)/);
   const pdfSrc = readFileSync(new URL("../src/viewers/PdfViewer.tsx", import.meta.url), "utf8");
-  assert.match(pdfSrc, /className="pdf-canvas-wrap"\s+data-doc-select-root="true"/);
+  assert.match(pdfSrc, /className="pdf-text-layer"\s+data-doc-select-root="true"/);
+  assert.match(pdfSrc, /className="pdf-status"\s+data-select-exclude="true"/);
+  assert.match(pdfSrc, /className="pdf-thumb-label"\s+data-select-exclude="true"/);
+  assert.match(pdfSrc, /className="pdf-page-pin-cluster"\s+data-select-exclude="true"/);
+  assert.match(pdfSrc, /className="pdf-freetext-chip"\s+data-select-exclude="true"/);
   const pptxSrc = readFileSync(new URL("../src/viewers/PptxViewer.tsx", import.meta.url), "utf8");
   assert.match(pptxSrc, /className="pptx-canvas"\s+data-doc-select-root="true"/);
   const zipSrc = readFileSync(new URL("../src/viewers/ZipViewer.tsx", import.meta.url), "utf8");
   assert.match(zipSrc, /className="zip-table"\s+data-doc-select-root="true"/);
+  const xlsxSrc = readFileSync(new URL("../src/viewers/OfficeKitXlsxViewer.tsx", import.meta.url), "utf8");
+  assert.match(xlsxSrc, /copyTextToClipboard/);
+  assert.match(xlsxSrc, /controller\.getClipboardData\(\)/);
 
   // 6. Native macOS menu routes Edit > Select All through folio-select-all instead of AppKit DOM-wide select_all().
   const libRs = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
   assert.ok(!libRs.includes(".select_all()"), "native menu should not call unfiltered select_all()");
   assert.ok(libRs.includes('action("select-all", "Select All", "Cmd+A")'), "native menu should route Select All to Folio");
 
-  // 7. RightInspector root is non-selectable while keeping form inputs and chat threads selectable.
+  // 7. RightInspector root and PDF page-indicator chrome are non-selectable while content stays selectable.
   const appCss = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
   assert.match(appCss, /\.right-inspector,[\s\S]*?user-select:\s*none/);
+  assert.match(appCss, /\.pdf-status,[\s\S]*?user-select:\s*none/);
+  assert.match(appCss, /\.pdf-thumb-label,[\s\S]*?user-select:\s*none/);
+  assert.match(appCss, /\.pdf-canvas-wrap,[\s\S]*?user-select:\s*none/);
+  assert.match(appCss, /\.doc-stats-item,[\s\S]*?user-select:\s*none/);
+  assert.match(appCss, /\[data-select-exclude="true"\]\s*\{[\s\S]*?user-select:\s*none/);
   assert.match(appCss, /\.right-inspector :is\(input, textarea, \[contenteditable="true"\], \.chat-thread\)\s*\{[\s\S]*?user-select:\s*text/);
 });
 

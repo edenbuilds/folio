@@ -22,6 +22,7 @@ interface Props {
   target?: { path: string };
   edit?: (keys: Path, literal: string) => void;
   copy: (text: string, label: string) => void;
+  fullText?: string;
 }
 
 function Leaf({ row, edit, literal }: { row: Row; literal: string; edit: NonNullable<Props["edit"]> }) {
@@ -55,11 +56,24 @@ function Leaf({ row, edit, literal }: { row: Row; literal: string; edit: NonNull
     }} />;
 }
 
-export function JsonTree({ value, source, query = "", order = "original", expansion, target, edit, copy }: Props) {
+export function JsonTree({ value, source, query = "", order = "original", expansion, target, edit, copy, fullText }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const [exceptions, setExceptions] = useState(new Set<string>());
   const q = query.trim().toLowerCase();
   useEffect(() => { setExceptions(new Set()); }, [expansion, q, target]);
+  useEffect(() => {
+    // Focus the tree container on mount when nothing editable holds focus so
+    // immediate Cmd+A and keyboard scrolling work without clicking an empty area first.
+    const active = document.activeElement;
+    if (
+      !q &&
+      (active === null ||
+        active === document.body ||
+        active.classList.contains("content-scroll"))
+    ) {
+      viewport.current?.focus({ preventScroll: true });
+    }
+  }, [q]);
   const rows = useMemo(() => {
     const result: Row[] = [];
     function visit(v: unknown, path: string, keys: Path, keep = false) {
@@ -97,7 +111,27 @@ export function JsonTree({ value, source, query = "", order = "original", expans
     if (index >= 0) virtual.scrollToIndex(index, { align: "center" });
   }, [target, q, virtual, rows]);
   useEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [q]);
-  return <div className="json-tree" data-doc-select-root="true" ref={viewport} role="region" aria-label="JSON tree" tabIndex={0}>
+  return <div className="json-tree" data-doc-select-root="true" ref={viewport} role="region" aria-label="JSON tree" tabIndex={0}
+    onCopy={e => {
+      if (!fullText || !e.clipboardData) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl && (targetEl.tagName === "INPUT" || targetEl.tagName === "TEXTAREA" || targetEl.isContentEditable)) {
+        return;
+      }
+      const treeEl = viewport.current;
+      const sel = window.getSelection();
+      if (!treeEl || !sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      const isFullTreeSelected =
+        range.startContainer === treeEl &&
+        range.startOffset === 0 &&
+        range.endContainer === treeEl &&
+        range.endOffset === treeEl.childNodes.length;
+      if (isFullTreeSelected) {
+        e.clipboardData.setData("text/plain", fullText);
+        e.preventDefault();
+      }
+    }}>
     {!rows.length && <p className="json-message">No matching keys or values.</p>}
     <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
       {virtual.getVirtualItems().map(item => {
@@ -111,6 +145,15 @@ export function JsonTree({ value, source, query = "", order = "original", expans
         return <div key={path} className="json-row" data-highlight={row.match || target?.path === path}
           style={{ transform: "translateY(" + item.start + "px)", paddingLeft: 8 + Math.min(keys.length * 16, 128) }}>
           {count ? <button className="json-key" aria-expanded={open} title={path}
+            onContextMenu={e => {
+              const sel = window.getSelection();
+              if (!sel || sel.isCollapsed || !sel.toString()) {
+                const range = document.createRange();
+                range.selectNodeContents(e.currentTarget);
+                sel?.removeAllRanges();
+                sel?.addRange(range);
+              }
+            }}
             onClick={() => setExceptions(prev => {
               const next = new Set(prev);
               if (next.has(path)) next.delete(path);
@@ -120,10 +163,10 @@ export function JsonTree({ value, source, query = "", order = "original", expans
             {open ? <ChevronDownIcon /> : <ChevronRightIcon />}
             <span>{label}</span>
           </button> : <span className="json-key" title={path}>{label}</span>}
-          <span className="json-type">{type}</span>
-          {branch ? <span className="json-count">{count}</span> :
+          <span className="json-type" data-select-exclude="true">{type}</span>
+          {branch ? <span className="json-count" data-select-exclude="true">{count}</span> :
             edit ? <Leaf row={row} edit={edit} literal={literal} /> : <span className="json-leaf" title={literal}>{literal}</span>}
-          <div className="json-row-actions">
+          <div className="json-row-actions" data-select-exclude="true">
             <button onClick={() => copy(path, "path")}>Copy Path</button>
             <button onClick={() => copy(source ? source(keys) : JSON.stringify(v, null, 2), "value")}>Copy Value</button>
           </div>

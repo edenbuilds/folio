@@ -8,6 +8,13 @@ export async function copyTextToClipboard(text: string): Promise<void> {
     }
   }
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const savedInputSel =
+    active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
+      ? {
+          start: (active as HTMLInputElement | HTMLTextAreaElement).selectionStart,
+          end: (active as HTMLInputElement | HTMLTextAreaElement).selectionEnd,
+        }
+      : null;
   const sel = window.getSelection();
   const savedRanges: Range[] = [];
   if (sel) {
@@ -34,10 +41,24 @@ export async function copyTextToClipboard(text: string): Promise<void> {
     if (sel) {
       sel.removeAllRanges();
       for (const range of savedRanges) {
-        sel.addRange(range);
+        try {
+          sel.addRange(range);
+        } catch {
+          // Ignore detached ranges (e.g. from virtualized trees or grids).
+        }
       }
     }
     active?.focus({ preventScroll: true });
+    if (savedInputSel && active && savedInputSel.start !== null && savedInputSel.end !== null) {
+      try {
+        (active as HTMLInputElement | HTMLTextAreaElement).setSelectionRange(
+          savedInputSel.start,
+          savedInputSel.end
+        );
+      } catch {
+        // Ignore input types that do not support selection ranges.
+      }
+    }
   }
   if (!ok) {
     throw new Error("Copy command failed.");

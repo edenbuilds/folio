@@ -153,7 +153,7 @@ function PdfThumbnail({
       onDragEnd={onDragEnd}
     >
       <canvas ref={canvasRef} className="pdf-thumb-canvas" />
-      <span className="pdf-thumb-label">{pageNum}</span>
+      <span className="pdf-thumb-label" data-select-exclude="true">{pageNum}</span>
     </button>
   );
 }
@@ -1132,7 +1132,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
               if (e.key === "Enter") commitPageJump();
             }}
           />
-          <span className="pdf-status">/ {pageCount || "-"}</span>
+          <span className="pdf-status" data-select-exclude="true">/ {pageCount || "-"}</span>
           <button
             className="mac-btn pill-tool"
             type="button"
@@ -1458,9 +1458,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           </aside>
         )}
 
-        <div className="pdf-canvas-wrap" data-doc-select-root="true" ref={stageRef}>
+        <div className="pdf-canvas-wrap" ref={stageRef}>
           {loading && !error && (
-            <div className="doc-loading-card inline-pdf-loading" role="status" aria-live="polite">
+            <div
+              className="doc-loading-card inline-pdf-loading"
+              data-select-exclude="true"
+              role="status"
+              aria-live="polite"
+            >
               <div className="spinner-ring" aria-hidden="true" />
               <div>
                 <strong>Rendering PDF pages...</strong>
@@ -1478,9 +1483,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
             onMouseUp={handleOverlayMouseUp}
           >
             <canvas ref={canvasRef} />
-            <div ref={textLayerRef} className="pdf-text-layer" />
+            <div ref={textLayerRef} className="pdf-text-layer" data-doc-select-root="true" />
             {annotations.some((ann) => ann.page === pageNum) && (
-              <div className="pdf-page-pin-cluster">
+              <div className="pdf-page-pin-cluster" data-select-exclude="true">
                 <PinCluster
                   label="Notes"
                   align="right"
@@ -1649,6 +1654,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
                 <div
                   key={ann.id}
                   className="pdf-freetext-chip"
+                  data-select-exclude="true"
                   style={{
                     left: `${ann.rect.x * 100}%`,
                     top: `${ann.rect.y * 100}%`,

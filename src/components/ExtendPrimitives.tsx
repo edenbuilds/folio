@@ -59,7 +59,7 @@ export function CitationHighlightOverlay({ layer, page, snippet, revision, dismi
       for (const span of matches) span.classList.remove("pdf-cited");
     };
   }, [layer, revision, snippet, page]);
-  return <div className="review-citation" style={{ top }} ref={banner} onMouseDown={e => e.stopPropagation()}>
+  return <div className="review-citation" data-select-exclude="true" style={{ top }} ref={banner} onMouseDown={e => e.stopPropagation()}>
     <strong>Page {page}</strong>
     <span title={snippet}>{snippet || "Cited page"}</span>
     <button aria-label="Dismiss citation" onClick={dismiss}><CloseIcon /></button>

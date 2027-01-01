@@ -4641,7 +4641,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         </div>
 
         {activeDoc && !canvasMode && !focusMode && (
-          <div className="doc-header-meta-bar">
+          <div className="doc-header-meta-bar" data-select-exclude="true">
             <span className="doc-header-meta-label" title={effectiveActiveTab.path ?? activeDoc.metadata.fileName}>
               {activeDoc.metadata.fileName}
               {activeMetaSubtitle ? ` · ${activeMetaSubtitle}` : ""}
@@ -5589,7 +5589,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         </LazyPanel>
 
         {showStatsBar && (
-          <footer className="doc-stats-bar" aria-label="Document status and statistics">
+          <footer className="doc-stats-bar" data-select-exclude="true" aria-label="Document status and statistics">
             <div className="doc-stats-left">
               <button
                 type="button"

@@ -7028,7 +7028,6 @@ mark.folio-find.folio-find-active {
 .tiptap-canvas .ProseMirror,
 .ProseMirror,
 .md-raw-textarea,
-.pdf-canvas-wrap,
 .pdf-text-layer,
 .pdf-text-layer span,
 .tabular-viewport,
@@ -7057,7 +7056,11 @@ textarea,
 .tab-strip,
 .sidebar,
 .doc-stats-bar,
+.doc-stats-right,
+.doc-stats-item,
 .doc-header-meta-bar,
+.doc-header-meta-label,
+.toolbar-doc-meta,
 .split-pane-header,
 .editor-unified-bar,
 .editor-toolbar,
@@ -7066,6 +7069,17 @@ textarea,
 .row-num,
 .tabular-header-cell,
 .tabular-col-filter-cell,
+.pdf-canvas-wrap,
+.pdf-status,
+.pdf-thumbs-sidebar,
+.pdf-thumb-item,
+.pdf-thumb-label,
+.pdf-page-pin-cluster,
+.pdf-freetext-chip,
+.pdf-forms-sidebar,
+.inline-pdf-loading,
+.review-citation,
+.pdf-drag-rect,
 .right-inspector,
 .ri-rail,
 .ri-header,
@@ -7073,11 +7087,13 @@ textarea,
 .block-drag-handle,
 .selection-action-bar,
 .page-ai-actions,
-.page-ai-menu {
+.page-ai-menu,
+[data-select-exclude="true"] {
   user-select: none;
   -webkit-user-select: none;
 }
 
+.pdf-forms-sidebar :is(input, textarea, select),
 .right-inspector :is(input, textarea, [contenteditable="true"], .chat-thread) {
   user-select: text;
   -webkit-user-select: text;

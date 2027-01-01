@@ -8,6 +8,7 @@ import { jsonToCsv } from "../lib/docTools";
 import { formatError, uint8ToBase64 } from "../lib/format";
 import { csvToXlsx, importJsonTable, promptSaveAs, saveJson, writeBinaryFile } from "../lib/ipc";
 import { isRecord, jsonPath, jsonToYaml, layoutJson, parseJsonWithLocation, replaceJsonLeaf, sourceReader, yamlToJson } from "../lib/jsonTools";
+import { performScopedSelectAll } from "../lib/selectAll";
 import type { EditorSaveHandle } from "../types/document";
 
 export interface JsonHandle extends EditorSaveHandle {
@@ -151,8 +152,19 @@ export function JsonViewer({ ref, docId, name, raw, editable, initialQuery, onCh
   return <section className="json-viewer mode-stage is-locked-stage" aria-label="JSON editor"
     onKeyDown={e => {
       if (e.key === "Escape") { setMenu(false); setMoreOpen(false); }
+      const isTextControl =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable);
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && !isTextControl) {
+        e.preventDefault();
+        e.stopPropagation();
+        performScopedSelectAll(document);
+        return;
+      }
       if (editable && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" &&
-        (e.target === text.current || !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement))) {
+        (e.target === text.current || !isTextControl)) {
         e.preventDefault();
         travel(!e.shiftKey);
       }
@@ -350,7 +362,7 @@ export function JsonViewer({ ref, docId, name, raw, editable, initialQuery, onCh
     </button>}
     <div className="json-panes">
       {mode !== "Raw" && valid && <JsonTree value={value} source={source} query={filter} expansion={expansion}
-        order={order} target={target} edit={editable ? (keys, next) => commit(replaceJsonLeaf(raw, keys, next)) : undefined}
+        order={order} target={target} fullText={raw} edit={editable ? (keys, next) => commit(replaceJsonLeaf(raw, keys, next)) : undefined}
         copy={(content, label) => void copyTextToClipboard(content).then(() => notify("Copied " + label),
           () => setError("Clipboard permission denied."))} />}
       {(mode !== "Tree" || !valid) && <textarea ref={text} className="json-raw" data-doc-select-root="true" aria-label="Raw JSON" spellCheck={false}

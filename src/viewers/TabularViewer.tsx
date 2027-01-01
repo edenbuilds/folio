@@ -729,6 +729,13 @@ export const TabularViewer = forwardRef<TabularViewerHandle, Props>(function Tab
       ) {
         return;
       }
+      if (
+        e.target instanceof Node &&
+        e.target !== document.body &&
+        !scrollRef.current?.contains(e.target)
+      ) {
+        return;
+      }
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed && sel.toString().length > 0) {
         return;

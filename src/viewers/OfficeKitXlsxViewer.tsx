@@ -22,6 +22,7 @@ import Redo2 from "lucide-react/icons/redo-2";
 import Undo2 from "lucide-react/icons/undo-2";
 import ZoomIn from "lucide-react/icons/zoom-in";
 import ZoomOut from "lucide-react/icons/zoom-out";
+import { copyTextToClipboard } from "../lib/clipboard";
 import { columnIndexToLabel, formatError } from "../lib/format";
 import { readXlsxBytes, saveXlsxBytes } from "../lib/ipc";
 import type {
@@ -328,20 +329,39 @@ export const OfficeKitXlsxViewer = forwardRef<TabularViewerHandle, Props>(
       }, 1500);
     }, []);
 
+    const copyWorkbookSelection = useCallback(async (): Promise<boolean> => {
+      try {
+        const ok = await controller.copySelectionToClipboard();
+        if (ok) return true;
+      } catch {
+        // WKWebView may reject Async Clipboard API; fall through to execCommand.
+      }
+      const data = controller.getClipboardData();
+      if (data?.text) {
+        try {
+          await copyTextToClipboard(data.text);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }, [controller]);
+
     const handleCopyButton = useCallback(async () => {
       const nativeSel = window.getSelection();
       if (nativeSel && !nativeSel.isCollapsed && nativeSel.toString().length > 0) {
         try {
-          await navigator.clipboard.writeText(nativeSel.toString());
+          await copyTextToClipboard(nativeSel.toString());
           flashCopied();
           return;
         } catch {
           // Fall through to controller copy.
         }
       }
-      const ok = await controller.copySelectionToClipboard();
+      const ok = await copyWorkbookSelection();
       if (ok) flashCopied();
-    }, [controller, flashCopied]);
+    }, [copyWorkbookSelection, flashCopied]);
 
     // Scoped Cmd+A and Cmd+C handling so selecting and copying always stay inside the sheet.
     const handleKeyDownCapture = useCallback(
@@ -378,13 +398,13 @@ export const OfficeKitXlsxViewer = forwardRef<TabularViewerHandle, Props>(
           if (controller.activeCell || controller.activeSheet) {
             e.preventDefault();
             e.stopPropagation();
-            void controller.copySelectionToClipboard().then((ok) => {
+            void copyWorkbookSelection().then((ok) => {
               if (ok) flashCopied();
             });
           }
         }
       },
-      [isActive, controller, flashCopied]
+      [isActive, controller, copyWorkbookSelection, flashCopied]
     );
 
     useImperativeHandle(

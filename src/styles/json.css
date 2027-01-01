@@ -183,6 +183,10 @@
   padding: 0 6px;
   background: var(--control-bg);
 }
+.json-type, .json-count {
+  user-select: none;
+  -webkit-user-select: none;
+}
 .json-row-actions { margin-left: auto; opacity: 0; gap: 0; white-space: nowrap; user-select: none; -webkit-user-select: none; }
 .json-row-actions button { height: 24px; }
 .json-row:hover .json-row-actions, .json-row:focus-within .json-row-actions { opacity: 1; }
