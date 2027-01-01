@@ -10,7 +10,7 @@ Use Folio's local MCP server (`folio-mcp`) or the `folio` CLI whenever a user as
 ## Principles
 
 1. **Local-first and private:** All parsing runs locally on the user's machine with zero cloud uploads.
-2. **Respect scoped access:** When `FOLIO_MCP_SCOPE_PATHS` is configured, only inspect or export files listed in the active scope.
+2. **Deny-by-default scoped access:** `folio-mcp` and its `--json` CLI deny all document access unless `FOLIO_MCP_SCOPE_PATHS` (or `--scope <path[:path]>`) explicitly lists approved files. `export_zip` also requires an explicit `FOLIO_MCP_EXPORT_DIR` and never overwrites existing files.
 3. **Prefer bounded reads:** Use `open_document` and `inspect_pdf` before requesting large sections or row pages.
 4. **Never mutate originals silently:** Recommend saving exports to a new path or keeping Folio's backup copy.
 

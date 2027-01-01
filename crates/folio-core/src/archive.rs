@@ -5,11 +5,15 @@ use crate::security::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+static TMP_ZIP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -297,34 +301,164 @@ fn unique_archive_name(file_name: &str, used: &mut HashSet<String>) -> String {
     candidate
 }
 
-pub fn export_files_to_zip_archive(
+fn ensure_dest_absent(dest_zip_path: &Path) -> Result<()> {
+    match fs::symlink_metadata(dest_zip_path) {
+        Ok(_) => Err(ViewerError::Io(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "Destination already exists and will not be overwritten: {}",
+                dest_zip_path.display()
+            ),
+        ))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(ViewerError::Io(e)),
+    }
+}
+
+fn create_unique_temp_zip(parent_dir: &Path) -> Result<(PathBuf, File)> {
+    for _ in 0..32 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let seq = TMP_ZIP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(
+            ".folio-export-{}-{nanos}-{seq}.zip.tmp",
+            std::process::id()
+        );
+        let tmp_path = parent_dir.join(tmp_name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+        {
+            Ok(file) => return Ok((tmp_path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(ViewerError::Io(e)),
+        }
+    }
+    Err(ViewerError::Io(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "Could not allocate a unique temporary archive file",
+    )))
+}
+
+fn publish_no_clobber(tmp_path: &Path, dest_zip_path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        fs::hard_link(tmp_path, dest_zip_path).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                ViewerError::Io(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!(
+                        "Destination already exists and will not be overwritten: {}",
+                        dest_zip_path.display()
+                    ),
+                ))
+            } else {
+                ViewerError::Io(e)
+            }
+        })?;
+        let _ = fs::remove_file(tmp_path);
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        ensure_dest_absent(dest_zip_path)?;
+        fs::rename(tmp_path, dest_zip_path)?;
+        Ok(())
+    }
+}
+
+/// Export files into a brand-new ZIP archive without creating missing parent
+/// directories and without ever overwriting an existing file or symlink.
+pub fn export_files_to_zip_archive_no_clobber(
     paths: &[PathBuf],
     dest_zip_path: &Path,
+    require_all_inputs: bool,
 ) -> Result<ZipExportResult> {
     if paths.is_empty() {
         return Err(ViewerError::Parse("No files selected for ZIP export".into()));
     }
-    if let Some(parent) = dest_zip_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
+    if dest_zip_path.as_os_str().is_empty() {
+        return Err(ViewerError::Parse("Destination ZIP path is empty".into()));
+    }
+    let file_name = dest_zip_path
+        .file_name()
+        .ok_or_else(|| ViewerError::Parse("Destination ZIP path has no file name".into()))?;
+    let parent = dest_zip_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| {
+            ViewerError::Parse("Destination ZIP path must have an existing parent directory".into())
+        })?;
+    let canonical_parent = fs::canonicalize(parent).map_err(|e| {
+        ViewerError::Parse(format!(
+            "Destination directory does not exist or is inaccessible: {} ({e})",
+            parent.display()
+        ))
+    })?;
+    if !canonical_parent.is_dir() {
+        return Err(ViewerError::SecurityViolation(
+            "Destination parent is not a directory".into(),
+        ));
+    }
+    let canonical_dest = canonical_parent.join(file_name);
+
+    let mut validated_inputs = Vec::with_capacity(paths.len());
+    let mut skipped = Vec::new();
+    for input in paths {
+        match validate_input_file(input) {
+            Ok(canonical) => {
+                if canonical == canonical_dest {
+                    return Err(ViewerError::SecurityViolation(
+                        "Output ZIP path cannot be the same as an input file".into(),
+                    ));
+                }
+                validated_inputs.push(canonical);
+            }
+            Err(e) if require_all_inputs => {
+                return Err(ViewerError::Parse(format!(
+                    "Cannot include input file {}: {e}",
+                    input.display()
+                )));
+            }
+            Err(_) => {
+                skipped.push(input.to_string_lossy().into_owned());
+            }
+        }
     }
 
-    let tmp_path = dest_zip_path.with_extension(format!("zip.tmp.{}", std::process::id()));
+    ensure_dest_absent(&canonical_dest)?;
+
+    if validated_inputs.is_empty() {
+        return Err(ViewerError::Parse(
+            "None of the selected files could be read for ZIP export".into(),
+        ));
+    }
+
+    let (tmp_path, out_file) = create_unique_temp_zip(&canonical_parent)?;
     let result = (|| -> Result<ZipExportResult> {
-        let out_file = File::create(&tmp_path)?;
         let mut writer = ZipWriter::new(out_file);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let mut used_names = HashSet::new();
-        let mut skipped = Vec::new();
         let mut file_count = 0usize;
 
-        for input in paths {
-            let Ok(canonical) = validate_input_file(input) else {
-                skipped.push(input.to_string_lossy().into_owned());
-                continue;
+        for canonical in &validated_inputs {
+            let revalidated = match validate_input_file(canonical) {
+                Ok(c) => c,
+                Err(e) if require_all_inputs => {
+                    return Err(ViewerError::Parse(format!(
+                        "Input file disappeared or is unreadable: {} ({e})",
+                        canonical.display()
+                    )));
+                }
+                Err(_) => {
+                    skipped.push(canonical.to_string_lossy().into_owned());
+                    continue;
+                }
             };
-            let raw_name = canonical
+            let raw_name = revalidated
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("file");
@@ -332,7 +466,12 @@ pub fn export_files_to_zip_archive(
             writer
                 .start_file(&entry_name, options)
                 .map_err(|e| ViewerError::Parse(format!("Could not write ZIP entry: {e}")))?;
-            let mut src = File::open(&canonical)?;
+            let mut src = File::open(&revalidated).map_err(|e| {
+                ViewerError::Parse(format!(
+                    "Could not open input file {}: {e}",
+                    revalidated.display()
+                ))
+            })?;
             io::copy(&mut src, &mut writer)?;
             file_count += 1;
         }
@@ -343,16 +482,17 @@ pub fn export_files_to_zip_archive(
             ));
         }
 
-        let mut finished = writer
+        let finished = writer
             .finish()
             .map_err(|e| ViewerError::Parse(format!("Could not finalize ZIP archive: {e}")))?;
-        finished.flush()?;
+        finished.sync_all()?;
         drop(finished);
 
-        fs::rename(&tmp_path, dest_zip_path)?;
-        let bytes_written = fs::metadata(dest_zip_path)?.len();
+        // Re-verify absent and publish atomically with no overwrite.
+        publish_no_clobber(&tmp_path, &canonical_dest)?;
+        let bytes_written = fs::metadata(&canonical_dest)?.len();
         Ok(ZipExportResult {
-            dest_path: dest_zip_path.to_string_lossy().into_owned(),
+            dest_path: canonical_dest.to_string_lossy().into_owned(),
             file_count,
             bytes_written,
             skipped,
@@ -363,6 +503,13 @@ pub fn export_files_to_zip_archive(
         let _ = fs::remove_file(&tmp_path);
     }
     result
+}
+
+pub fn export_files_to_zip_archive(
+    paths: &[PathBuf],
+    dest_zip_path: &Path,
+) -> Result<ZipExportResult> {
+    export_files_to_zip_archive_no_clobber(paths, dest_zip_path, false)
 }
 
 #[cfg(test)]
@@ -447,6 +594,92 @@ mod tests {
         let req_err =
             extract_zip_entry_to_dir(&malicious_zip, "../../escape.txt", &extract_dir).unwrap_err();
         assert!(matches!(req_err, ViewerError::SecurityViolation(_)));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_clobber_refuses_existing_file_and_symlink_and_handles_concurrency() {
+        let dir = temp_dir("noclobber");
+        let input = dir.join("doc.md");
+        fs::write(&input, "# Doc\n").unwrap();
+
+        // Existing regular file is never overwritten.
+        let existing = dir.join("existing.zip");
+        fs::write(&existing, b"keep-me").unwrap();
+        let err = export_files_to_zip_archive_no_clobber(
+            std::slice::from_ref(&input),
+            &existing,
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ViewerError::Io(e) if e.kind() == io::ErrorKind::AlreadyExists));
+        assert_eq!(fs::read(&existing).unwrap(), b"keep-me");
+
+        // Existing dangling symlink is never overwritten or followed.
+        #[cfg(unix)]
+        {
+            let link = dir.join("dangling.zip");
+            let missing_target = dir.join("never-create-me.zip");
+            std::os::unix::fs::symlink(&missing_target, &link).unwrap();
+            let err = export_files_to_zip_archive_no_clobber(
+                std::slice::from_ref(&input),
+                &link,
+                true,
+            )
+            .unwrap_err();
+            assert!(matches!(err, ViewerError::Io(e) if e.kind() == io::ErrorKind::AlreadyExists));
+            assert!(!missing_target.exists());
+            assert!(fs::symlink_metadata(&link).is_ok());
+        }
+
+        // Input file cannot be used as output.
+        let err = export_files_to_zip_archive_no_clobber(
+            std::slice::from_ref(&input),
+            &input,
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ViewerError::SecurityViolation(_)));
+
+        // Missing input fails entire export when require_all_inputs is true.
+        let missing = dir.join("missing.md");
+        let fail_out = dir.join("should-not-exist.zip");
+        let err = export_files_to_zip_archive_no_clobber(
+            &[input.clone(), missing],
+            &fail_out,
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ViewerError::Parse(_)));
+        assert!(!fail_out.exists());
+
+        // Concurrent exports to the same path produce exactly one archive.
+        let race_target = dir.join("race.zip");
+        let threads: Vec<_> = (0..6)
+            .map(|_| {
+                let inp = input.clone();
+                let dst = race_target.clone();
+                std::thread::spawn(move || export_files_to_zip_archive_no_clobber(&[inp], &dst, true))
+            })
+            .collect();
+        let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let ok_count = results.iter().filter(|r| r.is_ok()).count();
+        let exists_count = results
+            .iter()
+            .filter(|r| matches!(r, Err(ViewerError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists))
+            .count();
+        assert_eq!(ok_count, 1);
+        assert_eq!(exists_count, 5);
+        assert!(race_target.exists());
+
+        // No leftover temp files.
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".zip.tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

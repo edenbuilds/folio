@@ -20,9 +20,11 @@ cask "folio" do
   zap trash: [
     "~/Library/Application Scripts/app.folioviewer.mac",
     "~/Library/Application Support/app.folioviewer.mac",
+    "~/Library/Application Support/Folio",
     "~/Library/Caches/app.folioviewer.mac",
     "~/Library/Containers/app.folioviewer.mac",
     "~/Library/Preferences/app.folioviewer.mac.plist",
     "~/Library/Saved Application State/app.folioviewer.mac.savedState",
+    "~/Library/WebKit/app.folioviewer.mac",
   ]
 end

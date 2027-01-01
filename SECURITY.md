@@ -36,15 +36,19 @@ Folio opens arbitrary local files chosen by the user or handed off by Finder. Pa
 
 | Aspect | Direct OSS (`--features oss`) | Mac App Store (`--features mas`) |
 | --- | --- | --- |
-| App Sandbox | Enabled (`Entitlements.direct.plist`) | Enabled (`Entitlements.plist`) |
-| Network client entitlement | Enabled (for updater) | **Omitted** |
+| App Sandbox | Disabled (`Entitlements.direct.plist`, Hardened Runtime enabled) | Enabled (`Entitlements.plist`) |
+| Bundled `folio-mcp` helper | Signed with Developer ID + Hardened Runtime + timestamp (no App Sandbox so MCP clients can launch it over stdio) | Bundled and signed inside the sandboxed app package |
+| MCP access control | Deny-by-default: requires explicit `FOLIO_MCP_SCOPE_PATHS`; `export_zip` requires `FOLIO_MCP_EXPORT_DIR` and uses atomic no-clobber writes | Same core deny-by-default `folio-mcp` rules |
+| Network client entitlement | Enabled (for updater) | Enabled only for WKWebView XPC helpers (`Entitlements.plist`); app stays offline |
 | Updater plugin | Included (`tauri-plugin-updater`) | **Stripped at compile time** |
 | Native vibrancy / private API | Optional (`window-vibrancy`, `macOSPrivateApi: true`) | **Stripped at compile time** (`macOSPrivateApi: false`) |
 | Signing & trust | Developer ID + Hardened Runtime + Notarization | Apple Distribution + Provisioning Profile + App Review |
 
 ### App Sandbox and Known Limitations
 
-- App Sandbox limits filesystem reads to user-selected files and Finder-opened URLs, but it does **not** protect against bugs inside parsers or `WKWebView` parsing content the user explicitly opened.
+- The direct OSS build drops App Sandbox (while keeping Hardened Runtime enabled) so **Connect to AI** can update real client config files such as `~/Library/Application Support/Claude/claude_desktop_config.json`. Existing data from older sandbox containers (`~/Library/Containers/app.folioviewer.mac/Data`) is migrated once, non-destructively, leaving the old container intact.
+- The Mac App Store build keeps App Sandbox enabled. App Sandbox limits filesystem reads to user-selected files and Finder-opened URLs, but it does **not** protect against bugs inside parsers or `WKWebView` parsing content the user explicitly opened.
+- `folio-mcp` denies all reads, searches, listings, and exports when `FOLIO_MCP_SCOPE_PATHS` is unset, empty, or contains only invalid entries. `export_zip` requires an explicit `FOLIO_MCP_EXPORT_DIR`, rejects path traversal and symlink escapes, and never overwrites an existing file or symlink.
 - `open_document` still accepts a filesystem path from the frontend IPC bridge (necessary for `NSOpenPanel` results); tightening this with an explicit backend-owned dialog flow is recommended post-v0.1.
 - `calamine` loads one full worksheet into memory at a time when reading `.xlsx`/`.xls`/`.xlsm`/`.ods`. Very wide or style-dense sheets under 250 MiB can still spike RAM.
 - `pdfjs-dist` memory usage depends on Chromium/WebKit JS heap limits for complex vector PDFs; Rust-side `MAX_PDF_BYTES` caps file size, not decoded canvas memory.

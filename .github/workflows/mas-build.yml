@@ -92,6 +92,9 @@ jobs:
           npm ci
           npm run build
 
+      - name: Build universal folio-mcp sidecar
+        run: ./scripts/build-mcp-sidecar.sh --universal
+
       - name: Sign inside-out, build universal .pkg, and validate
         env:
           MAS_APP_CERT_P12_BASE64: ${{ secrets.MAS_APP_CERT_P12_BASE64 }}
@@ -142,7 +145,9 @@ jobs:
             -- --locked --no-default-features --features mas
 
           APP="target/universal-apple-darwin/release/bundle/macos/Folio.app"
+          MCP_BIN="$APP/Contents/MacOS/folio-mcp"
           test -f "$APP/Contents/embedded.provisionprofile"
+          test -x "$MCP_BIN" || { echo "Missing bundled sidecar: $MCP_BIN" >&2; exit 1; }
           mkdir -p "$APP/Contents/Resources/licenses"
           cp LICENSE LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/licenses/"
 
@@ -150,7 +155,9 @@ jobs:
             find "$APP/Contents/Frameworks" -type f \( -name "*.dylib" -o -perm +111 \) \
               -exec codesign --force --sign "$MAS_APP_SIGN_IDENTITY" --entitlements src-tauri/Entitlements.plist {} \;
           fi
+          codesign --force --sign "$MAS_APP_SIGN_IDENTITY" --entitlements src-tauri/Entitlements.plist "$MCP_BIN"
           codesign --force --sign "$MAS_APP_SIGN_IDENTITY" --entitlements src-tauri/Entitlements.plist "$APP"
+          codesign --verify --strict --verbose=2 "$MCP_BIN"
           codesign --verify --strict --verbose=2 "$APP"
 
           ENTS="$(codesign -d --entitlements - --xml "$APP")"

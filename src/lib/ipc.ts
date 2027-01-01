@@ -263,27 +263,48 @@ export interface McpConnectResult {
   configPath: string;
   backupPath: string | null;
   message: string;
+  restartHint: string | null;
+}
+
+export interface StaleMcpClientEntry {
+  clientId: string;
+  clientName: string;
+  configPath: string;
+  currentCommand: string;
+  expectedCommand: string;
+  scopePaths: string[];
+  exportDir: string | null;
 }
 
 export const detectMcpClients = () =>
   invoke<McpClientStatus[]>("detect_mcp_clients");
 
+export const detectStaleMcpEntries = () =>
+  invoke<StaleMcpClientEntry[]>("detect_stale_mcp_entries");
+
+export const updateStaleMcpEntries = (clientIds: string[]) =>
+  invoke<McpConnectResult[]>("update_stale_mcp_entries", { clientIds });
+
 export const previewMcpConfigMerge = (
   clientId: string,
-  scopePaths?: string[] | null
+  scopePaths?: string[] | null,
+  exportDir?: string | null
 ) =>
   invoke<McpMergePreview>("preview_mcp_config_merge", {
     clientId,
     scopePaths: scopePaths && scopePaths.length > 0 ? scopePaths : null,
+    exportDir: exportDir && exportDir.trim().length > 0 ? exportDir.trim() : null,
   });
 
 export const connectMcpClient = (
   clientId: string,
-  scopePaths?: string[] | null
+  scopePaths?: string[] | null,
+  exportDir?: string | null
 ) =>
   invoke<McpConnectResult>("connect_mcp_client", {
     clientId,
     scopePaths: scopePaths && scopePaths.length > 0 ? scopePaths : null,
+    exportDir: exportDir && exportDir.trim().length > 0 ? exportDir.trim() : null,
   });
 
 export const disconnectMcpClient = (clientId: string) =>

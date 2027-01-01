@@ -17,6 +17,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      - run: node --test tests/*.test.mjs
 
   rust:
     runs-on: macos-latest
@@ -27,7 +28,8 @@ jobs:
           toolchain: "1.101.0"
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p folio-core
-      - run: cargo clippy -p folio-core --all-targets -- -D warnings
-      - run: cargo check -p folio --no-default-features --features mas
-      - run: cargo check -p folio --no-default-features --features oss
+      - run: ./scripts/build-mcp-sidecar.sh --host-only
+      - run: cargo test --workspace --locked
+      - run: cargo clippy -p folio-core -p folio-mcp --all-targets --locked -- -D warnings
+      - run: cargo check -p folio --no-default-features --features mas --locked
+      - run: cargo check -p folio --no-default-features --features oss --locked

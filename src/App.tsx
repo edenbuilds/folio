@@ -115,13 +115,16 @@ import {
 } from "./lib/format";
 import {
   closeDocument,
+  detectStaleMcpEntries,
   drainPendingOpens,
   exportHtml,
   listSampleFiles,
   openDocument,
   promptSaveAs,
+  updateStaleMcpEntries,
   usesNativeVibrancy,
   writeBinaryFile,
+  type StaleMcpClientEntry,
 } from "./lib/ipc";
 import { reorderTabs, shortcutAction, TAB_DRAG_MIME } from "./lib/navigation";
 import { performScopedSelectAll } from "./lib/selectAll";
@@ -772,6 +775,38 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [staleMcpEntries, setStaleMcpEntries] = useState<StaleMcpClientEntry[]>([]);
+  const [updatingStaleMcp, setUpdatingStaleMcp] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void detectStaleMcpEntries()
+      .then((entries) => {
+        if (!cancelled && entries.length > 0) {
+          setStaleMcpEntries(entries);
+        }
+      })
+      .catch(() => {
+        // Silent in dev or when sidecar has not been built yet.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleUpdateStaleMcp = useCallback(async () => {
+    if (staleMcpEntries.length === 0 || updatingStaleMcp) return;
+    setUpdatingStaleMcp(true);
+    try {
+      const updated = await updateStaleMcpEntries(staleMcpEntries.map((e) => e.clientId));
+      setStaleMcpEntries([]);
+      setToast(`Updated Folio helper path in ${updated.length} AI client ${updated.length === 1 ? "config" : "configs"}.`);
+    } catch (err) {
+      setToast(`Could not update AI configs: ${formatError(err)}`);
+    } finally {
+      setUpdatingStaleMcp(false);
+    }
+  }, [staleMcpEntries, updatingStaleMcp]);
   const [isDragging, setIsDragging] = useState(false);
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const [dropTargetTab, setDropTargetTab] = useState<{ id: string; side: "before" | "after" } | null>(null);
@@ -5635,6 +5670,52 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           });
         }}
       />
+
+      {staleMcpEntries.length > 0 && (
+        <div
+          role="status"
+          style={{
+            position: "fixed",
+            bottom: 18,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 90,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: "8px 14px",
+            borderRadius: 10,
+            background: "var(--surface)",
+            color: "var(--text)",
+            border: "1px solid var(--border)",
+            fontSize: 12.5,
+            maxWidth: "min(680px, calc(100vw - 32px))",
+          }}
+        >
+          <span>
+            {staleMcpEntries.length === 1
+              ? `${staleMcpEntries[0].clientName} points to an older folio-mcp path.`
+              : `${staleMcpEntries.length} AI clients point to an older folio-mcp path.`}{" "}
+            Update only the Folio entry?
+          </span>
+          <button
+            type="button"
+            className="mac-btn primary"
+            disabled={updatingStaleMcp}
+            onClick={() => void handleUpdateStaleMcp()}
+          >
+            {updatingStaleMcp ? "Updating..." : "Update"}
+          </button>
+          <button
+            type="button"
+            className="mac-btn"
+            disabled={updatingStaleMcp}
+            onClick={() => setStaleMcpEntries([])}
+          >
+            Later
+          </button>
+        </div>
+      )}
 
       {isDragging && !canvasMode && (
         <div className={`drop-overlay-layer zone-${fileDropZone}`} aria-hidden="true">

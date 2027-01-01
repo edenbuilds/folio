@@ -29,6 +29,7 @@
   },
   "bundle": {
     "active": true,
+    "externalBin": ["binaries/folio-mcp"],
     "fileAssociations": [
       { "ext": ["json", "geojson"], "name": "JSON Document", "role": "Editor" },
       { "ext": ["zip"], "name": "ZIP Archive", "role": "Viewer" }

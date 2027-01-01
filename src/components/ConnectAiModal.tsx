@@ -213,7 +213,8 @@ export function ConnectAiModal({
   const [clients, setClients] = useState<McpClientStatus[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [scopeMode, setScopeMode] = useState<ConnectAiScopeMode>("all");
+  const [scopeMode, setScopeMode] = useState<ConnectAiScopeMode>("file");
+  const [exportDir, setExportDir] = useState<string>("");
   const [preview, setPreview] = useState<McpMergePreview | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -257,8 +258,10 @@ export function ConnectAiModal({
     setStatusMessage(null);
     if (initialScopeMode === "group" && groupScope && groupScope.paths.length > 0) {
       setScopeMode("group");
-    } else if (initialScopeMode === "file" && activeFilePath) {
+    } else if (activeFilePath) {
       setScopeMode("file");
+    } else if (groupScope && groupScope.paths.length > 0) {
+      setScopeMode("group");
     } else {
       setScopeMode("all");
     }
@@ -298,10 +301,14 @@ export function ConnectAiModal({
   };
 
   const handlePreview = async (client: McpClientStatus) => {
+    if (scopePaths.length === 0) {
+      setStatusMessage("No files are approved for AI access. Open a file or choose a group first.");
+      return;
+    }
     setBusyId(client.id);
     setStatusMessage(null);
     try {
-      const next = await previewMcpConfigMerge(client.id, scopePaths);
+      const next = await previewMcpConfigMerge(client.id, scopePaths, exportDir || null);
       setPreview(next);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -314,15 +321,21 @@ export function ConnectAiModal({
 
   const handleConfirmConnect = async () => {
     if (!preview) return;
+    if (scopePaths.length === 0) {
+      setStatusMessage("Select at least one file before applying.");
+      return;
+    }
     setBusyId(preview.clientId);
     setStatusMessage(null);
     try {
-      const res = await connectMcpClient(preview.clientId, scopePaths);
+      const res = await connectMcpClient(preview.clientId, scopePaths, exportDir || null);
       const backupNote = res.backupPath
-        ? ` Backup saved: ${formatShortPath(res.backupPath)}`
+        ? ` Backup: ${formatShortPath(res.backupPath)}.`
         : "";
-      setStatusMessage(`${res.message}${backupNote}`);
-      onNotify(res.message);
+      const pathNote = ` Wrote ${formatShortPath(res.configPath)}.`;
+      const restartNote = res.restartHint ? ` ${res.restartHint}` : "";
+      setStatusMessage(`${res.message}${pathNote}${backupNote}${restartNote}`);
+      onNotify(res.restartHint ? `${res.message} ${res.restartHint}` : res.message);
       setPreview(null);
       await refreshClients();
     } catch (err) {
@@ -512,7 +525,7 @@ export function ConnectAiModal({
                       setPreview(null);
                     }}
                   >
-                    All files
+                    None (deny all)
                   </button>
                   <button
                     type="button"
@@ -553,6 +566,25 @@ export function ConnectAiModal({
                     <span>{copiedKey === "prompt" ? "Copied" : "Copy prompt"}</span>
                   </button>
                 </div>
+                <label className="mcp-export-dir-row" style={{ display: "flex", gap: 8, alignItems: "center", width: "100%", fontSize: 12 }}>
+                  <span className="mcp-scope-label">Export Dir</span>
+                  <input
+                    type="text"
+                    value={exportDir}
+                    onChange={(e) => {
+                      setExportDir(e.target.value);
+                      setPreview(null);
+                    }}
+                    placeholder="Default: ~/Library/Application Support/Folio/exports/<client>"
+                    aria-label="Approved export directory for export_zip"
+                    style={{ flex: 1, padding: "4px 8px", borderRadius: 6, border: "1px solid var(--border)" }}
+                  />
+                </label>
+                {scopePaths.length === 0 && (
+                  <p className="mcp-client-note" style={{ margin: 0 }}>
+                    Access is denied by default when no files are selected. Open a document or group to approve specific files.
+                  </p>
+                )}
               </div>
 
               {preview && (
@@ -633,7 +665,8 @@ export function ConnectAiModal({
                             <button
                               type="button"
                               className="mcp-btn-primary"
-                              disabled={busyId === client.id}
+                              disabled={busyId === client.id || scopePaths.length === 0}
+                              title={scopePaths.length === 0 ? "Approve at least one file before connecting" : undefined}
                               onClick={() => void handlePreview(client)}
                             >
                               {isConnected ? "Update Scope" : `Add to ${client.name.split(" ")[0]}`}

@@ -64,13 +64,18 @@ pub fn uses_native_vibrancy() -> bool {
 }
 
 fn sample_dir_candidates(home: &Path) -> Vec<PathBuf> {
+    #[cfg_attr(not(feature = "mas"), allow(unused_mut))]
     let mut out = vec![home.join("Documents").join("folio-samples")];
-    let home_str = home.to_string_lossy();
-    if let Some(idx) = home_str.find("/Library/Containers/") {
-        let real_home = PathBuf::from(&home_str[..idx]);
-        let real_samples = real_home.join("Documents").join("folio-samples");
-        if real_samples != out[0] {
-            out.push(real_samples);
+    // For sandboxed MAS builds, HOME points inside the app container.
+    #[cfg(feature = "mas")]
+    {
+        let home_str = home.to_string_lossy();
+        if let Some(idx) = home_str.find("/Library/Containers/") {
+            let real_home = PathBuf::from(&home_str[..idx]);
+            let real_samples = real_home.join("Documents").join("folio-samples");
+            if real_samples != out[0] {
+                out.push(real_samples);
+            }
         }
     }
     out
@@ -457,8 +462,9 @@ fn mac_directory(
         .ok_or_else(|| ViewerError::Parse("Invalid save directory".into()))
 }
 
-/// The sandbox grants access to the selected file, not its siblings. Stage on
-/// the destination volume and keep first-save backups in Application Support.
+/// Stage on the destination volume via ItemReplacementDirectory and keep
+/// first-save backups in Application Support. Works in both unsandboxed OSS
+/// and sandboxed MAS builds.
 pub fn atomic_save_with_backup<F>(
     source_path: Option<&Path>,
     dest_path: &Path,
@@ -2688,7 +2694,7 @@ pub async fn export_files_to_zip(
 ) -> Result<ZipExportResult> {
     tauri::async_runtime::spawn_blocking(move || {
         let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        archive::export_files_to_zip_archive(&path_bufs, Path::new(&dest_zip_path))
+        archive::export_files_to_zip_archive_no_clobber(&path_bufs, Path::new(&dest_zip_path), true)
     })
     .await
     .map_err(|e| ViewerError::Parse(format!("Worker panicked: {e}")))?

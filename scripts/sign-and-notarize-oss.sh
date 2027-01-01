@@ -14,14 +14,19 @@ fi
 target_dir="$(cargo metadata --locked --format-version 1 --no-deps |
   node -p 'JSON.parse(require("fs").readFileSync(0)).target_directory')"
 arch="$(uname -m)"
+sidecar_flag="--host-only"
 case "${1:-}" in
   "") set -- ;;
   --universal)
     arch=universal
+    sidecar_flag="--universal"
     set -- --target universal-apple-darwin
     target_dir="$target_dir/universal-apple-darwin" ;;
   *) echo "Usage: $0 [--universal]" >&2; exit 2 ;;
 esac
+
+# Build the bundled folio-mcp sidecar before Tauri packages the app.
+./scripts/build-mcp-sidecar.sh "$sidecar_flag"
 
 # The CLI temporarily promotes the OSS-only private API to a direct Cargo
 # feature. Restore only that exact rewrite, including on a failed build.
@@ -37,18 +42,50 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Tauri signs nested code before the outer bundle with hardenedRuntime and
-# Entitlements.direct.plist. Package that exact bundle without modifying it.
+# Tauri packages the sidecar at Folio.app/Contents/MacOS/folio-mcp.
+# Sign the helper first with Developer ID + hardened runtime + timestamp
+# (NO App Sandbox entitlement so MCP clients can launch it over stdio),
+# then sign the outer app bundle with Entitlements.direct.plist.
 npm run tauri build -- "$@" --bundles app --config src-tauri/tauri.oss.conf.json \
   -- --locked --no-default-features --features oss
 
 bundle="$target_dir/release/bundle"
 app="$bundle/macos/Folio.app"
+mcp_bin="$app/Contents/MacOS/folio-mcp"
+main_bin="$app/Contents/MacOS/folio"
+
+test -x "$mcp_bin" || { echo "Missing bundled sidecar: $mcp_bin" >&2; exit 1; }
+codesign --force --options runtime --timestamp \
+  --sign "$APPLE_SIGNING_IDENTITY" \
+  "$mcp_bin"
+codesign --force --options runtime --timestamp \
+  --entitlements src-tauri/Entitlements.direct.plist \
+  --sign "$APPLE_SIGNING_IDENTITY" \
+  "$app"
+
+# Verify both binaries (lipo archs, signature, runtime, timestamp, no sandbox on helper).
+for bin in "$mcp_bin" "$main_bin"; do
+  echo "Verifying $bin (archs: $(lipo -archs "$bin"))"
+  codesign --verify --strict --verbose=2 "$bin"
+  bin_sig="$(codesign -dvv "$bin" 2>&1)"
+  grep -Fx "Authority=$APPLE_SIGNING_IDENTITY" <<<"$bin_sig"
+  grep -E 'flags=.*runtime' <<<"$bin_sig"
+  grep '^Timestamp=' <<<"$bin_sig"
+done
+if codesign -d --entitlements - --xml "$mcp_bin" 2>/dev/null | grep -q "com.apple.security.app-sandbox"; then
+  echo "Error: direct OSS folio-mcp helper must not carry app-sandbox entitlement" >&2
+  exit 1
+fi
 codesign --verify --deep --strict --verbose=2 "$app"
-signature="$(codesign -dvv "$app" 2>&1)"
-grep -Fx "Authority=$APPLE_SIGNING_IDENTITY" <<<"$signature"
-grep -E 'flags=.*runtime' <<<"$signature"
-grep '^Timestamp=' <<<"$signature"
+if [ "$arch" = "universal" ]; then
+  for bin in "$mcp_bin" "$main_bin"; do
+    bin_archs="$(lipo -archs "$bin")"
+    [[ "$bin_archs" == *"arm64"* && "$bin_archs" == *"x86_64"* ]] || {
+      echo "Expected universal binary for $bin, got: $bin_archs" >&2
+      exit 1
+    }
+  done
+fi
 
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
 dmg="$bundle/dmg/Folio-${version}-${arch}.dmg"

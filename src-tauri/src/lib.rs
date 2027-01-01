@@ -9,6 +9,7 @@ mod byok;
 mod capture;
 mod commands;
 mod mcp_connect;
+mod migration;
 mod state;
 
 use crate::state::{AppState, SessionBackend};
@@ -469,6 +470,9 @@ pub fn run() {
             handle_docstream_request(ctx.app_handle(), &request)
         })
         .setup(|app| {
+            #[cfg(all(target_os = "macos", feature = "oss"))]
+            migration::run_startup_migration();
+
             #[cfg(target_os = "macos")]
             {
                 let menu = build_macos_menu(app)?;
@@ -578,6 +582,8 @@ pub fn run() {
         commands::esign_keychain_get,
         commands::esign_keychain_delete,
         mcp_connect::detect_mcp_clients,
+        mcp_connect::detect_stale_mcp_entries,
+        mcp_connect::update_stale_mcp_entries,
         mcp_connect::preview_mcp_config_merge,
         mcp_connect::connect_mcp_client,
         mcp_connect::disconnect_mcp_client,
@@ -640,6 +646,8 @@ pub fn run() {
         commands::esign_keychain_get,
         commands::esign_keychain_delete,
         mcp_connect::detect_mcp_clients,
+        mcp_connect::detect_stale_mcp_entries,
+        mcp_connect::update_stale_mcp_entries,
         mcp_connect::preview_mcp_config_merge,
         mcp_connect::connect_mcp_client,
         mcp_connect::disconnect_mcp_client,

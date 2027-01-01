@@ -14,8 +14,9 @@
 
 1. **Document Chat (opt-in):** Local search works completely offline. Connecting to local Ollama or an OpenAI-compatible endpoint is disabled by default at launch. When enabled and you send a prompt, only your question and the matching excerpts are sent to the endpoint you chose.
 2. **External AI Actions:** Buttons such as **Open in ChatGPT** or **Open in Claude** only run when clicked by you and open your browser directly.
-3. **Connect to AI (`folio-mcp`):** Runs strictly over local stdio transport. When scoped using `FOLIO_MCP_SCOPE_PATHS`, only the selected files or workspace group paths are exposed via `resources/list` and tool calls.
-4. **Optional `pandoc` CLI:** If installed on your `PATH`, Folio can invoke it directly with no shell interpolation when you explicitly request a conversion.
+3. **Connect to AI (`folio-mcp`):** Bundled inside `Folio.app/Contents/MacOS/folio-mcp` and run strictly over local stdio transport. Access is **denied by default**: no files can be read, searched, listed, or exported until you explicitly approve files in `FOLIO_MCP_SCOPE_PATHS` (or `--scope` on the CLI). `export_zip` additionally requires an explicit `FOLIO_MCP_EXPORT_DIR` and never overwrites an existing file.
+4. **Direct OSS vs. Mac App Store:** The direct OSS build runs unsandboxed with macOS Hardened Runtime enabled so Connect to AI can write real client config files (with timestamped backups and preserved permissions) and migrate any older sandbox container data non-destructively. The Mac App Store build keeps App Sandbox enabled.
+5. **Optional `pandoc` CLI:** If installed on your `PATH`, Folio can invoke it directly with no shell interpolation when you explicitly request a conversion.
 
 ## Mac App Store (`mas`) Profile
 

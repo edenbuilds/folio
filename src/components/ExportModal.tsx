@@ -161,6 +161,7 @@ export function ExportModal({
   const [exporting, setExporting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [conflictSuggestedName, setConflictSuggestedName] = useState<string | null>(null);
   const closeTimerRef = useRef<number | null>(null);
 
   const batchCandidates = useMemo<BatchExportCandidate[]>(() => {
@@ -246,9 +247,10 @@ export function ExportModal({
     );
   };
 
-  const handleBatchZipExport = async () => {
+  const handleBatchZipExport = async (suggestedNameOverride?: string) => {
     if (selectedBatchPaths.length === 0 || exporting) return;
     setError(null);
+    setConflictSuggestedName(null);
     setStatusMessage(null);
     setExporting(true);
     try {
@@ -257,7 +259,7 @@ export function ExportModal({
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "") || "folio-bundle";
       const destZipPath = await promptSaveAs({
-        defaultPath: `${slug}.zip`,
+        defaultPath: suggestedNameOverride ?? `${slug}.zip`,
         filterName: "ZIP Archive",
         extensions: ["zip"],
       });
@@ -273,7 +275,15 @@ export function ExportModal({
         onClose();
       }, 800);
     } catch (err) {
-      setError(formatError(err));
+      const msg = formatError(err);
+      setError(msg);
+      if (/already exists|will not be overwritten/i.test(msg)) {
+        const slug = (selectedGroupName ?? "folio-bundle")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "folio-bundle";
+        setConflictSuggestedName(`${slug}-${Date.now().toString().slice(-4)}.zip`);
+      }
     } finally {
       setExporting(false);
     }
@@ -618,7 +628,17 @@ export function ExportModal({
 
         {error && (
           <div className="viewer-inline-error export-feedback" role="alert">
-            {error}
+            <span>{error}</span>
+            {conflictSuggestedName && mode === "batch" && (
+              <button
+                type="button"
+                className="mac-btn"
+                style={{ marginLeft: 10 }}
+                onClick={() => void handleBatchZipExport(conflictSuggestedName)}
+              >
+                Save with a new name
+              </button>
+            )}
           </div>
         )}
 

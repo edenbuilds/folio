@@ -90,10 +90,13 @@ jobs:
           npm run typecheck
           npm run build
 
+      - name: Build universal folio-mcp sidecar
+        run: ./scripts/build-mcp-sidecar.sh --universal
+
       - name: Rust tests, clippy, and dual feature checks
         run: |
-          cargo test --locked -p folio-core
-          cargo clippy --locked -p folio-core --all-targets -- -D warnings
+          cargo test --workspace --locked
+          cargo clippy --locked -p folio-core -p folio-mcp --all-targets -- -D warnings
           cargo check --locked -p folio --no-default-features --features oss
           cargo check --locked -p folio --no-default-features --features mas
 
@@ -154,13 +157,26 @@ jobs:
             -- --locked --no-default-features --features oss
 
           APP="target/universal-apple-darwin/release/bundle/macos/Folio.app"
+          MCP_BIN="$APP/Contents/MacOS/folio-mcp"
+          MAIN_BIN="$APP/Contents/MacOS/folio"
+          test -x "$MCP_BIN" || { echo "Missing bundled sidecar: $MCP_BIN" >&2; exit 1; }
           mkdir -p "$APP/Contents/Resources/licenses"
           cp LICENSE LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/licenses/"
 
+          # Sign the direct OSS helper BEFORE the outer app bundle, with NO App Sandbox entitlement.
+          codesign --force --options runtime --timestamp \
+            --sign "$APPLE_SIGNING_IDENTITY" \
+            "$MCP_BIN"
           codesign --force --options runtime --timestamp \
             --entitlements src-tauri/Entitlements.direct.plist \
             --sign "$APPLE_SIGNING_IDENTITY" \
             "$APP"
+          if codesign -d --entitlements - --xml "$MCP_BIN" 2>/dev/null | grep -q "com.apple.security.app-sandbox"; then
+            echo "Error: direct OSS folio-mcp helper must not carry app-sandbox entitlement" >&2
+            exit 1
+          fi
+          codesign --verify --strict --verbose=2 "$MCP_BIN"
+          codesign --verify --strict --verbose=2 "$MAIN_BIN"
           codesign --verify --strict --deep --verbose=2 "$APP"
 
           # Verify every Mach-O inside the app bundle is universal (arm64 + x86_64)

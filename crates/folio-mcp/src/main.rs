@@ -1,13 +1,17 @@
-use folio_core::archive::{export_files_to_zip_archive, list_zip_archive};
+use folio_core::archive::{export_files_to_zip_archive_no_clobber, list_zip_archive};
 use folio_core::pdf_inspect::inspect_pdf_path;
 use folio_core::security::validate_input_file;
 use folio_core::{detect_doc_kind, docx, image, markdown, pdf, pptx, tabular, DocKind};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const PROTOCOL_VERSION: &str = "2025-03-26";
 const DEFAULT_MAX_CHARS: usize = 16_000;
+const NO_SCOPE_ERROR: &str =
+    "No files are approved for AI access. Open Folio and use Connect to AI to choose files.";
+const NO_EXPORT_DIR_ERROR: &str =
+    "No export directory is approved for AI writes. Open Folio and configure FOLIO_MCP_EXPORT_DIR in Connect to AI.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -39,6 +43,10 @@ fn active_scope_paths() -> Vec<PathBuf> {
     parse_scope_env(std::env::var("FOLIO_MCP_SCOPE_PATHS").ok().as_deref())
 }
 
+fn active_export_dir() -> Option<PathBuf> {
+    parse_export_dir_env(std::env::var("FOLIO_MCP_EXPORT_DIR").ok().as_deref())
+}
+
 fn parse_scope_env(raw: Option<&str>) -> Vec<PathBuf> {
     let Some(val) = raw else {
         return Vec::new();
@@ -50,7 +58,10 @@ fn parse_scope_env(raw: Option<&str>) -> Vec<PathBuf> {
             continue;
         }
         let pb = PathBuf::from(trimmed);
-        let canonical = std::fs::canonicalize(&pb).unwrap_or(pb);
+        // Only keep paths that actually exist and canonicalize cleanly.
+        let Ok(canonical) = std::fs::canonicalize(&pb) else {
+            continue;
+        };
         if !out.iter().any(|existing| existing == &canonical) {
             out.push(canonical);
         }
@@ -58,13 +69,37 @@ fn parse_scope_env(raw: Option<&str>) -> Vec<PathBuf> {
     out
 }
 
-fn ensure_path_in_scope(path: &Path, scope: &[PathBuf]) -> Result<(), String> {
-    if scope.is_empty() {
-        return Ok(());
+fn parse_export_dir_env(raw: Option<&str>) -> Option<PathBuf> {
+    let val = raw?.trim();
+    if val.is_empty() {
+        return None;
     }
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let pb = PathBuf::from(val);
+    if !pb.is_absolute() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(&pb).ok()?;
+    if canonical.is_dir() {
+        Some(canonical)
+    } else {
+        None
+    }
+}
+
+fn require_non_empty_scope(scope: &[PathBuf]) -> Result<(), String> {
+    if scope.is_empty() {
+        return Err(NO_SCOPE_ERROR.to_string());
+    }
+    Ok(())
+}
+
+fn ensure_path_in_scope(path: &Path, scope: &[PathBuf]) -> Result<PathBuf, String> {
+    require_non_empty_scope(scope)?;
+    let Ok(canonical) = std::fs::canonicalize(path) else {
+        return Err("Access denied: file is outside the approved scope.".to_string());
+    };
     if scope.iter().any(|allowed| allowed == &canonical) {
-        return Ok(());
+        return Ok(canonical);
     }
     Err(format!(
         "Access denied: {} is outside FOLIO_MCP_SCOPE_PATHS.",
@@ -72,31 +107,123 @@ fn ensure_path_in_scope(path: &Path, scope: &[PathBuf]) -> Result<(), String> {
     ))
 }
 
+fn validate_export_zip_destination(
+    raw_output: &str,
+    export_dir: Option<&Path>,
+    verified_inputs: &[PathBuf],
+) -> Result<PathBuf, String> {
+    let Some(approved_dir_raw) = export_dir else {
+        return Err(NO_EXPORT_DIR_ERROR.to_string());
+    };
+    let approved_dir = std::fs::canonicalize(approved_dir_raw)
+        .map_err(|_| NO_EXPORT_DIR_ERROR.to_string())?;
+    if !approved_dir.is_dir() {
+        return Err(NO_EXPORT_DIR_ERROR.to_string());
+    }
+
+    let trimmed = raw_output.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Invalid output_path: path must be a non-empty absolute .zip path.".to_string());
+    }
+    let out_path = Path::new(trimmed);
+    if !out_path.is_absolute() {
+        return Err("Invalid output_path: destination must be an absolute path.".to_string());
+    }
+    for comp in out_path.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err("Invalid output_path: path traversal ('..') is not allowed.".to_string());
+        }
+    }
+    let is_zip = out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("zip"))
+        .unwrap_or(false);
+    if !is_zip {
+        return Err("Invalid output_path: destination must end with .zip.".to_string());
+    }
+    let Some(file_name) = out_path.file_name() else {
+        return Err("Invalid output_path: missing archive file name.".to_string());
+    };
+    let Some(parent) = out_path.parent() else {
+        return Err("Invalid output_path: missing parent directory.".to_string());
+    };
+    let canonical_parent = std::fs::canonicalize(parent).map_err(|_| {
+        "Export rejected: destination parent directory does not exist or is not approved."
+            .to_string()
+    })?;
+    if !canonical_parent.is_dir() || !canonical_parent.starts_with(&approved_dir) {
+        return Err(format!(
+            "Export rejected: {} is outside FOLIO_MCP_EXPORT_DIR ({}).",
+            out_path.display(),
+            approved_dir.display()
+        ));
+    }
+
+    let dest = canonical_parent.join(file_name);
+    if let Ok(meta) = std::fs::symlink_metadata(&dest) {
+        if meta.is_dir() {
+            return Err("Export rejected: destination path is a directory.".to_string());
+        }
+        return Err(format!(
+            "Export rejected: destination already exists and will not be overwritten: {}",
+            dest.display()
+        ));
+    }
+    if verified_inputs.iter().any(|inp| inp == &dest) {
+        return Err("Export rejected: output_path cannot match an input file.".to_string());
+    }
+    Ok(dest)
+}
+
 fn run_cli(args: &[String]) -> Result<(), String> {
-    let scope = active_scope_paths();
-    let cmd = args.first().map(|s| s.as_str()).ok_or(
-        "Usage: folio-mcp --json <open|summary|read|section|query|search|inspect|list-zip|html|export|convert|annotations|group> <path> [arg]",
+    let mut scope_override: Option<String> = None;
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--scope" {
+            let val = args
+                .get(i + 1)
+                .ok_or("Missing value for --scope <path[:path...]>")?;
+            scope_override = Some(val.clone());
+            i += 2;
+        } else if let Some(val) = args[i].strip_prefix("--scope=") {
+            scope_override = Some(val.to_string());
+            i += 1;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+
+    let scope = match scope_override {
+        Some(raw) => parse_scope_env(Some(&raw)),
+        None => active_scope_paths(),
+    };
+    let cmd = rest.first().map(|s| s.as_str()).ok_or(
+        "Usage: folio-mcp --json [--scope <path[:path]>] <open|summary|read|section|query|search|inspect|list-zip|html|export|convert|annotations|group> <path> [arg]",
     )?;
-    let path = args.get(1).ok_or("Missing document path")?;
+    require_non_empty_scope(&scope)?;
+    let path = rest.get(1).ok_or("Missing document path")?;
     let value = match cmd {
         "open" | "summary" => tool_open_document(&json!({ "path": path }), &scope)?,
         "read" | "section" => tool_read_document(
             &json!({
                 "path": path,
-                "heading_id": args.get(2),
+                "heading_id": rest.get(2),
             }),
             &scope,
         )?,
         "query" => tool_read_document(
             &json!({
                 "path": path,
-                "filter": args.get(2),
+                "filter": rest.get(2),
                 "limit": 100,
             }),
             &scope,
         )?,
         "search" => {
-            let query = args.get(2).ok_or("Missing search query")?;
+            let query = rest.get(2).ok_or("Missing search query")?;
             tool_search_documents(&json!({ "path": path, "query": query }), &scope)?
         }
         "inspect" => tool_inspect_pdf(&json!({ "path": path }), &scope)?,
@@ -105,21 +232,21 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             &json!({
                 "path": path,
                 "format": "html",
-                "theme_id": args.get(2),
+                "theme_id": rest.get(2),
             }),
             &scope,
         )?,
         "export" | "convert" => tool_export_document(
             &json!({
                 "path": path,
-                "format": args.get(2).map(|s| s.as_str()).unwrap_or("html"),
-                "theme_id": args.get(3),
+                "format": rest.get(2).map(|s| s.as_str()).unwrap_or("html"),
+                "theme_id": rest.get(3),
             }),
             &scope,
         )?,
         "annotations" => tool_list_annotations(&json!({ "path": path }), &scope)?,
         "group" => {
-            let paths: Vec<&str> = args[1..].iter().map(|s| s.as_str()).collect();
+            let paths: Vec<&str> = rest[1..].iter().map(|s| s.as_str()).collect();
             tool_list_group_files(&json!({ "paths": paths }), &scope)?
         }
         other => return Err(format!("Unknown CLI command: {other}")),
@@ -138,10 +265,19 @@ fn run_cli(args: &[String]) -> Result<(), String> {
 
 pub fn handle_jsonrpc_line(raw: &str) -> Option<String> {
     let scope = active_scope_paths();
-    handle_jsonrpc_line_with_scope(raw, &scope)
+    let export_dir = active_export_dir();
+    handle_jsonrpc_line_with_scope_and_export(raw, &scope, export_dir.as_deref())
 }
 
 pub fn handle_jsonrpc_line_with_scope(raw: &str, scope: &[PathBuf]) -> Option<String> {
+    handle_jsonrpc_line_with_scope_and_export(raw, scope, None)
+}
+
+pub fn handle_jsonrpc_line_with_scope_and_export(
+    raw: &str,
+    scope: &[PathBuf],
+    export_dir: Option<&Path>,
+) -> Option<String> {
     let req: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(e) => {
@@ -189,7 +325,7 @@ pub fn handle_jsonrpc_line_with_scope(raw: &str, scope: &[PathBuf]) -> Option<St
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            match call_tool(name, &args, scope) {
+            match call_tool(name, &args, scope, export_dir) {
                 Ok(val) => json!({
                     "jsonrpc": "2.0",
                     "id": id,
@@ -538,6 +674,9 @@ fn mime_for_kind(kind: DocKind) -> &'static str {
 }
 
 fn list_resources(scope: &[PathBuf]) -> Value {
+    if scope.is_empty() {
+        return Value::Array(Vec::new());
+    }
     let items: Vec<Value> = scope
         .iter()
         .filter_map(|p| {
@@ -561,11 +700,12 @@ fn list_resources(scope: &[PathBuf]) -> Value {
 }
 
 fn read_resource(uri: &str, scope: &[PathBuf]) -> Result<Value, String> {
+    require_non_empty_scope(scope)?;
     let raw_path = uri
         .strip_prefix("file://")
         .ok_or_else(|| format!("Unsupported resource URI: {uri}"))?;
-    let path = validate_input_file(Path::new(raw_path)).map_err(|e| e.to_string())?;
-    ensure_path_in_scope(&path, scope)?;
+    let scoped_path = ensure_path_in_scope(Path::new(raw_path), scope)?;
+    let path = validate_input_file(&scoped_path).map_err(|e| e.to_string())?;
     let kind = detect_doc_kind(&path).map_err(|e| e.to_string())?;
 
     let text = match kind {
@@ -597,7 +737,12 @@ fn read_resource(uri: &str, scope: &[PathBuf]) -> Result<Value, String> {
     ]))
 }
 
-fn call_tool(name: &str, args: &Value, scope: &[PathBuf]) -> Result<Value, String> {
+fn call_tool(
+    name: &str,
+    args: &Value,
+    scope: &[PathBuf],
+    export_dir: Option<&Path>,
+) -> Result<Value, String> {
     match name {
         "open_document" | "folio_open_summary" => tool_open_document(args, scope),
         "read_document" | "folio_read_section" | "folio_query_sheet" => {
@@ -607,7 +752,7 @@ fn call_tool(name: &str, args: &Value, scope: &[PathBuf]) -> Result<Value, Strin
         "inspect_pdf" => tool_inspect_pdf(args, scope),
         "list_zip" => tool_list_zip(args, scope),
         "export_document" | "folio_export_styled_html" => tool_export_document(args, scope),
-        "export_zip" => tool_export_zip(args, scope),
+        "export_zip" => tool_export_zip(args, scope, export_dir),
         "list_annotations" => tool_list_annotations(args, scope),
         "list_group_files" => tool_list_group_files(args, scope),
         other => Err(format!("Unknown tool: {other}")),
@@ -615,12 +760,13 @@ fn call_tool(name: &str, args: &Value, scope: &[PathBuf]) -> Result<Value, Strin
 }
 
 fn req_path(args: &Value, scope: &[PathBuf]) -> Result<(PathBuf, DocKind, u64), String> {
+    require_non_empty_scope(scope)?;
     let raw = args
         .get("path")
         .and_then(|v| v.as_str())
         .ok_or("Missing required string parameter: path")?;
-    let canonical = validate_input_file(Path::new(raw)).map_err(|e| e.to_string())?;
-    ensure_path_in_scope(&canonical, scope)?;
+    let scoped = ensure_path_in_scope(Path::new(raw), scope)?;
+    let canonical = validate_input_file(&scoped).map_err(|e| e.to_string())?;
     let size = std::fs::metadata(&canonical).map_err(|e| e.to_string())?.len();
     let kind = detect_doc_kind(&canonical).map_err(|e| e.to_string())?;
     Ok((canonical, kind, size))
@@ -1033,28 +1179,37 @@ fn tool_export_document(args: &Value, scope: &[PathBuf]) -> Result<Value, String
     Ok(json!({ "format": "html", "themeId": theme_id, "html": html }))
 }
 
-fn tool_export_zip(args: &Value, scope: &[PathBuf]) -> Result<Value, String> {
+fn tool_export_zip(
+    args: &Value,
+    scope: &[PathBuf],
+    export_dir: Option<&Path>,
+) -> Result<Value, String> {
+    require_non_empty_scope(scope)?;
     let raw_paths = args
         .get("paths")
         .and_then(|v| v.as_array())
         .ok_or("Missing required array parameter: paths")?;
+    if raw_paths.is_empty() {
+        return Err("paths must contain at least one approved file.".to_string());
+    }
     let output_path = args
         .get("output_path")
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty())
         .ok_or("Missing required string parameter: output_path")?;
 
-    let mut verified_paths = Vec::new();
+    let mut verified_paths = Vec::with_capacity(raw_paths.len());
     for item in raw_paths {
         let raw = item
             .as_str()
             .ok_or("All entries in paths must be strings")?;
-        let canonical = validate_input_file(Path::new(raw)).map_err(|e| e.to_string())?;
-        ensure_path_in_scope(&canonical, scope)?;
+        let scoped = ensure_path_in_scope(Path::new(raw), scope)?;
+        let canonical = validate_input_file(&scoped).map_err(|e| e.to_string())?;
         verified_paths.push(canonical);
     }
 
-    let result = export_files_to_zip_archive(&verified_paths, Path::new(output_path))
+    let validated_dest = validate_export_zip_destination(output_path, export_dir, &verified_paths)?;
+    let result = export_files_to_zip_archive_no_clobber(&verified_paths, &validated_dest, true)
         .map_err(|e| e.to_string())?;
     serde_json::to_value(result).map_err(|e| e.to_string())
 }
@@ -1085,6 +1240,7 @@ fn tool_list_annotations(args: &Value, scope: &[PathBuf]) -> Result<Value, Strin
 }
 
 fn tool_list_group_files(args: &Value, scope: &[PathBuf]) -> Result<Value, String> {
+    require_non_empty_scope(scope)?;
     let raw_paths = args
         .get("paths")
         .and_then(|v| v.as_array())
@@ -1094,14 +1250,17 @@ fn tool_list_group_files(args: &Value, scope: &[PathBuf]) -> Result<Value, Strin
     for item in raw_paths {
         let Some(raw) = item.as_str() else { continue };
         let path_obj = Path::new(raw);
-        let Ok(canonical) = validate_input_file(path_obj) else {
+        let scoped = match ensure_path_in_scope(path_obj, scope) {
+            Ok(p) => p,
+            Err(err) => {
+                files.push(json!({ "path": raw, "ready": false, "error": err }));
+                continue;
+            }
+        };
+        let Ok(canonical) = validate_input_file(&scoped) else {
             files.push(json!({ "path": raw, "ready": false, "error": "File not accessible" }));
             continue;
         };
-        if let Err(err) = ensure_path_in_scope(&canonical, scope) {
-            files.push(json!({ "path": raw, "ready": false, "error": err }));
-            continue;
-        }
         let size = std::fs::metadata(&canonical).map(|m| m.len()).unwrap_or(0);
         let kind = detect_doc_kind(&canonical).ok();
         let file_name = canonical
@@ -1210,37 +1369,42 @@ mod tests {
         let csv = fixture("sample.csv");
         let docx = fixture("sample.docx");
         let pdf = fixture("sample.pdf");
+        let fixture_scope = parse_scope_env(Some(&format!("{md}:{csv}:{docx}:{pdf}")));
 
-        let sum = tool_open_document(&json!({ "path": md }), &[]).unwrap();
+        let sum = tool_open_document(&json!({ "path": md }), &fixture_scope).unwrap();
         assert_eq!(sum["kind"], "markdown");
 
-        let q = tool_read_document(&json!({ "path": csv, "offset": 2000, "limit": 5 }), &[]).unwrap();
+        let q = tool_read_document(&json!({ "path": csv, "offset": 2000, "limit": 5 }), &fixture_scope).unwrap();
         assert_eq!(q["rows"].as_array().unwrap().len(), 5);
 
-        let s = tool_search_documents(&json!({ "path": docx, "query": "Latency" }), &[]).unwrap();
+        let s = tool_search_documents(&json!({ "path": docx, "query": "Latency" }), &fixture_scope).unwrap();
         assert!(s["count"].as_u64().unwrap() >= 1);
 
-        let inspected = tool_inspect_pdf(&json!({ "path": pdf }), &[]).unwrap();
+        let inspected = tool_inspect_pdf(&json!({ "path": pdf }), &fixture_scope).unwrap();
         assert_eq!(inspected["classification"], "TextBased");
 
         let exported =
-            tool_export_document(&json!({ "path": md, "format": "html", "theme_id": "swiss-grid" }), &[])
+            tool_export_document(&json!({ "path": md, "format": "html", "theme_id": "swiss-grid" }), &fixture_scope)
                 .unwrap();
         assert!(exported["html"].as_str().unwrap().contains("#e11d48"));
 
         let dir = temp_dir("bundle");
-        let zip_out = dir.join("out.zip");
+        let export_dir = dir.join("exports");
+        std::fs::create_dir_all(&export_dir).unwrap();
+        let zip_out = export_dir.join("out.zip");
         let zipped = tool_export_zip(
             &json!({ "paths": [md, csv], "output_path": zip_out }),
-            &[],
+            &fixture_scope,
+            Some(&export_dir),
         )
         .unwrap();
         assert_eq!(zipped["fileCount"], 2);
 
-        let listed = tool_list_zip(&json!({ "path": zip_out }), &[]).unwrap();
+        let zip_scope = parse_scope_env(Some(&zip_out.to_string_lossy()));
+        let listed = tool_list_zip(&json!({ "path": zip_out }), &zip_scope).unwrap();
         assert_eq!(listed["totalEntries"], 2);
 
-        let grp = tool_list_group_files(&json!({ "paths": [md, pdf] }), &[]).unwrap();
+        let grp = tool_list_group_files(&json!({ "paths": [md, pdf] }), &fixture_scope).unwrap();
         assert_eq!(grp["count"], 2);
 
         // Sidecar annotations check.
@@ -1248,12 +1412,12 @@ mod tests {
         std::fs::write(&ann_file, "# Note\n").unwrap();
         let sidecar = dir.join("note.md.folio-annotations.json");
         std::fs::write(&sidecar, r#"{"annotations":[{"id":"a1","type":"highlight","text":"hi"}]}"#).unwrap();
-        let anns = tool_list_annotations(&json!({ "path": ann_file }), &[]).unwrap();
+        let allowed = std::fs::canonicalize(&ann_file).unwrap();
+        let scope = vec![allowed.clone()];
+        let anns = tool_list_annotations(&json!({ "path": ann_file }), &scope).unwrap();
         assert_eq!(anns["annotations"].as_array().unwrap().len(), 1);
 
         // Scope allowlist enforcement & resources/list + resources/read.
-        let allowed = std::fs::canonicalize(&ann_file).unwrap();
-        let scope = vec![allowed.clone()];
         let res_list: Value = serde_json::from_str(
             &handle_jsonrpc_line_with_scope(r#"{"jsonrpc":"2.0","id":10,"method":"resources/list"}"#, &scope)
                 .unwrap(),
@@ -1266,6 +1430,161 @@ mod tests {
 
         let denied = tool_open_document(&json!({ "path": md }), &scope).unwrap_err();
         assert!(denied.contains("outside FOLIO_MCP_SCOPE_PATHS"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_scope_denies_all_reads_searches_listings_and_exports() {
+        let md = fixture("sample.md");
+        let dir = temp_dir("empty-scope");
+        let export_dir = dir.join("exports");
+        std::fs::create_dir_all(&export_dir).unwrap();
+        let zip_out = export_dir.join("out.zip");
+
+        let empty: Vec<PathBuf> = Vec::new();
+        assert!(tool_open_document(&json!({ "path": md }), &empty)
+            .unwrap_err()
+            .contains("No files are approved"));
+        assert!(tool_read_document(&json!({ "path": md }), &empty)
+            .unwrap_err()
+            .contains("No files are approved"));
+        assert!(tool_search_documents(&json!({ "path": md, "query": "a" }), &empty)
+            .unwrap_err()
+            .contains("No files are approved"));
+        assert!(tool_export_document(&json!({ "path": md, "format": "html" }), &empty)
+            .unwrap_err()
+            .contains("No files are approved"));
+        assert!(tool_export_zip(
+            &json!({ "paths": [md], "output_path": zip_out }),
+            &empty,
+            Some(&export_dir),
+        )
+        .unwrap_err()
+        .contains("No files are approved"));
+        assert!(tool_list_annotations(&json!({ "path": md }), &empty)
+            .unwrap_err()
+            .contains("No files are approved"));
+        assert!(tool_list_group_files(&json!({ "paths": [md] }), &empty)
+            .unwrap_err()
+            .contains("No files are approved"));
+        assert!(read_resource(&format!("file://{md}"), &empty)
+            .unwrap_err()
+            .contains("No files are approved"));
+        assert_eq!(list_resources(&empty).as_array().unwrap().len(), 0);
+
+        // Invalid scope entries must be dropped, leaving scope empty.
+        let invalid = parse_scope_env(Some("/nonexistent/folio/file.md:  "));
+        assert!(invalid.is_empty());
+        assert!(tool_open_document(&json!({ "path": md }), &invalid)
+            .unwrap_err()
+            .contains("No files are approved"));
+
+        // Sibling file next to approved file is denied.
+        let allowed_file = dir.join("allowed.md");
+        let sibling_file = dir.join("secret.md");
+        std::fs::write(&allowed_file, "ok").unwrap();
+        std::fs::write(&sibling_file, "secret").unwrap();
+        let scope = parse_scope_env(Some(&allowed_file.to_string_lossy()));
+        assert!(tool_open_document(&json!({ "path": sibling_file }), &scope)
+            .unwrap_err()
+            .contains("outside FOLIO_MCP_SCOPE_PATHS"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_zip_requires_approved_export_dir_and_blocks_escapes_and_clobber() {
+        let dir = temp_dir("export-guard");
+        let input = dir.join("allowed.md");
+        std::fs::write(&input, "# Hello\n").unwrap();
+        let export_dir = dir.join("exports");
+        let outside_dir = dir.join("outside");
+        std::fs::create_dir_all(&export_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let scope = parse_scope_env(Some(&input.to_string_lossy()));
+
+        // Missing export dir denied (even though input's parent exists).
+        let err = tool_export_zip(
+            &json!({ "paths": [input], "output_path": dir.join("in-parent.zip") }),
+            &scope,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("FOLIO_MCP_EXPORT_DIR"));
+
+        // Out-of-scope output directory denied.
+        let err = tool_export_zip(
+            &json!({ "paths": [input], "output_path": outside_dir.join("escape.zip") }),
+            &scope,
+            Some(&export_dir),
+        )
+        .unwrap_err();
+        assert!(err.contains("outside FOLIO_MCP_EXPORT_DIR"));
+
+        // Relative path and '..' traversal denied.
+        assert!(tool_export_zip(
+            &json!({ "paths": [input], "output_path": "relative.zip" }),
+            &scope,
+            Some(&export_dir),
+        )
+        .unwrap_err()
+        .contains("absolute"));
+        let traversal = format!("{}/../outside/escape.zip", export_dir.display());
+        assert!(tool_export_zip(
+            &json!({ "paths": [input], "output_path": traversal }),
+            &scope,
+            Some(&export_dir),
+        )
+        .unwrap_err()
+        .contains("traversal"));
+
+        // Non-.zip extension denied.
+        assert!(tool_export_zip(
+            &json!({ "paths": [input], "output_path": export_dir.join("bad.txt") }),
+            &scope,
+            Some(&export_dir),
+        )
+        .unwrap_err()
+        .contains(".zip"));
+
+        // Existing file is never overwritten.
+        let existing = export_dir.join("exists.zip");
+        std::fs::write(&existing, b"original").unwrap();
+        assert!(tool_export_zip(
+            &json!({ "paths": [input], "output_path": existing }),
+            &scope,
+            Some(&export_dir),
+        )
+        .unwrap_err()
+        .contains("will not be overwritten"));
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+
+        // Symlink inside export_dir pointing outside is rejected.
+        #[cfg(unix)]
+        {
+            let linked_dir = export_dir.join("linked_out");
+            std::os::unix::fs::symlink(&outside_dir, &linked_dir).unwrap();
+            assert!(tool_export_zip(
+                &json!({ "paths": [input], "output_path": linked_dir.join("sneak.zip") }),
+                &scope,
+                Some(&export_dir),
+            )
+            .unwrap_err()
+            .contains("outside FOLIO_MCP_EXPORT_DIR"));
+            assert!(!outside_dir.join("sneak.zip").exists());
+        }
+
+        // Valid export succeeds.
+        let good = export_dir.join("good.zip");
+        let ok = tool_export_zip(
+            &json!({ "paths": [input], "output_path": good }),
+            &scope,
+            Some(&export_dir),
+        )
+        .unwrap();
+        assert_eq!(ok["fileCount"], 1);
+        assert!(good.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
