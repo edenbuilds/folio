@@ -9,6 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { CitationHighlightOverlay } from "../components/ExtendPrimitives";
+import { PinCluster } from "../components/FolioMotionKit";
 import {
   addAnnotation as appendAnnotation,
   burnPdfAnnotations,
@@ -1372,6 +1373,25 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           >
             <canvas ref={canvasRef} />
             <div ref={textLayerRef} className="pdf-text-layer" />
+            {annotations.some((ann) => ann.page === pageNum) && (
+              <div className="pdf-page-pin-cluster">
+                <PinCluster
+                  label="Notes"
+                  align="right"
+                  compact
+                  items={annotations
+                    .filter((ann) => ann.page === pageNum)
+                    .map((ann) => ({
+                      id: ann.id,
+                      label: ann.comment || ann.text || ann.type,
+                      shortLabel: ann.type.slice(0, 1).toUpperCase(),
+                      meta: ann.type,
+                      color: ann.color,
+                    }))}
+                  onSelect={() => setAnnotateOpen(true)}
+                />
+              </div>
+            )}
             <svg
               className="pdf-annotations-layer"
               viewBox="0 0 1000 1000"

@@ -6,6 +6,7 @@ import {
 import { formatError } from "../lib/format";
 import { chatWithEndpoint } from "../lib/ipc";
 import { ChatModelSettings, localModel } from "./ChatModelSettings";
+import { SourceStack, type SourceStackItem } from "./FolioMotionKit";
 import { CloseIcon } from "./Icons";
 
 interface ChatTab {
@@ -56,19 +57,41 @@ function Response({ turn, onCitation }: { turn: Turn; onCitation: Props["onCitat
           {error && <p className="chat-error" role="alert">{error}</p>}
           {answer && <p className="chat-answer">{answer}</p>}
           {!hits.length ? <p>No matches. Try another keyword or a wider scope.</p> : (
-            <div className="drawer-label">{answer ? (cited.length ? "Cited sources" : "Retrieved sources") : "Matching excerpts"}</div>
-          )}
-          {numbers.map(n => {
-            const { citation, snippet } = hits[n - 1];
-            return (
-              <div className="chat-match" key={n}>
-                {!answer && <p>{snippet}</p>}
-                <button className="chat-source" type="button" onClick={() => onCitation({ ...citation, snippet })} title={snippet}>
-                  {answer && `[${n}] `}{citationLabel(citation)}
-                </button>
+            <>
+              <div className="drawer-label">{answer ? (cited.length ? "Cited sources" : "Retrieved sources") : "Matching excerpts"}</div>
+              <div className="chat-source-stack-wrap">
+                <SourceStack
+                  defaultOpen
+                  label={answer ? (cited.length ? "Cited sources" : "Retrieved sources") : "Ranked sources"}
+                  items={numbers.map((n): SourceStackItem => {
+                    const { citation, snippet } = hits[n - 1];
+                    return {
+                      id: `${citation.docId}-${n}`,
+                      rank: n,
+                      title: citationLabel(citation),
+                      badge: citation.page ? `p.${citation.page}` : citation.headingId ? "Section" : "Excerpt",
+                      snippet,
+                    };
+                  })}
+                  onSelect={(item) => {
+                    const hit = hits[item.rank - 1];
+                    if (hit) onCitation({ ...hit.citation, snippet: hit.snippet });
+                  }}
+                />
               </div>
-            );
-          })}
+              {numbers.map(n => {
+                const { citation, snippet } = hits[n - 1];
+                return (
+                  <div className="chat-match" key={n}>
+                    {!answer && <p>{snippet}</p>}
+                    <button className="chat-source" type="button" onClick={() => onCitation({ ...citation, snippet })} title={snippet}>
+                      {answer && `[${n}] `}{citationLabel(citation)}
+                    </button>
+                  </div>
+                );
+              })}
+            </>
+          )}
         </>
       )}
     </article>

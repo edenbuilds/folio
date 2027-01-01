@@ -9,6 +9,7 @@ import {
   type McpClientStatus,
   type McpMergePreview,
 } from "../lib/ipc";
+import { Stepper, type StepItem } from "./FolioMotionKit";
 import {
   CheckIcon,
   CloseIcon,
@@ -229,6 +230,7 @@ export function ConnectAiModal({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [cliResult, setCliResult] = useState<string | null>(null);
+  const [activeStep, setActiveStep] = useState(1);
 
   const scopePaths = useMemo<string[]>(() => {
     if (scopeMode === "file" && activeFilePath) return [activeFilePath];
@@ -395,6 +397,20 @@ export function ConnectAiModal({
   };
 
   const connectedCount = clients.filter((c) => c.status === "connected").length;
+  const connectSteps: StepItem[] = [
+    { id: "scope", label: "1. Choose Scope", description: "All, file, or group" },
+    { id: "connect", label: "2. Connect Client", description: `${clients.length || 9} local MCP hosts` },
+    { id: "verify", label: "3. Verify & Skills", description: "CLI & SKILL.md pack" },
+  ];
+
+  const handleStepChange = (idx: number) => {
+    setActiveStep(idx);
+    if (idx === 2) {
+      setTab("cli");
+    } else {
+      setTab("clients");
+    }
+  };
 
   return (
     <div
@@ -441,13 +457,24 @@ export function ConnectAiModal({
           </div>
         </div>
 
+        <Stepper
+          ariaLabel="Connect to AI workflow steps"
+          activeIndex={activeStep}
+          onStepChange={handleStepChange}
+          compact
+          steps={connectSteps}
+        />
+
         <div className="mcp-tab-bar" role="tablist" aria-label="Connect to AI sections">
           <button
             type="button"
             role="tab"
             aria-selected={tab === "clients"}
             className={`mcp-tab-btn ${tab === "clients" ? "is-active" : ""}`}
-            onClick={() => setTab("clients")}
+            onClick={() => {
+              setTab("clients");
+              setActiveStep((s) => (s === 2 ? 1 : s));
+            }}
           >
             Clients ({clients.length})
           </button>
@@ -465,7 +492,10 @@ export function ConnectAiModal({
             role="tab"
             aria-selected={tab === "cli"}
             className={`mcp-tab-btn ${tab === "cli" ? "is-active" : ""}`}
-            onClick={() => setTab("cli")}
+            onClick={() => {
+              setTab("cli");
+              setActiveStep(2);
+            }}
           >
             CLI &amp; Skills
           </button>
@@ -481,7 +511,7 @@ export function ConnectAiModal({
 
           {tab === "clients" && (
             <>
-              <div className="mcp-scope-bar">
+              <div className={`mcp-scope-bar ${activeStep === 0 ? "is-step-highlight" : ""}`}>
                 <div className="mcp-scope-group" role="radiogroup" aria-label="MCP file scope">
                   <span className="mcp-scope-label">Scope</span>
                   <button

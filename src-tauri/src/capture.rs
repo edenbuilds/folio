@@ -30,6 +30,18 @@ pub fn is_capture_round3() -> bool {
 }
 
 #[tauri::command]
+pub fn is_capture_round4() -> bool {
+    let enabled = matches!(
+        std::env::var("FOLIO_CAPTURE_ROUND4").as_deref(),
+        Ok("1") | Ok("true")
+    );
+    if enabled {
+        eprintln!("[capture-rs] is_capture_round4 -> true");
+    }
+    enabled
+}
+
+#[tauri::command]
 pub fn capture_log(message: String) {
     eprintln!("[capture-ui] {message}");
 }

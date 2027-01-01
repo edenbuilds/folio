@@ -1,0 +1,1174 @@
+/* ============================================================================
+   FolioMotionKit Styles
+   Flat macOS HIG brand: Cobalt #3760F9, Ink #17161B, Lime #D2FC59, Lavender #DAD9FB.
+   Strict rules: explicit transitioned properties only, zero gradients/glows/sparkles in UI chrome,
+   specific properties only with spring easing cubic-bezier(0.22, 1, 0.36, 1).
+   Full prefers-reduced-motion support on every animation and transition.
+   ============================================================================ */
+
+:root {
+  --fm-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --fm-diff-add-bg: rgba(210, 252, 89, 0.34);
+  --fm-diff-add-fg: #17161b;
+  --fm-diff-del-bg: rgba(220, 38, 38, 0.13);
+  --fm-diff-del-fg: #991b1b;
+}
+
+:root[data-theme-mode="dark"] {
+  --fm-diff-add-bg: rgba(210, 252, 89, 0.18);
+  --fm-diff-add-fg: #e7fca0;
+  --fm-diff-del-bg: rgba(239, 68, 68, 0.22);
+  --fm-diff-del-fg: #fca5a5;
+}
+
+/* ----------------------------------------------------------------------------
+   1. Folder (compact sidebar group icon)
+   ---------------------------------------------------------------------------- */
+
+.fm-folder {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+  perspective: 120px;
+}
+
+.fm-folder-back {
+  position: absolute;
+  inset: 2px 0 0 0;
+  border-radius: 3px;
+  background-color: var(--fm-folder-color, #3760f9);
+}
+
+.fm-folder-card {
+  position: absolute;
+  left: 15%;
+  right: 15%;
+  top: 4px;
+  bottom: 3px;
+  border-radius: 2px;
+  border: 1px solid rgba(23, 22, 27, 0.08);
+  transform-origin: center bottom;
+  transition: transform 240ms var(--fm-spring);
+}
+
+.fm-folder-card-a {
+  background-color: #d2fc59;
+  transform: translateY(0) rotate(-3deg);
+}
+
+.fm-folder-card-b {
+  background-color: #dad9fb;
+  transform: translateY(0) rotate(2deg);
+}
+
+.fm-folder-card-c {
+  background-color: #ffffff;
+  transform: translateY(0) rotate(0deg);
+}
+
+.fm-folder-front {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 66%;
+  border-radius: 2px 4px 3px 3px;
+  background-color: var(--fm-folder-color, #3760f9);
+  border-top: 1px solid rgba(255, 255, 255, 0.28);
+  transform-origin: center bottom;
+  transition: transform 240ms var(--fm-spring), background-color 180ms var(--fm-spring);
+}
+
+.fm-folder.is-open .fm-folder-front,
+.sidebar-group-toggle:hover .fm-folder .fm-folder-front {
+  transform: rotateX(-24deg);
+}
+
+.fm-folder.is-open .fm-folder-card-a,
+.sidebar-group-toggle:hover .fm-folder .fm-folder-card-a {
+  transform: translate(-3px, -5px) rotate(-14deg);
+}
+
+.fm-folder.is-open .fm-folder-card-b,
+.sidebar-group-toggle:hover .fm-folder .fm-folder-card-b {
+  transform: translate(3px, -5px) rotate(12deg);
+}
+
+.fm-folder.is-open .fm-folder-card-c,
+.sidebar-group-toggle:hover .fm-folder .fm-folder-card-c {
+  transform: translateY(-6px) rotate(0deg);
+}
+
+/* ----------------------------------------------------------------------------
+   2. FolderFloat (interactive Welcome Screen hero folder)
+   ---------------------------------------------------------------------------- */
+
+@keyframes fm-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.fm-folder-float-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.fm-folder-float {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 18px 18px 8px;
+  cursor: pointer;
+  border-radius: 18px;
+  perspective: 720px;
+  animation: fm-float 4.6s ease-in-out infinite;
+  transition: transform 280ms var(--fm-spring);
+}
+
+.fm-folder-float.is-reduced {
+  animation: none;
+}
+
+.fm-folder-float:focus-visible {
+  outline: 2px solid #3760f9;
+  outline-offset: 2px;
+}
+
+.fm-ff-shell {
+  position: relative;
+  display: block;
+  width: 118px;
+  height: 92px;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--fm-rx, 0deg)) rotateY(var(--fm-ry, 0deg));
+  transition: transform 260ms var(--fm-spring);
+}
+
+.fm-ff-back {
+  position: absolute;
+  inset: 14px 0 0 0;
+  border-radius: 14px;
+  background-color: #2f55e8;
+  border: 1.5px solid #2646c4;
+}
+
+.fm-ff-cards {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.fm-ff-card {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  width: 52px;
+  height: 62px;
+  margin-left: -26px;
+  border-radius: 10px;
+  border: 2px solid #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-family: var(--font-body);
+  transform-origin: center bottom;
+  transition: transform 320ms var(--fm-spring);
+}
+
+.fm-ff-card.tone-lime {
+  background-color: #d2fc59;
+  color: #17161b;
+}
+
+.fm-ff-card.tone-lavender {
+  background-color: #dad9fb;
+  color: #17161b;
+}
+
+.fm-ff-card.tone-ink {
+  background-color: #17161b;
+  color: #ffffff;
+}
+
+.fm-ff-card.tone-surface {
+  background-color: #f1f2f6;
+  color: #17161b;
+}
+
+.fm-ff-card-label {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.fm-ff-card-sub {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.72;
+}
+
+.fm-ff-card.slot-0 {
+  z-index: 1;
+  transform: translate(-18px, -10px) rotate(-14deg);
+}
+
+.fm-ff-card.slot-1 {
+  z-index: 2;
+  transform: translate(0px, -14px) rotate(-2deg);
+}
+
+.fm-ff-card.slot-2 {
+  z-index: 3;
+  transform: translate(19px, -10px) rotate(13deg);
+}
+
+.fm-folder-float.is-open .fm-ff-card.slot-0 {
+  transform: translate(-38px, -26px) rotate(-22deg);
+}
+
+.fm-folder-float.is-open .fm-ff-card.slot-1 {
+  transform: translate(0px, -34px) rotate(0deg);
+}
+
+.fm-folder-float.is-open .fm-ff-card.slot-2 {
+  transform: translate(38px, -25px) rotate(22deg);
+}
+
+.fm-ff-flap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 64px;
+  z-index: 4;
+  transform-origin: center bottom;
+  transition: transform 280ms var(--fm-spring);
+}
+
+.fm-ff-tab {
+  position: absolute;
+  left: 0;
+  top: -10px;
+  width: 48px;
+  height: 16px;
+  border-radius: 10px 12px 0 0;
+  background-color: #3760f9;
+  border-top: 1.5px solid #dad9fb;
+  border-left: 1.5px solid #dad9fb;
+}
+
+.fm-ff-body {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px 14px 14px 14px;
+  background-color: #3760f9;
+  border: 1.5px solid #5c80ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fm-ff-mascot {
+  width: 40px;
+  height: 28px;
+  border-radius: 999px;
+  background-color: #d2fc59;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transform: translateY(2px);
+  transition: transform 280ms var(--fm-spring);
+}
+
+.fm-ff-eye {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: #3760f9;
+}
+
+.fm-folder-float.is-open .fm-ff-flap {
+  transform: rotateX(-20deg) translateY(2px);
+}
+
+.fm-folder-float.is-open .fm-ff-mascot {
+  transform: translateY(0px) scale(1.04);
+}
+
+.fm-ff-caption {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+  letter-spacing: 0.01em;
+}
+
+/* ----------------------------------------------------------------------------
+   3. Stepper (horizontal multi-step progress indicator)
+   ---------------------------------------------------------------------------- */
+
+.fm-stepper {
+  position: relative;
+  padding: 10px 18px;
+  background-color: var(--card-bg);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fm-stepper.is-compact {
+  padding: 8px 16px;
+}
+
+.fm-stepper-track {
+  position: absolute;
+  left: 48px;
+  right: 48px;
+  top: 22px;
+  height: 2px;
+  background-color: var(--hairline);
+  border-radius: 999px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fm-stepper.is-compact .fm-stepper-track {
+  top: 20px;
+}
+
+.fm-stepper-progress {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: #3760f9;
+  transform-origin: left center;
+  transition: transform 280ms var(--fm-spring);
+}
+
+.fm-stepper-list {
+  position: relative;
+  z-index: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fm-step-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.fm-step-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: color 180ms var(--fm-spring);
+}
+
+.fm-step-btn.is-static {
+  cursor: default;
+}
+
+.fm-step-btn:focus-visible {
+  outline: 2px solid #3760f9;
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.fm-step-circle {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background-color: var(--elevated);
+  border: 1.5px solid var(--hairline);
+  color: var(--fg-muted);
+  transition:
+    background-color 220ms var(--fm-spring),
+    border-color 220ms var(--fm-spring),
+    color 220ms var(--fm-spring),
+    transform 220ms var(--fm-spring);
+}
+
+.fm-step-item.is-active .fm-step-circle {
+  background-color: #3760f9;
+  border-color: #3760f9;
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.fm-step-item.is-complete .fm-step-circle {
+  background-color: #d2fc59;
+  border-color: #17161b;
+  color: #17161b;
+}
+
+.fm-step-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background-color: var(--card-bg);
+  padding-right: 6px;
+}
+
+.fm-step-label {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fm-step-item.is-active .fm-step-label {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.fm-step-item.is-complete .fm-step-label {
+  color: var(--fg);
+}
+
+.fm-step-desc {
+  font-size: 10.5px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ----------------------------------------------------------------------------
+   4. PinCluster (overlapping pinned badges fanning open on hover/focus)
+   ---------------------------------------------------------------------------- */
+
+.fm-pin-cluster {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  z-index: 20;
+}
+
+.fm-pin-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background-color: var(--elevated);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 180ms var(--fm-spring), background-color 180ms var(--fm-spring);
+}
+
+.fm-pin-trigger:hover,
+.fm-pin-cluster.is-open .fm-pin-trigger {
+  border-color: #3760f9;
+  background-color: var(--accent-soft);
+}
+
+.fm-pin-cluster.is-compact .fm-pin-trigger {
+  padding: 2px 7px 2px 3px;
+  font-size: 10.5px;
+}
+
+.fm-pin-dots {
+  display: inline-flex;
+  align-items: center;
+}
+
+.fm-pin-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid var(--elevated);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 800;
+  margin-left: -6px;
+  transition: transform 240ms var(--fm-spring), margin-left 240ms var(--fm-spring);
+}
+
+.fm-pin-dot:first-child {
+  margin-left: 0;
+}
+
+.fm-pin-dot.is-more {
+  background-color: #17161b;
+  color: #d2fc59;
+  font-size: 8px;
+}
+
+.fm-pin-cluster.is-open .fm-pin-dot:not(:first-child) {
+  margin-left: 2px;
+}
+
+.fm-pin-cluster.is-open .fm-pin-dot {
+  transform: translateY(-1px) scale(1.04);
+}
+
+.fm-pin-count {
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+
+.fm-pin-count strong {
+  color: var(--fg);
+}
+
+.fm-pin-tray {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 188px;
+  max-width: 260px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background-color: var(--elevated);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top left;
+  transition: opacity 180ms var(--fm-spring), transform 220ms var(--fm-spring);
+  z-index: 40;
+}
+
+.fm-pin-cluster.align-right .fm-pin-tray {
+  left: auto;
+  right: 0;
+  transform-origin: top right;
+}
+
+.fm-pin-cluster.is-open .fm-pin-tray {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.fm-pin-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg);
+  cursor: pointer;
+  transition: background-color 140ms var(--fm-spring), transform 180ms var(--fm-spring);
+}
+
+.fm-pin-item:hover {
+  background-color: var(--control-bg-hover);
+}
+
+.fm-pin-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.fm-pin-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fm-pin-item-meta {
+  font-size: 10px;
+  color: var(--fg-subtle);
+  flex-shrink: 0;
+}
+
+/* ----------------------------------------------------------------------------
+   5. SourceStack (stacked ranked source cards that fan open on hover/click)
+   ---------------------------------------------------------------------------- */
+
+.fm-source-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fm-source-stack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fm-source-stack-toggle {
+  appearance: none;
+  border: 1px solid var(--hairline);
+  background-color: var(--card-bg);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 4px 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 160ms var(--fm-spring), background-color 160ms var(--fm-spring);
+}
+
+.fm-source-stack-toggle:hover {
+  border-color: #3760f9;
+}
+
+.fm-source-stack-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: #17161b;
+  color: #d2fc59;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fm-source-stack-hint {
+  font-size: 10.5px;
+  color: var(--fg-subtle);
+  font-weight: 500;
+}
+
+.fm-source-deck {
+  position: relative;
+  height: 44px;
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+
+.fm-source-deck-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background-color: var(--elevated);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateY(calc(var(--fm-deck-i, 0) * 5px)) scale(calc(1 - var(--fm-deck-i, 0) * 0.035));
+  transform-origin: center top;
+  z-index: calc(10 - var(--fm-deck-i, 0));
+  transition: transform 240ms var(--fm-spring), border-color 160ms var(--fm-spring);
+}
+
+.fm-source-deck:hover .fm-source-deck-card {
+  transform: translateY(calc(var(--fm-deck-i, 0) * 8px)) scale(calc(1 - var(--fm-deck-i, 0) * 0.02));
+  border-color: #3760f9;
+}
+
+.fm-source-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: max-height 260ms var(--fm-spring), opacity 200ms var(--fm-spring);
+}
+
+.fm-source-stack.is-open .fm-source-expanded {
+  max-height: 420px;
+  opacity: 1;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.fm-source-card {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--hairline);
+  background-color: var(--elevated);
+  color: var(--fg);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition:
+    border-color 160ms var(--fm-spring),
+    background-color 160ms var(--fm-spring),
+    transform 200ms var(--fm-spring);
+}
+
+.fm-source-card:hover {
+  border-color: #3760f9;
+  background-color: var(--accent-soft);
+  transform: translateY(-1px);
+}
+
+.fm-source-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fm-source-rank {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background-color: #dad9fb;
+  color: #17161b;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fm-source-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fm-source-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background-color: var(--control-bg);
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.fm-source-snippet {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--fg-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ----------------------------------------------------------------------------
+   6. RewriteDiff (inline / side-by-side diff viewer)
+   ---------------------------------------------------------------------------- */
+
+.fm-diff {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background-color: var(--elevated);
+  overflow: hidden;
+  margin: 12px 16px;
+  max-height: 360px;
+}
+
+.fm-diff-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background-color: var(--card-bg);
+  border-bottom: 1px solid var(--hairline);
+  flex-wrap: wrap;
+}
+
+.fm-diff-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fm-diff-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.fm-diff-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+}
+
+.fm-diff-stat.is-add {
+  background-color: #d2fc59;
+  color: #17161b;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.fm-diff-stat.is-del {
+  background-color: var(--fm-diff-del-bg);
+  color: var(--fm-diff-del-fg);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.fm-diff-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fm-diff-mode {
+  display: inline-flex;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  overflow: hidden;
+  background-color: var(--elevated);
+}
+
+.fm-diff-mode-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color 140ms var(--fm-spring), color 140ms var(--fm-spring);
+}
+
+.fm-diff-mode-btn.is-active {
+  background-color: #17161b;
+  color: #ffffff;
+}
+
+.fm-diff-btn-revert {
+  color: var(--fm-diff-del-fg);
+}
+
+.fm-diff-empty {
+  padding: 18px 14px;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  text-align: center;
+}
+
+.fm-diff-body {
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.fm-diff-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.fm-diff-col {
+  min-width: 0;
+}
+
+.fm-diff-col:first-child {
+  border-right: 1px solid var(--hairline);
+}
+
+.fm-diff-col-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 10px;
+  font-family: var(--font-body);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-subtle);
+  background-color: var(--card-bg);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fm-diff-row {
+  display: flex;
+  align-items: flex-start;
+  padding: 1px 10px;
+  min-width: max-content;
+}
+
+.fm-diff-row.is-added {
+  background-color: var(--fm-diff-add-bg);
+  color: var(--fm-diff-add-fg);
+}
+
+.fm-diff-row.is-removed {
+  background-color: var(--fm-diff-del-bg);
+  color: var(--fm-diff-del-fg);
+}
+
+.fm-diff-ln {
+  width: 30px;
+  flex-shrink: 0;
+  text-align: right;
+  padding-right: 8px;
+  color: var(--fg-subtle);
+  user-select: none;
+  opacity: 0.72;
+}
+
+.fm-diff-gutter {
+  width: 14px;
+  flex-shrink: 0;
+  font-weight: 700;
+  user-select: none;
+}
+
+.fm-diff-code {
+  white-space: pre;
+  font-family: inherit;
+  font-size: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+/* ----------------------------------------------------------------------------
+   7. AnimatedList (staggered spring list with top/bottom scroll fades)
+   ---------------------------------------------------------------------------- */
+
+@keyframes fm-list-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.fm-animated-list {
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.fm-animated-list.has-fade-top {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 100%);
+}
+
+.fm-animated-list.has-fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 14px), transparent 100%);
+}
+
+.fm-animated-list.has-fade-top.has-fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+}
+
+.fm-animated-list-item,
+.fm-animated-list-slot {
+  animation: fm-list-in 260ms var(--fm-spring) both;
+  animation-delay: var(--fm-stagger-delay, 0ms);
+  transition: transform 180ms var(--fm-spring);
+}
+
+.fm-animated-list.is-reduced .fm-animated-list-item,
+.fm-animated-list.is-reduced .fm-animated-list-slot {
+  animation: none;
+}
+
+/* Helper layout styles for integrated FolioMotionKit spots */
+.welcome-hero-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.welcome-hero-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.welcome-pinned-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sidebar-pinned-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 6px;
+}
+
+.pdf-page-pin-cluster {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 12;
+}
+
+.global-search-stack-wrap {
+  padding: 8px 16px 0;
+}
+
+.chat-source-stack-wrap {
+  margin-top: 6px;
+}
+
+.editor-diff-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background-color: var(--elevated);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 160ms var(--fm-spring), background-color 160ms var(--fm-spring);
+}
+
+.editor-diff-toggle:hover,
+.editor-diff-toggle.is-active {
+  border-color: #3760f9;
+  background-color: #d2fc59;
+  color: #17161b;
+}
+
+.esign-stage.is-step-focus .esign-page-bar {
+  border-bottom-color: #3760f9;
+}
+
+.esign-review-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background-color: var(--accent-soft);
+  border: 1px solid #3760f9;
+  font-size: 11.5px;
+  color: var(--fg);
+  margin-bottom: 10px;
+}
+
+.mcp-scope-bar.is-step-highlight {
+  border: 1px solid #3760f9;
+  border-radius: 10px;
+  padding: 8px;
+  background-color: var(--accent-soft);
+}
+
+/* ----------------------------------------------------------------------------
+   Prefers Reduced Motion: instant state changes everywhere
+   ---------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .fm-folder-float,
+  .fm-animated-list-item,
+  .fm-animated-list-slot {
+    animation: none !important;
+  }
+
+  .fm-folder-card,
+  .fm-folder-front,
+  .fm-folder-float,
+  .fm-ff-shell,
+  .fm-ff-card,
+  .fm-ff-flap,
+  .fm-ff-mascot,
+  .fm-stepper-progress,
+  .fm-step-btn,
+  .fm-step-circle,
+  .fm-pin-trigger,
+  .fm-pin-dot,
+  .fm-pin-tray,
+  .fm-pin-item,
+  .fm-source-stack-toggle,
+  .fm-source-deck-card,
+  .fm-source-expanded,
+  .fm-source-card,
+  .fm-diff-mode-btn,
+  .fm-animated-list-item,
+  .fm-animated-list-slot,
+  .editor-diff-toggle {
+    transition: none !important;
+  }
+
+  .fm-folder-float:hover .fm-ff-shell,
+  .fm-folder-float.is-open .fm-ff-shell {
+    transform: none !important;
+  }
+}

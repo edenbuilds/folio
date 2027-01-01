@@ -570,6 +570,7 @@ pub fn run() {
         byok::chat_with_endpoint,
         capture::is_capture_mode,
         capture::is_capture_round3,
+        capture::is_capture_round4,
         capture::capture_log,
         capture::capture_sleep,
         capture::resize_capture_window,

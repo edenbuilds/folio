@@ -38,6 +38,7 @@ import {
   splitPdf,
   watermarkPdf,
 } from "../lib/pdfTools";
+import { AnimatedList } from "./FolioMotionKit";
 import { JsonToolPanel } from "./JsonToolPanel";
 import { PdfInspectionView } from "./PdfInspectionView";
 import { PdfRedactionView } from "./PdfRedactionView";
@@ -2079,13 +2080,15 @@ export function ToolsDrawer({
                 </label>
               </div>
 
-              <div className="tools-catalog">
-                {filteredTools.length === 0 ? (
+              {filteredTools.length === 0 ? (
+                <div className="tools-catalog">
                   <div className="palette-empty">
                     No tools match &quot;{query.trim()}&quot;.
                   </div>
-                ) : (
-                  filteredTools.map((tool) => (
+                </div>
+              ) : (
+                <AnimatedList className="tools-catalog" staggerMs={18}>
+                  {filteredTools.map((tool) => (
                     <button
                       key={tool.id}
                       type="button"
@@ -2100,9 +2103,9 @@ export function ToolsDrawer({
                       </span>
                       <span className="tool-card-desc">{tool.description}</span>
                     </button>
-                  ))
-                )}
-              </div>
+                  ))}
+                </AnimatedList>
+              )}
 
               <div className="tools-footer-note">
                 <ImageIcon size={12} />

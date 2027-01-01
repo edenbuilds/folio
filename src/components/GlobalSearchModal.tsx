@@ -3,6 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { fileBadgeFromDocKind, formatError } from "../lib/format";
 import { searchFolder, searchOpenDocuments } from "../lib/ipc";
 import type { GlobalSearchHit } from "../types/document";
+import { AnimatedList, SourceStack, type SourceStackItem } from "./FolioMotionKit";
 import { CloseIcon, FolderOpenIcon, KindBadge, SearchIcon } from "./Icons";
 
 type SearchScope = "tabs" | "folder";
@@ -443,6 +444,25 @@ export function GlobalSearchModal({
           )}
         </div>
 
+        {visibleHits.length > 1 && (
+          <div className="global-search-stack-wrap">
+            <SourceStack
+              label="Top matching files"
+              items={visibleHits.slice(0, 6).map((hit, i): SourceStackItem => ({
+                id: `${hit.path}:${i}`,
+                rank: i + 1,
+                title: hit.fileName,
+                badge: hit.location ? `${hit.location} · ${hit.matchCount}` : `${hit.matchCount} match${hit.matchCount === 1 ? "" : "es"}`,
+                snippet: hit.snippet,
+              }))}
+              onSelect={(item) => {
+                const hit = visibleHits[item.rank - 1];
+                if (hit) handleSelect(hit);
+              }}
+            />
+          </div>
+        )}
+
         <div ref={listRef} className="global-search-results" role="listbox">
           {!query.trim() ? (
             <div className="palette-empty">
@@ -461,39 +481,41 @@ export function GlobalSearchModal({
                 : `No matches found for "${query.trim()}".`}
             </div>
           ) : (
-            visibleHits.map((hit, idx) => {
-              const isSelected = idx === activeIndex;
-              return (
-                <button
-                  key={`${hit.path}:${hit.location}:${idx}`}
-                  data-search-index={idx}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`global-hit-row ${isSelected ? "is-selected" : ""}`}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => handleSelect(hit)}
-                >
-                  <div className="global-hit-header">
-                    <span className="global-hit-title">
-                      <KindBadge kind={fileBadgeFromDocKind(hit.kind, hit.fileName)} compact />
-                      <span className="global-hit-name">{hit.fileName}</span>
-                    </span>
-                    <span className="global-hit-pills">
-                      {hit.location && (
-                        <span className="global-location-pill">{hit.location}</span>
-                      )}
-                      <span className="match-pill">
-                        {hit.matchCount} {hit.matchCount === 1 ? "match" : "matches"}
+            <AnimatedList staggerMs={16}>
+              {visibleHits.map((hit, idx) => {
+                const isSelected = idx === activeIndex;
+                return (
+                  <button
+                    key={`${hit.path}:${hit.location}:${idx}`}
+                    data-search-index={idx}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    className={`global-hit-row ${isSelected ? "is-selected" : ""}`}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => handleSelect(hit)}
+                  >
+                    <div className="global-hit-header">
+                      <span className="global-hit-title">
+                        <KindBadge kind={fileBadgeFromDocKind(hit.kind, hit.fileName)} compact />
+                        <span className="global-hit-name">{hit.fileName}</span>
                       </span>
-                    </span>
-                  </div>
-                  <p className="global-hit-snippet">
-                    {renderHighlightedSnippet(hit.snippet, query)}
-                  </p>
-                </button>
-              );
-            })
+                      <span className="global-hit-pills">
+                        {hit.location && (
+                          <span className="global-location-pill">{hit.location}</span>
+                        )}
+                        <span className="match-pill">
+                          {hit.matchCount} {hit.matchCount === 1 ? "match" : "matches"}
+                        </span>
+                      </span>
+                    </div>
+                    <p className="global-hit-snippet">
+                      {renderHighlightedSnippet(hit.snippet, query)}
+                    </p>
+                  </button>
+                );
+              })}
+            </AnimatedList>
           )}
         </div>
 

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 const RECENT_FILES_KEY = "folio.recentFiles";
 const THEME_STORAGE_KEY = "folio.themeSettings.v1";
+const WORKSPACE_GROUPS_KEY = "folio.workspace.groups.v1";
 
 export async function isCaptureMode(): Promise<boolean> {
   try {
@@ -19,6 +20,14 @@ export async function isCaptureRound3(): Promise<boolean> {
   }
 }
 
+export async function isCaptureRound4(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("is_capture_round4");
+  } catch {
+    return false;
+  }
+}
+
 export async function seedCaptureLocalStorage(): Promise<void> {
   const home = await invoke<string>("capture_home_dir");
   const samplesDir = `${home}/Documents/Documents - M5/folio-samples`;
@@ -29,6 +38,31 @@ export async function seedCaptureLocalStorage(): Promise<void> {
     `${samplesDir}/folio-markdown-showcase.md`,
   ];
   localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(recents));
+  if (await isCaptureRound4()) {
+    localStorage.setItem(
+      WORKSPACE_GROUPS_KEY,
+      JSON.stringify({
+        groups: [
+          {
+            id: "grp-r4-reading",
+            name: "Reading List",
+            filePaths: [
+              `${samplesDir}/arxiv-1706.03762.pdf`,
+              `${samplesDir}/folio-markdown-showcase.md`,
+            ],
+            color: "#3760F9",
+            createdAt: Date.now(),
+            expanded: true,
+          },
+        ],
+        pinnedPaths: [
+          `${samplesDir}/arxiv-1706.03762.pdf`,
+          `${samplesDir}/folio-markdown-showcase.md`,
+        ],
+        tagsByPath: {},
+      })
+    );
+  }
   localStorage.setItem(
     THEME_STORAGE_KEY,
     JSON.stringify({
@@ -570,6 +604,170 @@ async function runRound3CaptureShots(): Promise<void> {
   await log("Round 3 capture complete (6 PNGs + 16 GIF frames).");
 }
 
+async function openMoreMenuAndClick(labelSubstring: string): Promise<boolean> {
+  const moreBtn = document.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
+  if (!moreBtn) return false;
+  moreBtn.click();
+  await waitFor(
+    "more menu open",
+    () => Boolean(document.querySelector(".toolbar-more-menu")),
+    4_000,
+    150
+  );
+  await sleep(120);
+  const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.toolbar-more-menu [role="menuitem"]'));
+  const target = items.find((btn) => (btn.textContent ?? "").includes(labelSubstring));
+  if (!target) return false;
+  target.click();
+  return true;
+}
+
+async function runRound4CaptureShots(): Promise<void> {
+  const outDir = "docs/screenshots/round4";
+  installSafePointerCapture();
+
+  await log("Starting Round 4 verification capture...");
+  await invoke("resize_capture_window", { width: 1440, height: 900 });
+  ensureSolidChrome();
+  await waitFontsReady();
+  await sleep(450);
+  await setThemeMode("light");
+
+  const home = await invoke<string>("capture_home_dir");
+  const samplesDir = `${home}/Documents/Documents - M5/folio-samples`;
+
+  // r4-01: Welcome screen showing Lime Mascot logo, FolderFloat hero, calm toolbar, sidebar
+  await waitFor(
+    "welcome shell ready",
+    () =>
+      Boolean(document.querySelector(".welcome-state")) &&
+      Boolean(document.querySelector(".fm-folder-float")),
+    10_000
+  );
+  await sleep(450);
+  await snapTo(`${outDir}/r4-01-welcome-shell.png`);
+
+  // r4-02: JSON Viewer (read-only package.json)
+  await openSample(`${home}/Projects/folio/package.json`, "package.json");
+  await waitFor(
+    "json viewer rendered",
+    () => Boolean(getActivePane()?.querySelector(".json-viewer .json-toolbar")),
+    15_000
+  );
+  await sleep(350);
+  await snapTo(`${outDir}/r4-02-json-viewer.png`);
+
+  // r4-03: Markdown showcase at 720x680, 1100x760, and 1440x900 with text selection bar
+  await openSample(`${samplesDir}/folio-markdown-showcase.md`, "folio-markdown-showcase.md");
+  await waitFor(
+    "markdown showcase rendered",
+    () => {
+      const pane = getActivePane();
+      return Boolean(pane?.querySelector(".doc-prose p"));
+    },
+    20_000
+  );
+  await invoke("resize_capture_window", { width: 720, height: 680 });
+  await sleep(380);
+  await snapTo(`${outDir}/r4-03-selection-and-toolbar-720px.png`);
+
+  await invoke("resize_capture_window", { width: 1100, height: 760 });
+  await sleep(380);
+  await snapTo(`${outDir}/r4-03b-toolbar-1100px.png`);
+
+  await invoke("resize_capture_window", { width: 1440, height: 900 });
+  await sleep(380);
+  {
+    const pane = getActivePane();
+    if (pane) pane.scrollTop = 0;
+    const para = pane?.querySelector<HTMLElement>(".doc-prose p");
+    if (para) {
+      para.scrollIntoView({ block: "center" });
+      await sleep(160);
+      const range = document.createRange();
+      range.selectNodeContents(para);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+      para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+    }
+    await waitFor(
+      "selection action bar visible",
+      () => Boolean(document.querySelector(".selection-action-bar")),
+      6_000,
+      150
+    );
+    await sleep(250);
+    await snapTo(`${outDir}/r4-03c-selection-bar.png`);
+    window.getSelection()?.removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+    await sleep(150);
+  }
+
+  // r4-04: PDF E-Sign modal with Stepper on arxiv-1706.03762.pdf
+  await openSample(`${samplesDir}/arxiv-1706.03762.pdf`, "arxiv-1706.03762.pdf");
+  await waitFor(
+    "pdf rendered for esign",
+    () => {
+      const pane = getActivePane();
+      const rendered = pane?.querySelector(".pdf-page-container")?.getAttribute("data-rendered-page");
+      return Boolean(rendered);
+    },
+    20_000,
+    400
+  );
+  const fillSignBtn = Array.from(getActivePane()?.querySelectorAll<HTMLButtonElement>("button") ?? [])
+    .find((b) => (b.title ?? "").includes("Fill & Sign PDF") || (b.textContent ?? "").includes("Fill & Sign"));
+  if (fillSignBtn) {
+    fillSignBtn.click();
+  } else {
+    await openMoreMenuAndClick("E-Sign PDF");
+  }
+  await waitFor(
+    "esign modal + stepper rendered",
+    () =>
+      Boolean(document.querySelector(".esign-modal .fm-stepper")) &&
+      Boolean(document.querySelector<HTMLCanvasElement>(".esign-preview-canvas")?.width),
+    15_000,
+    300
+  );
+  await sleep(350);
+  await snapTo(`${outDir}/r4-04-esign-stepper.png`);
+  document.querySelector<HTMLButtonElement>('button[aria-label="Close E-Sign modal"]')?.click();
+  await waitFor("esign modal closed", () => !document.querySelector(".esign-modal"), 5_000);
+  await sleep(200);
+
+  // r4-05: Connect to AI MCP modal with Stepper + 9 clients
+  await openMoreMenuAndClick("Connect to AI");
+  await waitFor(
+    "connect ai modal + stepper + clients rendered",
+    () =>
+      Boolean(document.querySelector(".mcp-modal .fm-stepper")) &&
+      document.querySelectorAll(".mcp-modal .mcp-client-card").length >= 8,
+    10_000,
+    250
+  );
+  await sleep(350);
+  await snapTo(`${outDir}/r4-05-connect-ai-mcp.png`);
+  document.querySelector<HTMLButtonElement>('button[aria-label="Close Connect to AI"]')?.click();
+  await waitFor("connect ai modal closed", () => !document.querySelector(".mcp-modal"), 5_000);
+  await sleep(200);
+
+  // r4-06: AboutModal with Lime Mascot logo, v0.3.0, MIT OR Apache-2.0, tabs
+  await openMoreMenuAndClick("About Folio");
+  await waitFor(
+    "about modal rendered",
+    () => Boolean(document.querySelector(".about-modal")),
+    5_000,
+    150
+  );
+  await sleep(300);
+  await snapTo(`${outDir}/r4-06-about-legal.png`);
+
+  await log("Round 4 capture complete (8 PNGs).");
+}
+
 export async function runCaptureShots(): Promise<void> {
   let exitCode = 0;
   installCaptureRafPump();
@@ -580,6 +778,10 @@ export async function runCaptureShots(): Promise<void> {
     void invoke("capture_log", { message: `UNHANDLED REJECTION: ${String(ev.reason)}` }).catch(() => {});
   });
   try {
+    if (await isCaptureRound4()) {
+      await runRound4CaptureShots();
+      return;
+    }
     if (await isCaptureRound3()) {
       await runRound3CaptureShots();
       return;

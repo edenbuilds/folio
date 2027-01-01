@@ -9,6 +9,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { RewriteDiff } from "../components/FolioMotionKit";
 import { CodeBlockIcon, RedoIcon, TableIcon, UndoIcon } from "../components/Icons";
 import { saveMarkdown } from "../lib/ipc";
 import { htmlToMarkdown, renderMarkdownPreviewHtml } from "../lib/markdownLite";
@@ -32,11 +33,15 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
   ref
 ) {
   const [mode, setMode] = useState<EditorMode>("wysiwyg");
+  const [savedMarkdown, setSavedMarkdown] = useState(initialMarkdown);
   const [markdown, setMarkdown] = useState(initialMarkdown);
+  const [isDirty, setIsDirty] = useState(false);
+  const [showDiff, setShowDiff] = useState(false);
   const [wysiwygSeedHtml, setWysiwygSeedHtml] = useState(
     initialHtml || renderMarkdownPreviewHtml(initialMarkdown)
   );
   const [wysiwygHtml, setWysiwygHtml] = useState(wysiwygSeedHtml);
+  const [wysiwygKey, setWysiwygKey] = useState(0);
   const [history, setHistory] = useState<string[]>([initialMarkdown]);
   const [historyIdx, setHistoryIdx] = useState(0);
   const [splitRatio, setSplitRatio] = useState(0.5);
@@ -53,10 +58,26 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
 
   const markDirty = useCallback(
     (next: boolean) => {
+      setIsDirty(next);
+      if (!next) setShowDiff(false);
       onDirtyChange(next);
     },
     [onDirtyChange]
   );
+
+  const handleRevert = useCallback(() => {
+    const html = renderMarkdownPreviewHtml(savedMarkdown);
+    wysiwygEditedRef.current = false;
+    setMarkdown(savedMarkdown);
+    setWysiwygSeedHtml(html);
+    setWysiwygHtml(html);
+    setWysiwygKey((k) => k + 1);
+    setHistory([savedMarkdown]);
+    setHistoryIdx(0);
+    setShowDiff(false);
+    setIsDirty(false);
+    onDirtyChange(false);
+  }, [savedMarkdown, onDirtyChange]);
 
   const commitMarkdown = useCallback(
     (next: string) => {
@@ -78,16 +99,16 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
     const nextIdx = historyIdx - 1;
     setHistoryIdx(nextIdx);
     setMarkdown(history[nextIdx]);
-    markDirty(history[nextIdx] !== initialMarkdown);
-  }, [history, historyIdx, initialMarkdown, markDirty]);
+    markDirty(history[nextIdx] !== savedMarkdown);
+  }, [history, historyIdx, savedMarkdown, markDirty]);
 
   const redoRaw = useCallback(() => {
     if (historyIdx >= history.length - 1) return;
     const nextIdx = historyIdx + 1;
     setHistoryIdx(nextIdx);
     setMarkdown(history[nextIdx]);
-    markDirty(history[nextIdx] !== initialMarkdown);
-  }, [history, historyIdx, initialMarkdown, markDirty]);
+    markDirty(history[nextIdx] !== savedMarkdown);
+  }, [history, historyIdx, savedMarkdown, markDirty]);
 
   const insertSnippet = useCallback(
     (snippet: string) => {
@@ -134,6 +155,24 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
 
   const previewHtml = useMemo(() => renderMarkdownPreviewHtml(markdown), [markdown]);
   const lineCount = useMemo(() => markdown.split("\n").length, [markdown]);
+  const currentDraftMarkdown = useMemo(() => {
+    if (mode === "wysiwyg" && wysiwygEditedRef.current) {
+      return htmlToMarkdown(wysiwygHtml);
+    }
+    return markdown;
+  }, [mode, markdown, wysiwygHtml]);
+
+  const diffButton = isDirty ? (
+    <button
+      type="button"
+      className={`editor-diff-toggle ${showDiff ? "is-active" : ""}`}
+      aria-pressed={showDiff}
+      onClick={() => setShowDiff((v) => !v)}
+      title="Compare current draft with saved file"
+    >
+      Diff
+    </button>
+  ) : null;
 
   useImperativeHandle(
     ref,
@@ -150,6 +189,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
         });
         const nextHtml = renderMarkdownPreviewHtml(finalMarkdown);
         wysiwygEditedRef.current = false;
+        setSavedMarkdown(finalMarkdown);
         setMarkdown(finalMarkdown);
         setWysiwygHtml(nextHtml);
         markDirty(false);
@@ -243,8 +283,21 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
   return (
     <div className="md-editor-shell">
       {persistentModeSwitch}
+      {showDiff && (
+        <RewriteDiff
+          original={savedMarkdown}
+          modified={currentDraftMarkdown}
+          title="Unsaved Markdown Changes"
+          originalLabel="Saved"
+          modifiedLabel="Draft"
+          acceptLabel="Keep Draft"
+          revertLabel="Revert Changes"
+          onAccept={() => setShowDiff(false)}
+          onRevert={handleRevert}
+        />
+      )}
       {mode === "wysiwyg" ? (
-        <div className="md-wysiwyg-wrap mode-stage" key="md-wysiwyg">
+        <div className="md-wysiwyg-wrap mode-stage" key={`md-wysiwyg-${wysiwygKey}`}>
           <Suspense
             fallback={
               <div className="tiptap-shell is-embedded">
@@ -261,6 +314,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
               saveMode="external"
               embedded
               leadingControl={modeControl}
+              extraRightControl={diffButton}
               onDirtyChange={markDirty}
               onHtmlChange={(html) => {
                 wysiwygEditedRef.current = true;
@@ -274,6 +328,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
           <div className="editor-unified-bar" role="toolbar" aria-label="Markdown editor controls">
             <div className="editor-bar-left">{modeControl}</div>
             <div className="editor-bar-right">
+              {diffButton}
               <button
                 type="button"
                 className="editor-icon-btn"

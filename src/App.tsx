@@ -28,6 +28,13 @@ import {
 import { ExportModal } from "./components/ExportModal";
 import { FileHoverCard, type HoverCardPayload } from "./components/FileHoverCard";
 import { FileInfoPanel } from "./components/FileInfoPanel";
+import {
+  AnimatedList,
+  Folder,
+  FolderFloat,
+  PinCluster,
+  type PinClusterItem,
+} from "./components/FolioMotionKit";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import { PageAiActions } from "./components/PageAiActions";
 import { PdfESignModal } from "./components/PdfESignModal";
@@ -3224,6 +3231,19 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     });
   }, [currentTabId, activeTabPath, activeTabDocKind]);
 
+  const pinnedClusterItems = useMemo<PinClusterItem[]>(() => {
+    return workspaceGroups.pinnedPaths.map((p) => {
+      const { name } = splitDisplayPath(p);
+      const badge = fileBadgeFromPath(p);
+      return {
+        id: p,
+        label: name,
+        shortLabel: badge.slice(0, 1),
+        meta: badge,
+      };
+    });
+  }, [workspaceGroups.pinnedPaths]);
+
   const activeAnnotations = annotationsByTab[currentTabId] ?? [];
   const filteredAnnotations = useMemo(
     () => filterAnnotations(activeAnnotations, annotationFilter),
@@ -3413,6 +3433,20 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               <span className="sidebar-shortcut-hint">Cmd+O</span>
             </button>
           </div>
+          {pinnedClusterItems.length > 0 && (
+            <div className="sidebar-pinned-row">
+              <PinCluster
+                items={pinnedClusterItems}
+                label="Pinned"
+                compact
+                onSelect={(item) => {
+                  clearHoverCard();
+                  void loadPath(item.id);
+                  dismissOverlaySidebar();
+                }}
+              />
+            </div>
+          )}
           <div className="sidebar-format-filter-bar" role="group" aria-label="Filter files by format">
             {FORMAT_FILTER_CHIPS.map((chip) => {
               const active = sidebarFormatFilter === chip;
@@ -3607,10 +3641,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                             }}
                             title="Click to expand, double-click to rename"
                           >
-                            <span
-                              className="group-color-dot"
-                              style={{ background: grp.color || "#3760F9" }}
-                              aria-hidden="true"
+                            <Folder
+                              open={grp.expanded}
+                              size={14}
+                              color={grp.color || "#3760F9"}
                             />
                             <span className="sidebar-group-name">{grp.name}</span>
                             <span className="sidebar-section-count tabular-nums">
@@ -4361,7 +4395,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   />
                 </div>
                 {filteredAnnotations.length > 0 ? (
-                  <div className="sidebar-annotations-list">
+                  <AnimatedList className="sidebar-annotations-list" staggerMs={20}>
                     {filteredAnnotations.map((ann) => (
                       <div key={ann.id} className="sidebar-annotation-row">
                         <button
@@ -4396,7 +4430,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         </button>
                       </div>
                     ))}
-                  </div>
+                  </AnimatedList>
                 ) : (
                   <p className="sidebar-hint">
                     {activeAnnotations.length === 0
@@ -4459,7 +4493,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </select>
                 </div>
                 {visibleRecentFiles.length > 0 ? (
-                  <div className="sidebar-recents-list">
+                  <AnimatedList className="sidebar-recents-list" staggerMs={20}>
                     {visibleRecentFiles.map((item) => {
                       const isOpenHere =
                         Boolean(effectiveActiveTab.path) && effectiveActiveTab.path === item.path;
@@ -4542,7 +4576,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                         </div>
                       );
                     })}
-                  </div>
+                  </AnimatedList>
                 ) : (
                   <p className="sidebar-hint">No recent files match.</p>
                 )}
@@ -5463,11 +5497,29 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   <section className="welcome-state">
                     <div className="welcome-inner">
                       <header className="welcome-header">
-                        <div className="welcome-brand">
-                          <FolioMark size={38} />
-                          <h1>folio</h1>
+                        <div className="welcome-hero-row">
+                          <FolderFloat
+                            ariaLabel="Folio workspace folder preview"
+                            caption="Hover or click"
+                          />
+                          <div className="welcome-hero-copy">
+                            <div className="welcome-brand">
+                              <FolioMark size={38} />
+                              <h1>folio</h1>
+                            </div>
+                            <p>Open, read, and edit any document instantly.</p>
+                            {pinnedClusterItems.length > 0 && (
+                              <div className="welcome-pinned-row">
+                                <PinCluster
+                                  items={pinnedClusterItems}
+                                  label="Pinned"
+                                  compact
+                                  onSelect={(item) => void loadPath(item.id)}
+                                />
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <p>Open, read, and edit any document instantly.</p>
                       </header>
 
                       <div className={`welcome-dropzone ${isDragging ? "drag-active" : ""}`}>
@@ -5579,7 +5631,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           )}
                           {recentFiles.length > 0 ? (
                             visibleRecentFiles.length > 0 ? (
-                              <ul className="recent-list">
+                              <AnimatedList as="ul" className="recent-list" staggerMs={26}>
                                 {visibleRecentFiles.slice(0, 6).map((item) => (
                                   <li key={item.path}>
                                     <button
@@ -5600,7 +5652,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                                     </button>
                                   </li>
                                 ))}
-                              </ul>
+                              </AnimatedList>
                             ) : (
                               <div className="welcome-empty-card">
                                 <p>No recent files match "{recentFilter.trim()}".</p>

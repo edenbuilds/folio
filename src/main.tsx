@@ -4,6 +4,7 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles/app.css";
 import "./styles/json.css";
+import "./styles/motion-kit.css";
 
 async function bootstrap() {
   let captureModule: typeof import("./lib/captureShots") | null = null;

@@ -12,6 +12,7 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import StarterKit from "@tiptap/starter-kit";
+import { RewriteDiff } from "../components/FolioMotionKit";
 import {
   BoldIcon,
   CodeBlockIcon,
@@ -42,6 +43,7 @@ interface Props {
   onExit?: () => void;
   embedded?: boolean;
   leadingControl?: ReactNode;
+  extraRightControl?: ReactNode;
 }
 
 interface SlashCommandItem {
@@ -202,6 +204,7 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
     onSavedHtml,
     embedded = false,
     leadingControl,
+    extraRightControl,
   },
   ref
 ) {
@@ -212,6 +215,11 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
 
   const [slashState, setSlashState] = useState<SlashMenuState>(INITIAL_SLASH_STATE);
   const [wordCount, setWordCount] = useState(0);
+  const [isDirty, setIsDirty] = useState(false);
+  const [showDiff, setShowDiff] = useState(false);
+  const [savedHtml, setSavedHtml] = useState(initialHtml);
+  const [savedText, setSavedText] = useState("");
+  const [draftText, setDraftText] = useState("");
   const [, setSelectionTick] = useState(0);
 
   const updateSlash = useCallback((next: SlashMenuState) => {
@@ -327,10 +335,16 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
     },
     onCreate: ({ editor: instance }) => {
       editorRef.current = instance;
-      setWordCount(countWords(instance.getText()));
+      const text = instance.getText();
+      setSavedText(text);
+      setDraftText(text);
+      setWordCount(countWords(text));
     },
     onUpdate: ({ editor: instance }) => {
-      setWordCount(countWords(instance.getText()));
+      const text = instance.getText();
+      setDraftText(text);
+      setWordCount(countWords(text));
+      setIsDirty(true);
       onDirtyChange?.(true);
       onHtmlChange?.(instance.getHTML());
       syncSlashFromEditor(instance);
@@ -369,6 +383,12 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
         if (!editor || saveMode !== "docx" || !docId) return null;
         const html = editor.getHTML();
         const res = await saveDocx({ docId, html, saveAsPath });
+        const text = editor.getText();
+        setSavedHtml(html);
+        setSavedText(text);
+        setDraftText(text);
+        setIsDirty(false);
+        setShowDiff(false);
         onDirtyChange?.(false);
         onSavedHtml?.(html);
         return res;
@@ -389,6 +409,17 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
     editor?.chain().focus().toggleCodeBlock().run();
   };
 
+  const handleRevert = () => {
+    if (!editor) return;
+    editor.commands.setContent(savedHtml, { emitUpdate: false });
+    const text = editor.getText();
+    setDraftText(text);
+    setWordCount(countWords(text));
+    setIsDirty(false);
+    setShowDiff(false);
+    onDirtyChange?.(false);
+  };
+
   const activeClampedIndex =
     filteredCommands.length > 0
       ? Math.min(slashState.activeIndex, filteredCommands.length - 1)
@@ -399,6 +430,19 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
       <div className="editor-unified-bar" role="toolbar" aria-label="Editor controls">
         <div className="editor-bar-left">{leadingControl}</div>
         <div className="editor-bar-right">
+          {extraRightControl ?? (
+            !embedded && isDirty ? (
+              <button
+                type="button"
+                className={`editor-diff-toggle ${showDiff ? "is-active" : ""}`}
+                aria-pressed={showDiff}
+                onClick={() => setShowDiff((v) => !v)}
+                title="Compare current draft with saved document"
+              >
+                Diff
+              </button>
+            ) : null
+          )}
           <button
             type="button"
             className="editor-icon-btn"
@@ -554,6 +598,20 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             <div className="slash-menu-empty">No matching blocks</div>
           )}
         </div>
+      )}
+
+      {!embedded && showDiff && (
+        <RewriteDiff
+          original={savedText}
+          modified={draftText}
+          title="Unsaved Document Changes"
+          originalLabel="Saved"
+          modifiedLabel="Draft"
+          acceptLabel="Keep Draft"
+          revertLabel="Revert Changes"
+          onAccept={() => setShowDiff(false)}
+          onRevert={handleRevert}
+        />
       )}
 
       <div className="tiptap-scroll">

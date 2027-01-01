@@ -25,6 +25,7 @@ import {
   promptSaveAs,
   writeBinaryFile,
 } from "../lib/ipc";
+import { Stepper, type StepItem } from "./FolioMotionKit";
 import {
   CalendarIcon,
   ChevronLeftIcon,
@@ -106,6 +107,7 @@ export function PdfESignModal({
   const [activeFieldType, setActiveFieldType] = useState<ESignFieldType>("signature");
   const [fields, setFields] = useState<ESignField[]>([]);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
+  const [activeStep, setActiveStep] = useState(0);
 
   const drawCanvasRef = useRef<HTMLCanvasElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -361,6 +363,7 @@ export function PdfESignModal({
       };
       setFields((prev) => [...prev, next]);
       setSelectedFieldId(id);
+      setActiveStep(1);
     },
     [activeFieldType, pageCount, pageNum, signerName]
   );
@@ -529,6 +532,32 @@ export function PdfESignModal({
             <CloseIcon size={13} />
           </button>
         </div>
+
+        <Stepper
+          ariaLabel="E-Sign workflow steps"
+          activeIndex={activeStep}
+          onStepChange={setActiveStep}
+          compact
+          steps={
+            [
+              {
+                id: "signature",
+                label: "1. Signature",
+                description: mode === "fill-and-sign" ? "Draw, type, or upload" : "Request mode",
+              },
+              {
+                id: "fields",
+                label: "2. Place Fields",
+                description: "Click preview page",
+              },
+              {
+                id: "review",
+                label: "3. Review & Export",
+                description: "SHA-256 audit trail",
+              },
+            ] as StepItem[]
+          }
+        />
 
         <div className="esign-body">
           <div className="esign-sidebar">
@@ -731,7 +760,27 @@ export function PdfESignModal({
             )}
           </div>
 
-          <div className="esign-stage">
+          <div className={`esign-stage ${activeStep === 1 ? "is-step-focus" : ""}`}>
+            {activeStep === 2 && (
+              <div className="esign-review-banner" role="status">
+                <span>
+                  Ready to export{" "}
+                  <strong>{fields.length}</strong> field{fields.length === 1 ? "" : "s"}
+                  {mode === "fill-and-sign" && signerName.trim()
+                    ? ` signed by ${signerName.trim()}`
+                    : ""}{" "}
+                  with local SHA-256 audit trail.
+                </span>
+                <button
+                  type="button"
+                  className="mac-btn primary"
+                  disabled={exporting || loadingPdf || fields.length === 0}
+                  onClick={() => void handleExport()}
+                >
+                  {exporting ? "Exporting..." : "Export Now"}
+                </button>
+              </div>
+            )}
             <div className="esign-page-bar">
               <button
                 type="button"
