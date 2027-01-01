@@ -1,6 +1,5 @@
 // Clean-room PDF tools built solely on Folio's existing MIT pdf-lib and Apache-2.0 pdfjs-dist.
 // Zero copyleft or proprietary code copied from any external repository.
-import { PDFDocument, PageSizes, StandardFonts, degrees as pdfDegrees, rgb } from "pdf-lib";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { parsePageRanges } from "./pdfRanges";
@@ -15,6 +14,7 @@ export async function mergePdfs(pdfBytesList: Uint8Array[]): Promise<Uint8Array>
   if (pdfBytesList.length < 2) {
     throw new Error("Select at least two PDF files to merge.");
   }
+  const { PDFDocument } = await import("pdf-lib");
   const merged = await PDFDocument.create();
   for (const bytes of pdfBytesList) {
     const src = await PDFDocument.load(bytes, { ignoreEncryption: false });
@@ -27,6 +27,7 @@ export async function mergePdfs(pdfBytesList: Uint8Array[]): Promise<Uint8Array>
 }
 
 export async function splitPdf(pdfBytes: Uint8Array, pageRangeSpec: string): Promise<Uint8Array> {
+  const { PDFDocument } = await import("pdf-lib");
   const src = await PDFDocument.load(pdfBytes, { ignoreEncryption: false });
   const parsed = parsePageRanges(pageRangeSpec, src.getPageCount());
   if (!parsed.ok) {
@@ -45,6 +46,7 @@ export async function rotatePdfPages(
   pageIndices: number[],
   rotationDegrees: 90 | 180 | 270
 ): Promise<Uint8Array> {
+  const { PDFDocument, degrees: pdfDegrees } = await import("pdf-lib");
   const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: false });
   const pages = doc.getPages();
   const targets = pageIndices.length > 0 ? pageIndices : pages.map((_, i) => i);
@@ -61,6 +63,7 @@ export async function deletePdfPages(
   pdfBytes: Uint8Array,
   pageIndices: number[]
 ): Promise<Uint8Array> {
+  const { PDFDocument } = await import("pdf-lib");
   const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: false });
   const count = doc.getPageCount();
   if (pageIndices.some(i => i < 0 || i >= count)) throw Error("A selected page is out of range.");
@@ -83,6 +86,7 @@ export async function compressPdf(
   pdfBytes: Uint8Array
 ): Promise<{ bytes: Uint8Array; beforeSize: number; afterSize: number }> {
   const beforeSize = pdfBytes.byteLength;
+  const { PDFDocument } = await import("pdf-lib");
   const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: false });
   const bytes = await doc.save({ useObjectStreams: true, addDefaultPage: false });
   return {
@@ -102,6 +106,7 @@ export async function watermarkPdf(
     throw new Error("Enter watermark text.");
   }
   const safeOpacity = Math.min(1, Math.max(0.02, opacity));
+  const { PDFDocument, StandardFonts, degrees: pdfDegrees, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: false });
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
   for (const page of doc.getPages()) {
@@ -145,6 +150,7 @@ export async function signPdf(
   if (!pngDataUrl.startsWith("data:image/png")) {
     throw new Error("Signature must be a PNG image.");
   }
+  const { PDFDocument } = await import("pdf-lib");
   const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: false });
   const pages = doc.getPages();
   if (pageIndex < 0 || pageIndex >= pages.length) {
@@ -182,6 +188,7 @@ export async function imagesToPdf(
   if (images.length === 0) {
     throw new Error("Select at least one PNG or JPEG image.");
   }
+  const { PDFDocument } = await import("pdf-lib");
   const doc = await PDFDocument.create();
   for (const img of images) {
     const mime = img.mime.toLowerCase();
@@ -260,6 +267,7 @@ export async function renderPdfPagesToPngs(
 export type BlankSize = "Letter" | "A4" | "match";
 
 export async function insertBlankPage(bytes: Uint8Array, position: number, size: BlankSize) {
+  const { PDFDocument, PageSizes } = await import("pdf-lib");
   const doc = await PDFDocument.load(bytes);
   const count = doc.getPageCount();
   if (!Number.isInteger(position) || position < 1 || position > count + 1) {
@@ -325,6 +333,7 @@ export async function scanPdfPii(bytes: Uint8Array, terms: string[]): Promise<Pd
 
 export async function redactPdf(scan: PdfPiiScan): Promise<Uint8Array> {
   if (!scan.pages.some(page => page.length)) throw new Error("No matching text to redact.");
+  const { PDFDocument, rgb } = await import("pdf-lib");
   const out = await PDFDocument.create();
   const doc = await pdfjsLib.getDocument({ data: scan.bytes.slice() }).promise;
   const canvas = document.createElement("canvas");

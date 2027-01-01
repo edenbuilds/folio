@@ -9,23 +9,21 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type ReactNode,
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { headingSelector, proseRoot, readChatSource } from "./lib/chatSources";
 import type { DocCitation } from "./lib/docIndex";
-import { JsonViewer, type JsonHandle } from "./viewers/JsonViewer";
-import { AboutModal, type AboutModalTab } from "./components/AboutModal";
-import { AiDrawer } from "./components/AiDrawer";
+import type { JsonHandle } from "./viewers/JsonViewer";
+import type { AboutModalTab } from "./components/AboutModal";
 import { CommandPalette, type PaletteItem, type PaletteMode } from "./components/CommandPalette";
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
-import {
-  ConnectAiModal,
-  type ConnectAiGroupScope,
-  type ConnectAiScopeMode,
+import type {
+  ConnectAiGroupScope,
+  ConnectAiScopeMode,
 } from "./components/ConnectAiModal";
-import { ExportModal } from "./components/ExportModal";
 import { FileHoverCard, type HoverCardPayload } from "./components/FileHoverCard";
 import { FileInfoPanel } from "./components/FileInfoPanel";
 import {
@@ -35,9 +33,7 @@ import {
   PinCluster,
   type PinClusterItem,
 } from "./components/FolioMotionKit";
-import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import { PageAiActions } from "./components/PageAiActions";
-import { PdfESignModal } from "./components/PdfESignModal";
 import { SelectionActionBar, type SelectionSnapshot } from "./components/SelectionActionBar";
 import {
   ANNOTATION_TYPE_LABELS,
@@ -100,11 +96,10 @@ import { JumpPopover } from "./components/JumpPopover";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SplitSidebar } from "./components/SplitSidebar";
-import { DOCUMENT_TOOLS, ToolsDrawer, type ToolId } from "./components/ToolsDrawer";
-import {
-  WorkspaceCanvas,
-  type CanvasCardItem,
-  type WorkspaceCanvasHandle,
+import { DOCUMENT_TOOLS, type ToolId } from "./lib/documentToolsMeta";
+import type {
+  CanvasCardItem,
+  WorkspaceCanvasHandle,
 } from "./components/WorkspaceCanvas";
 import {
   buildInlineStyledHtml,
@@ -178,16 +173,77 @@ import type {
   SearchNavigationHandle,
   TabularViewerHandle,
 } from "./types/document";
-import { ImageViewer } from "./viewers/ImageViewer";
-import { MarkdownEditor } from "./viewers/MarkdownEditor";
-import { PdfViewer } from "./viewers/PdfViewer";
-import { PptxViewer } from "./viewers/PptxViewer";
 import { RichHtmlViewer } from "./viewers/RichHtmlViewer";
-import { TabularViewer } from "./viewers/TabularViewer";
-import { ZipViewer } from "./viewers/ZipViewer";
 
-// Lazy-loaded so Tiptap adds zero bytes to initial cold-start JS execution.
+// Lazy-loaded heavy viewers, editors, modals, and drawers to keep initial JS lean.
+const PdfViewer = lazy(() =>
+  import("./viewers/PdfViewer").then((m) => ({ default: m.PdfViewer }))
+);
+const PptxViewer = lazy(() =>
+  import("./viewers/PptxViewer").then((m) => ({ default: m.PptxViewer }))
+);
+const TabularViewer = lazy(() =>
+  import("./viewers/TabularViewer").then((m) => ({ default: m.TabularViewer }))
+);
+const JsonViewer = lazy(() =>
+  import("./viewers/JsonViewer").then((m) => ({ default: m.JsonViewer }))
+);
+const ZipViewer = lazy(() =>
+  import("./viewers/ZipViewer").then((m) => ({ default: m.ZipViewer }))
+);
+const ImageViewer = lazy(() =>
+  import("./viewers/ImageViewer").then((m) => ({ default: m.ImageViewer }))
+);
+const MarkdownEditor = lazy(() =>
+  import("./viewers/MarkdownEditor").then((m) => ({ default: m.MarkdownEditor }))
+);
 const TiptapEditor = lazy(() => import("./viewers/TiptapEditor"));
+const PdfESignModal = lazy(() =>
+  import("./components/PdfESignModal").then((m) => ({ default: m.PdfESignModal }))
+);
+const ConnectAiModal = lazy(() =>
+  import("./components/ConnectAiModal").then((m) => ({ default: m.ConnectAiModal }))
+);
+const WorkspaceCanvas = lazy(() =>
+  import("./components/WorkspaceCanvas").then((m) => ({ default: m.WorkspaceCanvas }))
+);
+const ToolsDrawer = lazy(() =>
+  import("./components/ToolsDrawer").then((m) => ({ default: m.ToolsDrawer }))
+);
+const AiDrawer = lazy(() =>
+  import("./components/AiDrawer").then((m) => ({ default: m.AiDrawer }))
+);
+const ExportModal = lazy(() =>
+  import("./components/ExportModal").then((m) => ({ default: m.ExportModal }))
+);
+const GlobalSearchModal = lazy(() =>
+  import("./components/GlobalSearchModal").then((m) => ({ default: m.GlobalSearchModal }))
+);
+const AboutModal = lazy(() =>
+  import("./components/AboutModal").then((m) => ({ default: m.AboutModal }))
+);
+
+function ViewerFallback({ label = "Loading..." }: { label?: string }) {
+  return (
+    <section className="state-stage">
+      <div className="doc-loading-card">
+        <div className="loading-header">
+          <div className="spinner-ring" aria-hidden="true" />
+          <div className="loading-copy">
+            <strong>{label}</strong>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function LazyPanel({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  if (!mounted) return null;
+  return <Suspense fallback={null}>{children}</Suspense>;
+}
 
 const RECENT_FILES_KEY = "folio.recentFiles";
 const RECENT_FILES_META_KEY = "folio.recentFilesMeta.v1";
@@ -5160,55 +5216,57 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         {toast && <div className="toast-banner" role="status">{toast}</div>}
 
         {canvasMode && (
-          <WorkspaceCanvas
-            ref={workspaceCanvasRef}
-            items={canvasCardItems}
-            isFileDragging={isDragging && fileDropZone === "canvas"}
-            onOpenCard={(tabId) => {
-              setActiveTabId(tabId);
-              setActivePane("primary");
-              setCanvasMode(false);
-            }}
-            onSplitCard={(tabId) => {
-              if (tabId === currentTabId) {
-                const other = tabs.find((t) => t.id !== tabId);
-                if (other) {
-                  setSplitTabId(other.id);
-                  setActivePane("primary");
+          <Suspense fallback={<ViewerFallback label="Loading canvas..." />}>
+            <WorkspaceCanvas
+              ref={workspaceCanvasRef}
+              items={canvasCardItems}
+              isFileDragging={isDragging && fileDropZone === "canvas"}
+              onOpenCard={(tabId) => {
+                setActiveTabId(tabId);
+                setActivePane("primary");
+                setCanvasMode(false);
+              }}
+              onSplitCard={(tabId) => {
+                if (tabId === currentTabId) {
+                  const other = tabs.find((t) => t.id !== tabId);
+                  if (other) {
+                    setSplitTabId(other.id);
+                    setActivePane("primary");
+                  }
+                } else {
+                  setSplitTabId(tabId);
+                  setActivePane("secondary");
                 }
-              } else {
-                setSplitTabId(tabId);
-                setActivePane("secondary");
-              }
-              setCanvasMode(false);
-            }}
-            onCloseCard={(tabId) => requestCloseTab(tabId)}
-            onOpenFile={() => void pickFile()}
-            onExitCanvas={() => setCanvasMode(false)}
-            onCardHover={(item, rect) => {
-              if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
-              hoverTimerRef.current = window.setTimeout(() => {
-                hoverTimerRef.current = null;
-                setHoverCard({
-                  badge: item.badge,
-                  name: item.title,
-                  path: item.path,
-                  pinned: item.pinned,
-                  tags: item.tags,
-                  excerpt: item.excerptLines.slice(0, 2).join(" "),
-                  anchorRect: {
-                    left: rect.left,
-                    top: rect.top,
-                    right: rect.right,
-                    bottom: rect.bottom,
-                    width: rect.width,
-                    height: rect.height,
-                  },
-                });
-              }, 320);
-            }}
-            onCardHoverEnd={clearHoverCard}
-          />
+                setCanvasMode(false);
+              }}
+              onCloseCard={(tabId) => requestCloseTab(tabId)}
+              onOpenFile={() => void pickFile()}
+              onExitCanvas={() => setCanvasMode(false)}
+              onCardHover={(item, rect) => {
+                if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+                hoverTimerRef.current = window.setTimeout(() => {
+                  hoverTimerRef.current = null;
+                  setHoverCard({
+                    badge: item.badge,
+                    name: item.title,
+                    path: item.path,
+                    pinned: item.pinned,
+                    tags: item.tags,
+                    excerpt: item.excerptLines.slice(0, 2).join(" "),
+                    anchorRect: {
+                      left: rect.left,
+                      top: rect.top,
+                      right: rect.right,
+                      bottom: rect.bottom,
+                      width: rect.width,
+                      height: rect.height,
+                    },
+                  });
+                }, 320);
+              }}
+              onCardHoverEnd={clearHoverCard}
+            />
+          </Suspense>
         )}
 
         <div
@@ -5709,51 +5767,55 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "json" && (
-                  <JsonViewer key={doc.metadata.docId} docId={doc.metadata.docId} name={doc.metadata.fileName}
-                    ref={handle => { jsonRefs.current[tab.id] = handle; }}
-                    raw={doc.initial.raw} editable={tab.editMode} initialQuery={tab.searchQuery} notify={setToast}
-                    onChange={(raw, keys, count, valid) => {
-                      const headings = keys.map((text, i) => ({ level: 1, text, id: "json-" + i }));
-                      const sizeBytes = new TextEncoder().encode(raw).length;
-                      updateTab(tab.id, t => ({
-                        ...t, isDirty: true, editVersion: t.editVersion + 1, saveStatus: "unsaved",
-                        doc: {
-                          metadata: { ...doc.metadata, headings, sizeBytes },
-                          initial: { kind: "json", raw, count, invalid: !valid },
-                        },
-                      }));
-                    }} />
+                  <Suspense fallback={<ViewerFallback label="Loading JSON viewer..." />}>
+                    <JsonViewer key={doc.metadata.docId} docId={doc.metadata.docId} name={doc.metadata.fileName}
+                      ref={handle => { jsonRefs.current[tab.id] = handle; }}
+                      raw={doc.initial.raw} editable={tab.editMode} initialQuery={tab.searchQuery} notify={setToast}
+                      onChange={(raw, keys, count, valid) => {
+                        const headings = keys.map((text, i) => ({ level: 1, text, id: "json-" + i }));
+                        const sizeBytes = new TextEncoder().encode(raw).length;
+                        updateTab(tab.id, t => ({
+                          ...t, isDirty: true, editVersion: t.editVersion + 1, saveStatus: "unsaved",
+                          doc: {
+                            metadata: { ...doc.metadata, headings, sizeBytes },
+                            initial: { kind: "json", raw, count, invalid: !valid },
+                          },
+                        }));
+                      }} />
+                  </Suspense>
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "markdown" && (
                   <div className={`mode-stage ${tab.editMode ? "is-locked-stage" : ""}`} key={`md-${tab.editMode ? "edit" : "read"}`}>
                     {tab.editMode ? (
-                      <MarkdownEditor
-                        ref={(instance) => {
-                          editorRefs.current[tab.id] = instance;
-                        }}
-                        docId={doc.metadata.docId}
-                        initialMarkdown={doc.initial.rawMarkdown}
-                        initialHtml={doc.initial.html}
-                        onDirtyChange={getDirtyHandler(tab.id)}
-                        onSavedContent={(nextMarkdown, nextHtml) => {
-                          updateTab(tab.id, (t) =>
-                            t.doc && t.doc.initial.kind === "markdown"
-                              ? {
-                                  ...t,
-                                  doc: {
-                                    ...t.doc,
-                                    initial: {
-                                      ...t.doc.initial,
-                                      rawMarkdown: nextMarkdown,
-                                      html: nextHtml,
+                      <Suspense fallback={<ViewerFallback label="Loading Markdown editor..." />}>
+                        <MarkdownEditor
+                          ref={(instance) => {
+                            editorRefs.current[tab.id] = instance;
+                          }}
+                          docId={doc.metadata.docId}
+                          initialMarkdown={doc.initial.rawMarkdown}
+                          initialHtml={doc.initial.html}
+                          onDirtyChange={getDirtyHandler(tab.id)}
+                          onSavedContent={(nextMarkdown, nextHtml) => {
+                            updateTab(tab.id, (t) =>
+                              t.doc && t.doc.initial.kind === "markdown"
+                                ? {
+                                    ...t,
+                                    doc: {
+                                      ...t.doc,
+                                      initial: {
+                                        ...t.doc.initial,
+                                        rawMarkdown: nextMarkdown,
+                                        html: nextHtml,
+                                      },
                                     },
-                                  },
-                                }
-                              : t
-                          );
-                        }}
-                      />
+                                  }
+                                : t
+                            );
+                          }}
+                        />
+                      </Suspense>
                     ) : doc.initial.rawMarkdown.length === 0 ? (
                       <section className="state-stage">
                         <div className="empty-document">
@@ -5867,102 +5929,112 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       </div>
                     </section>
                   ) : (
-                    <TabularViewer
-                      ref={(instance) => {
-                        tabularRefs.current[tab.id] = instance;
-                      }}
-                      docId={doc.metadata.docId}
-                      docKind={doc.metadata.kind}
-                      sheets={doc.initial.sheets}
-                      zoomPercent={tab.zoomPercent}
-                      onMatchStateChange={getMatchHandler(tab.id)}
-                      activeSheetIndex={tab.activeSheetIndex}
-                      sheetOrder={tab.sheetOrder}
-                      onSheetOrderChange={(nextOrder) =>
-                        updateTab(tab.id, (t) => ({ ...t, sheetOrder: nextOrder }))
-                      }
-                      onSelectSheet={(index) =>
-                        updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
-                      }
-                      searchQuery={tab.searchQuery}
-                      editMode={tab.editMode}
-                      isActive={isActive}
-                      onDirtyChange={getDirtyHandler(tab.id)}
-                      onScrollTopChange={(top) => {
-                        const nextScrolled = top > 4;
-                        if (tab.scrolled !== nextScrolled) {
-                          updateTab(tab.id, (t) => ({ ...t, scrolled: nextScrolled }));
+                    <Suspense fallback={<ViewerFallback label="Loading spreadsheet..." />}>
+                      <TabularViewer
+                        ref={(instance) => {
+                          tabularRefs.current[tab.id] = instance;
+                        }}
+                        docId={doc.metadata.docId}
+                        docKind={doc.metadata.kind}
+                        sheets={doc.initial.sheets}
+                        zoomPercent={tab.zoomPercent}
+                        onMatchStateChange={getMatchHandler(tab.id)}
+                        activeSheetIndex={tab.activeSheetIndex}
+                        sheetOrder={tab.sheetOrder}
+                        onSheetOrderChange={(nextOrder) =>
+                          updateTab(tab.id, (t) => ({ ...t, sheetOrder: nextOrder }))
                         }
-                      }}
-                    />
+                        onSelectSheet={(index) =>
+                          updateTab(tab.id, (t) => ({ ...t, activeSheetIndex: index }))
+                        }
+                        searchQuery={tab.searchQuery}
+                        editMode={tab.editMode}
+                        isActive={isActive}
+                        onDirtyChange={getDirtyHandler(tab.id)}
+                        onScrollTopChange={(top) => {
+                          const nextScrolled = top > 4;
+                          if (tab.scrolled !== nextScrolled) {
+                            updateTab(tab.id, (t) => ({ ...t, scrolled: nextScrolled }));
+                          }
+                        }}
+                      />
+                    </Suspense>
                   )
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "pdf" && (
-                  <PdfViewer
-                    ref={(instance) => {
-                      pdfRefs.current[tab.id] = instance;
-                    }}
-                    docId={doc.metadata.docId}
-                    streamUrl={doc.initial.streamUrl}
-                    editMode={tab.editMode}
-                    isActive={isActive}
-                    searchQuery={tab.searchQuery}
-                    onDirtyChange={getDirtyHandler(tab.id)}
-                    onMatchStateChange={getMatchHandler(tab.id)}
-                    onMetaChange={getPdfMetaHandler(tab.id)}
-                    onAnnotationsChange={(anns) => {
-                      setAnnotationsByTab((prev) =>
-                        prev[tab.id] === anns ? prev : { ...prev, [tab.id]: anns }
-                      );
-                    }}
-                    onOpenESign={() => setEsignOpen(true)}
-                  />
+                  <Suspense fallback={<ViewerFallback label="Loading PDF viewer..." />}>
+                    <PdfViewer
+                      ref={(instance) => {
+                        pdfRefs.current[tab.id] = instance;
+                      }}
+                      docId={doc.metadata.docId}
+                      streamUrl={doc.initial.streamUrl}
+                      editMode={tab.editMode}
+                      isActive={isActive}
+                      searchQuery={tab.searchQuery}
+                      onDirtyChange={getDirtyHandler(tab.id)}
+                      onMatchStateChange={getMatchHandler(tab.id)}
+                      onMetaChange={getPdfMetaHandler(tab.id)}
+                      onAnnotationsChange={(anns) => {
+                        setAnnotationsByTab((prev) =>
+                          prev[tab.id] === anns ? prev : { ...prev, [tab.id]: anns }
+                        );
+                      }}
+                      onOpenESign={() => setEsignOpen(true)}
+                    />
+                  </Suspense>
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "pptx" && (
-                  <PptxViewer
-                    ref={(instance) => {
-                      pptxRefs.current[tab.id] = instance;
-                    }}
-                    docId={doc.metadata.docId}
-                    initialSlides={doc.initial.slides}
-                    aspectRatio={doc.initial.aspectRatio}
-                    editMode={tab.editMode}
-                    isActive={isActive}
-                    searchQuery={tab.searchQuery}
-                    onDirtyChange={getDirtyHandler(tab.id)}
-                    onMatchStateChange={getMatchHandler(tab.id)}
-                    onMetaChange={getPptxMetaHandler(tab.id)}
-                  />
+                  <Suspense fallback={<ViewerFallback label="Loading presentation..." />}>
+                    <PptxViewer
+                      ref={(instance) => {
+                        pptxRefs.current[tab.id] = instance;
+                      }}
+                      docId={doc.metadata.docId}
+                      initialSlides={doc.initial.slides}
+                      aspectRatio={doc.initial.aspectRatio}
+                      editMode={tab.editMode}
+                      isActive={isActive}
+                      searchQuery={tab.searchQuery}
+                      onDirtyChange={getDirtyHandler(tab.id)}
+                      onMatchStateChange={getMatchHandler(tab.id)}
+                      onMetaChange={getPptxMetaHandler(tab.id)}
+                    />
+                  </Suspense>
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "image" && (
-                  <ImageViewer
-                    ref={(instance) => {
-                      imageRefs.current[tab.id] = instance;
-                    }}
-                    docId={doc.metadata.docId}
-                    streamUrl={doc.initial.streamUrl}
-                    mimeType={doc.initial.mimeType}
-                    width={doc.initial.width}
-                    height={doc.initial.height}
-                    formatLabel={doc.initial.formatLabel}
-                    sizeBytes={doc.metadata.sizeBytes}
-                    editMode={tab.editMode}
-                    isActive={isActive}
-                    onDirtyChange={getDirtyHandler(tab.id)}
-                    onMetaChange={getImageMetaHandler(tab.id)}
-                  />
+                  <Suspense fallback={<ViewerFallback label="Loading image viewer..." />}>
+                    <ImageViewer
+                      ref={(instance) => {
+                        imageRefs.current[tab.id] = instance;
+                      }}
+                      docId={doc.metadata.docId}
+                      streamUrl={doc.initial.streamUrl}
+                      mimeType={doc.initial.mimeType}
+                      width={doc.initial.width}
+                      height={doc.initial.height}
+                      formatLabel={doc.initial.formatLabel}
+                      sizeBytes={doc.metadata.sizeBytes}
+                      editMode={tab.editMode}
+                      isActive={isActive}
+                      onDirtyChange={getDirtyHandler(tab.id)}
+                      onMetaChange={getImageMetaHandler(tab.id)}
+                    />
+                  </Suspense>
                 )}
 
                 {!tab.loading && !tab.error && doc?.initial.kind === "zip" && (
-                  <ZipViewer
-                    archive={doc.initial.archive}
-                    searchQuery={tab.searchQuery}
-                    onOpenExtractedFile={(tempPath) => void loadPath(tempPath)}
-                    onNotify={(msg) => setToast(msg)}
-                  />
+                  <Suspense fallback={<ViewerFallback label="Loading archive..." />}>
+                    <ZipViewer
+                      archive={doc.initial.archive}
+                      searchQuery={tab.searchQuery}
+                      onOpenExtractedFile={(tempPath) => void loadPath(tempPath)}
+                      onNotify={(msg) => setToast(msg)}
+                    />
+                  </Suspense>
                 )}
               </div>
             );
@@ -5991,58 +6063,62 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           canExportHtml={canExportHtml}
         />
 
-        <AiDrawer
-          open={aiOpen}
-          onClose={() => setAiOpen(false)}
-          activeId={activePane === "secondary" && effectiveSplitTab ? effectiveSplitTab.id : currentTabId}
-          canvasIds={canvasCardItems.map(card => card.tabId)}
-          tabs={tabs.flatMap(tab => {
-            const doc = tab.doc;
-            if (!doc || tab.loading || doc.initial.kind === "image") return [];
-            const { id } = tab;
-            return [{
-              id, docId: doc.metadata.docId, name: doc.metadata.fileName, path: tab.path,
-              version: [tab.editVersion, tab.saveStatus, tab.pdfMeta?.pageCount].join("/"),
-              read: (signal: AbortSignal) => readChatSource(doc, scrollRefs.current[id],
-                pdfRefs.current[id], pptxRefs.current[id], signal),
-            }];
-          })}
-          onCitation={followCitation}
-          prefillPrompt={aiPrefillPrompt}
-          onClearPrefill={() => setAiPrefillPrompt(null)}
-          groupFilterPaths={aiGroupFilter?.paths ?? null}
-          groupFilterName={aiGroupFilter?.name ?? null}
-          onClearGroupFilter={() => setAiGroupFilter(null)}
-          onAiEnabledChange={setAiModelEnabled}
-        />
+        <LazyPanel open={aiOpen}>
+          <AiDrawer
+            open={aiOpen}
+            onClose={() => setAiOpen(false)}
+            activeId={activePane === "secondary" && effectiveSplitTab ? effectiveSplitTab.id : currentTabId}
+            canvasIds={canvasCardItems.map(card => card.tabId)}
+            tabs={tabs.flatMap(tab => {
+              const doc = tab.doc;
+              if (!doc || tab.loading || doc.initial.kind === "image") return [];
+              const { id } = tab;
+              return [{
+                id, docId: doc.metadata.docId, name: doc.metadata.fileName, path: tab.path,
+                version: [tab.editVersion, tab.saveStatus, tab.pdfMeta?.pageCount].join("/"),
+                read: (signal: AbortSignal) => readChatSource(doc, scrollRefs.current[id],
+                  pdfRefs.current[id], pptxRefs.current[id], signal),
+              }];
+            })}
+            onCitation={followCitation}
+            prefillPrompt={aiPrefillPrompt}
+            onClearPrefill={() => setAiPrefillPrompt(null)}
+            groupFilterPaths={aiGroupFilter?.paths ?? null}
+            groupFilterName={aiGroupFilter?.name ?? null}
+            onClearGroupFilter={() => setAiGroupFilter(null)}
+            onAiEnabledChange={setAiModelEnabled}
+          />
+        </LazyPanel>
 
-        <ToolsDrawer
-          open={toolsOpen}
-          initialToolId={toolsInitialId}
-          onClearInitialTool={() => setToolsInitialId(null)}
-          onClose={() => setToolsOpen(false)}
-          activeDocId={activeDoc?.metadata.docId ?? null}
-          activeDocKind={activeDoc?.metadata.kind ?? null}
-          activeFileName={activeDoc?.metadata.fileName ?? null}
-          activeFilePath={effectiveActiveTab.path}
-          getContextText={getContextText}
-          onPdfCitation={(path, page, snippet) => {
-            setToolsOpen(false);
-            setCanvasMode(false);
-            setPendingCitation({ path, page, snippet });
-            void loadPath(path);
-          }}
-          onOpenExportModal={() => {
-            setToolsOpen(false);
-            runAction("export");
-          }}
-          onPrintPdf={() => {
-            setToolsOpen(false);
-            runAction("print");
-          }}
-          onOpenESign={() => setEsignOpen(true)}
-          onNotify={(msg) => setToast(msg)}
-        />
+        <LazyPanel open={toolsOpen}>
+          <ToolsDrawer
+            open={toolsOpen}
+            initialToolId={toolsInitialId}
+            onClearInitialTool={() => setToolsInitialId(null)}
+            onClose={() => setToolsOpen(false)}
+            activeDocId={activeDoc?.metadata.docId ?? null}
+            activeDocKind={activeDoc?.metadata.kind ?? null}
+            activeFileName={activeDoc?.metadata.fileName ?? null}
+            activeFilePath={effectiveActiveTab.path}
+            getContextText={getContextText}
+            onPdfCitation={(path, page, snippet) => {
+              setToolsOpen(false);
+              setCanvasMode(false);
+              setPendingCitation({ path, page, snippet });
+              void loadPath(path);
+            }}
+            onOpenExportModal={() => {
+              setToolsOpen(false);
+              runAction("export");
+            }}
+            onPrintPdf={() => {
+              setToolsOpen(false);
+              runAction("print");
+            }}
+            onOpenESign={() => setEsignOpen(true)}
+            onNotify={(msg) => setToast(msg)}
+          />
+        </LazyPanel>
 
         {showStatsBar && (
           <footer className="doc-stats-bar" aria-label="Document status and statistics">
@@ -6091,29 +6167,33 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         onSwitchMode={setPaletteMode}
       />
 
-      <GlobalSearchModal
-        open={globalSearchOpen}
-        onClose={() => setGlobalSearchOpen(false)}
-        defaultFolderPath={defaultSearchFolder}
-        onSelectHit={handleSelectSearchHit}
-      />
+      <LazyPanel open={globalSearchOpen}>
+        <GlobalSearchModal
+          open={globalSearchOpen}
+          onClose={() => setGlobalSearchOpen(false)}
+          defaultFolderPath={defaultSearchFolder}
+          onSelectHit={handleSelectSearchHit}
+        />
+      </LazyPanel>
 
-      <ExportModal
-        open={exportModalOpen}
-        onClose={() => setExportModalOpen(false)}
-        docId={activeDoc?.metadata.docId ?? null}
-        docKind={activeDoc?.metadata.kind ?? null}
-        fileName={activeDoc?.metadata.fileName ?? null}
-        filePath={effectiveActiveTab.path}
-        initialMode={exportModalMode}
-        initialGroupId={exportModalGroupId}
-        openFiles={batchExportOpenFiles}
-        groups={workspaceGroups.groups}
-        onExportHtml={exportActiveDocumentHtml}
-        onPrintPdf={() => runAction("print")}
-        onSuccess={announceSave}
-        onNotify={(msg) => setToast(msg)}
-      />
+      <LazyPanel open={exportModalOpen}>
+        <ExportModal
+          open={exportModalOpen}
+          onClose={() => setExportModalOpen(false)}
+          docId={activeDoc?.metadata.docId ?? null}
+          docKind={activeDoc?.metadata.kind ?? null}
+          fileName={activeDoc?.metadata.fileName ?? null}
+          filePath={effectiveActiveTab.path}
+          initialMode={exportModalMode}
+          initialGroupId={exportModalGroupId}
+          openFiles={batchExportOpenFiles}
+          groups={workspaceGroups.groups}
+          onExportHtml={exportActiveDocumentHtml}
+          onPrintPdf={() => runAction("print")}
+          onSuccess={announceSave}
+          onNotify={(msg) => setToast(msg)}
+        />
+      </LazyPanel>
 
       <FileInfoPanel
         open={fileInfoOpen}
@@ -6182,36 +6262,42 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       />
 
       {activeDoc?.initial.kind === "pdf" && (
-        <PdfESignModal
-          open={esignOpen}
-          fileName={activeDoc.metadata.fileName}
-          filePath={effectiveActiveTab.path}
-          loadPdfBytes={() => {
-            const handle = pdfRefs.current[currentTabId];
-            if (!handle) return Promise.reject(new Error("PDF viewer is not ready."));
-            return handle.getBytes();
-          }}
-          onClose={() => setEsignOpen(false)}
-          onSuccess={(msg) => setToast(msg)}
-        />
+        <LazyPanel open={esignOpen}>
+          <PdfESignModal
+            open={esignOpen}
+            fileName={activeDoc.metadata.fileName}
+            filePath={effectiveActiveTab.path}
+            loadPdfBytes={() => {
+              const handle = pdfRefs.current[currentTabId];
+              if (!handle) return Promise.reject(new Error("PDF viewer is not ready."));
+              return handle.getBytes();
+            }}
+            onClose={() => setEsignOpen(false)}
+            onSuccess={(msg) => setToast(msg)}
+          />
+        </LazyPanel>
       )}
 
-      <ConnectAiModal
-        open={connectAiOpen}
-        onClose={() => setConnectAiOpen(false)}
-        activeFileName={activeDoc?.metadata.fileName ?? null}
-        activeFilePath={effectiveActiveTab.path}
-        groupScope={connectAiGroupScope}
-        initialScopeMode={connectAiScopeMode}
-        onOpenChat={() => setAiOpen(true)}
-        onNotify={(msg) => setToast(msg)}
-      />
+      <LazyPanel open={connectAiOpen}>
+        <ConnectAiModal
+          open={connectAiOpen}
+          onClose={() => setConnectAiOpen(false)}
+          activeFileName={activeDoc?.metadata.fileName ?? null}
+          activeFilePath={effectiveActiveTab.path}
+          groupScope={connectAiGroupScope}
+          initialScopeMode={connectAiScopeMode}
+          onOpenChat={() => setAiOpen(true)}
+          onNotify={(msg) => setToast(msg)}
+        />
+      </LazyPanel>
 
-      <AboutModal
-        open={aboutOpen}
-        initialTab={aboutTab}
-        onClose={() => setAboutOpen(false)}
-      />
+      <LazyPanel open={aboutOpen}>
+        <AboutModal
+          open={aboutOpen}
+          initialTab={aboutTab}
+          onClose={() => setAboutOpen(false)}
+        />
+      </LazyPanel>
 
       <ConfirmCloseModal
         fileName={pendingCloseTab ? tabDisplayTitle(pendingCloseTab) : null}

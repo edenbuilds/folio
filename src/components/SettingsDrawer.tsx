@@ -342,7 +342,7 @@ export function SettingsDrawer({
                   <InfoIcon size={14} />
                   <span>About Folio &amp; Acknowledgements</span>
                 </span>
-                <span className="kbd-pill">v0.3.0</span>
+                <span className="kbd-pill">v0.3.1</span>
               </button>
             </div>
           </section>
