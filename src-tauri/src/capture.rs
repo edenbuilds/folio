@@ -18,6 +18,18 @@ pub fn is_capture_mode() -> bool {
 }
 
 #[tauri::command]
+pub fn is_capture_round3() -> bool {
+    let enabled = matches!(
+        std::env::var("FOLIO_CAPTURE_ROUND3").as_deref(),
+        Ok("1") | Ok("true")
+    );
+    if enabled {
+        eprintln!("[capture-rs] is_capture_round3 -> true");
+    }
+    enabled
+}
+
+#[tauri::command]
 pub fn capture_log(message: String) {
     eprintln!("[capture-ui] {message}");
 }
@@ -141,10 +153,15 @@ pub async fn capture_window_snapshot(app: AppHandle, output_path: String) -> Res
         let bounds = wk_webview.bounds();
         eprintln!("[capture-rs] wk_webview bounds: {}x{}", bounds.size.width, bounds.size.height);
         let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        let snapshot_width = if bounds.size.width > 1.0 {
+            bounds.size.width
+        } else {
+            1440.0
+        };
         unsafe {
             config.setAfterScreenUpdates(true);
-            // Set snapshotWidth in points so WKWebView renders at native 2x Retina backing scale (2880x1800).
-            config.setSnapshotWidth(Some(&NSNumber::new_f64(1440.0)));
+            // Set snapshotWidth in points to match current WKWebView width at native 2x Retina backing scale.
+            config.setSnapshotWidth(Some(&NSNumber::new_f64(snapshot_width)));
         }
 
         let tx_cb = tx.clone();

@@ -11,6 +11,14 @@ export async function isCaptureMode(): Promise<boolean> {
   }
 }
 
+export async function isCaptureRound3(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("is_capture_round3");
+  } catch {
+    return false;
+  }
+}
+
 export async function seedCaptureLocalStorage(): Promise<void> {
   const home = await invoke<string>("capture_home_dir");
   const samplesDir = `${home}/Documents/Documents - M5/folio-samples`;
@@ -115,6 +123,24 @@ function setInputValue(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
+  const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  proto?.set?.call(textarea, value);
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  textarea.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function installSafePointerCapture(): void {
+  const orig = Element.prototype.setPointerCapture;
+  Element.prototype.setPointerCapture = function (pointerId: number) {
+    try {
+      orig.call(this, pointerId);
+    } catch {
+      // Synthetic PointerEvents in capture mode have no active hardware pointer.
+    }
+  };
+}
+
 function clickTabByTitle(substring: string): boolean {
   const tabs = Array.from(document.querySelectorAll<HTMLElement>('.tab-strip [role="tab"]'));
   const target = tabs.find((t) => (t.textContent ?? "").includes(substring));
@@ -204,16 +230,19 @@ function flushAnimations(): void {
   }
 }
 
-async function snap(filename: string): Promise<void> {
+async function snapTo(relPath: string): Promise<void> {
   ensureSolidChrome();
   await waitFontsReady();
   await waitFrames(4);
   flushAnimations();
   await sleep(60);
-  const relPath = `docs/screenshots/raw/${filename}`;
-  log(`snapping ${filename}...`);
+  log(`snapping ${relPath}...`);
   const result = await invoke<string>("capture_window_snapshot", { outputPath: relPath });
   log(`saved ${result}`);
+}
+
+async function snap(filename: string): Promise<void> {
+  await snapTo(`docs/screenshots/raw/${filename}`);
 }
 
 function installCaptureRafPump(): void {
@@ -253,6 +282,294 @@ function installCaptureRafPump(): void {
   };
 }
 
+async function runRound3CaptureShots(): Promise<void> {
+  const outDir = "docs/screenshots/round3";
+  const framesDir = `${outDir}/gif-frames`;
+  installSafePointerCapture();
+
+  await log("Starting Round 3 verification capture...");
+  await invoke("resize_capture_window", { width: 1440, height: 900 });
+  ensureSolidChrome();
+  await waitFontsReady();
+  await sleep(400);
+  await setThemeMode("light");
+
+  const home = await invoke<string>("capture_home_dir");
+  const samplesDir = `${home}/Documents/Documents - M5/folio-samples`;
+
+  // Open 4 real sample docs (read-only; never modify sample files)
+  await openSample(`${samplesDir}/folio-markdown-showcase.md`, "folio-markdown-showcase.md");
+  await waitFor(
+    "markdown mermaid + katex rendered",
+    () => {
+      const pane = getActivePane();
+      return Boolean(pane?.querySelector(".mermaid-diagram svg") && pane?.querySelector(".katex"));
+    },
+    20_000
+  );
+
+  await openSample(`${samplesDir}/calibre-demo.docx`, "calibre-demo.docx");
+  await waitFor(
+    "docx rendered",
+    () => Boolean(getActivePane()?.querySelector(".docx-page")),
+    15_000
+  );
+
+  await openSample(`${samplesDir}/arxiv-1706.03762.pdf`, "arxiv-1706.03762.pdf");
+  await waitFor(
+    "pdf canvas rendered",
+    () => {
+      const pane = getActivePane();
+      if (!pane) return false;
+      const canvases = Array.from(pane.querySelectorAll<HTMLCanvasElement>("canvas"));
+      const rendered = pane.querySelector(".pdf-page-container")?.getAttribute("data-rendered-page");
+      return Boolean(rendered) && canvases.some((c) => c.width > 300 && c.height > 300);
+    },
+    20_000,
+    400
+  );
+
+  await openSample(`${samplesDir}/seaborn-penguins.csv`, "seaborn-penguins.csv");
+  await waitFor(
+    "csv grid rendered",
+    () => Boolean(getActivePane()?.querySelector(".tabular-viewport .tabular-header-cell")),
+    15_000
+  );
+
+  // r3-01: Sorted + filtered grid on seaborn-penguins.csv
+  {
+    const pane = getActivePane();
+    const initialCountText = pane?.querySelector(".tabular-count-pill")?.textContent ?? "";
+    const headers = Array.from(pane?.querySelectorAll<HTMLElement>(".tabular-header-cell") ?? []);
+    const sortTarget = headers[2] ?? headers[0];
+    sortTarget?.click();
+    await sleep(200);
+    const filterInput = pane?.querySelector<HTMLInputElement>(
+      'input.tabular-filter-input[aria-label="Quick filter rows across all columns"]'
+    );
+    if (filterInput) {
+      setInputValue(filterInput, "Adelie");
+    }
+    await waitFor(
+      "csv filtered rows updated",
+      () => {
+        const text = getActivePane()?.querySelector(".tabular-count-pill")?.textContent ?? "";
+        return text.includes("Showing ") && text !== initialCountText;
+      },
+      10_000,
+      200
+    );
+    await sleep(250);
+    await snapTo(`${outDir}/r3-01-sorted-filtered-grid.png`);
+
+    // Clear filter and sort
+    const clearBtn = Array.from(getActivePane()?.querySelectorAll<HTMLButtonElement>(".tabular-filter-bar button") ?? [])
+      .find((b) => b.textContent?.trim() === "Clear");
+    if (clearBtn) {
+      clearBtn.click();
+    } else if (filterInput) {
+      setInputValue(filterInput, "");
+    }
+    await sleep(150);
+  }
+
+  // r3-02: Narrow 760x680 layout on folio-markdown-showcase.md
+  clickTabByTitle("folio-markdown-showcase.md");
+  await waitFor(
+    "markdown tab active for narrow shot",
+    () => Boolean(document.querySelector(".toolbar-title")?.textContent?.includes("folio-markdown-showcase.md")),
+    5_000
+  );
+  await invoke("resize_capture_window", { width: 760, height: 680 });
+  await sleep(350);
+  await snapTo(`${outDir}/r3-02-narrow-760px.png`);
+  await invoke("resize_capture_window", { width: 1440, height: 900 });
+  await sleep(350);
+
+  // r3-03: Workspace Canvas mode with Auto-Arrange + Fit All
+  const canvasToggleBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Workspace Canvas"]');
+  canvasToggleBtn?.click();
+  await waitFor(
+    "workspace canvas visible",
+    () => Boolean(document.querySelector(".workspace-canvas")),
+    5_000
+  );
+  const autoArrangeBtn = Array.from(document.querySelectorAll<HTMLButtonElement>(".canvas-controls button"))
+    .find((b) => b.textContent?.trim() === "Auto-Arrange");
+  autoArrangeBtn?.click();
+  await sleep(200);
+  const fitAllBtn = Array.from(document.querySelectorAll<HTMLButtonElement>(".canvas-controls button"))
+    .find((b) => b.textContent?.trim() === "Fit All");
+  fitAllBtn?.click();
+  await sleep(400);
+  await snapTo(`${outDir}/r3-03-workspace-canvas.png`);
+
+  // Canvas Drag-and-Drop GIF frames (frame-00.png through frame-15.png, 16 frames total)
+  {
+    const viewport = document.querySelector<HTMLElement>(".workspace-canvas");
+    const cards = Array.from(document.querySelectorAll<HTMLElement>(".canvas-card"));
+    if (viewport && cards.length >= 2) {
+      const card0 = cards[0];
+      const card1 = cards[1];
+      const header0 = card0.querySelector<HTMLElement>(".canvas-card-header") ?? card0;
+      const r0 = header0.getBoundingClientRect();
+      const r1 = card1.getBoundingClientRect();
+
+      const startX = r0.left + r0.width * 0.5;
+      const startY = r0.top + r0.height * 0.5;
+      const endX = r1.left + r1.width * 0.35;
+      const endY = r1.top + r1.height * 0.35;
+
+      const makePointerEvent = (type: string, x: number, y: number, buttons: number) =>
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+          button: 0,
+          buttons,
+          clientX: x,
+          clientY: y,
+        });
+
+      const pad = (n: number) => String(n).padStart(2, "0");
+
+      // frame-00: initial resting state before drag
+      await snapTo(`${framesDir}/frame-${pad(0)}.png`);
+
+      // Start drag via real pointerdown on first card header
+      header0.dispatchEvent(makePointerEvent("pointerdown", startX, startY, 1));
+      await sleep(40);
+
+      // frame-01..frame-12: 12 smooth intermediate pointermove steps
+      const moveSteps = 12;
+      for (let i = 1; i <= moveSteps; i++) {
+        const t = i / moveSteps;
+        // Smoothstep easing for natural drag motion
+        const eased = t * t * (3 - 2 * t);
+        const x = startX + (endX - startX) * eased;
+        const y = startY + (endY - startY) * eased;
+        viewport.dispatchEvent(makePointerEvent("pointermove", x, y, 1));
+        await sleep(40);
+        await snapTo(`${framesDir}/frame-${pad(i)}.png`);
+      }
+
+      // frame-13: release pointer so 24px snap + collision avoidance runs
+      viewport.dispatchEvent(makePointerEvent("pointerup", endX, endY, 0));
+      await sleep(60);
+      await snapTo(`${framesDir}/frame-${pad(13)}.png`);
+
+      // frame-14..frame-15: 2 settle frames
+      await sleep(140);
+      await snapTo(`${framesDir}/frame-${pad(14)}.png`);
+      await sleep(140);
+      await snapTo(`${framesDir}/frame-${pad(15)}.png`);
+    } else {
+      log(`WARN skipped GIF frames (canvas cards found: ${cards.length})`);
+    }
+  }
+
+  // Exit Workspace Canvas mode
+  const doneCanvasBtn = Array.from(document.querySelectorAll<HTMLButtonElement>(".canvas-controls button"))
+    .find((b) => b.textContent?.trim() === "Done");
+  if (doneCanvasBtn) {
+    doneCanvasBtn.click();
+  } else {
+    canvasToggleBtn?.click();
+  }
+  await waitFor("workspace canvas closed", () => !document.querySelector(".workspace-canvas"), 5_000);
+  await sleep(250);
+
+  // r3-04: Tools Drawer open
+  document.querySelector<HTMLButtonElement>('button[aria-label="Document Tools"]')?.click();
+  await waitFor(
+    "tools drawer open",
+    () => Boolean(document.querySelector('.side-drawer.is-open[aria-label="Document Tools"]')),
+    5_000
+  );
+  await sleep(300);
+  await snapTo(`${outDir}/r3-04-tools-panel.png`);
+
+  // r3-05: Switch to arxiv-1706.03762.pdf and open Inspect PDF inside Tools Drawer
+  clickTabByTitle("arxiv-1706.03762.pdf");
+  await waitFor(
+    "pdf tab active for inspection",
+    () => Boolean(document.querySelector(".toolbar-title")?.textContent?.includes("arxiv-1706.03762.pdf")),
+    5_000
+  );
+  await sleep(250);
+  const inspectCard = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.side-drawer.is-open[aria-label="Document Tools"] .tool-card')
+  ).find((btn) => (btn.textContent ?? "").includes("Inspect PDF"));
+  inspectCard?.click();
+  await waitFor(
+    "pdf inspection result rendered",
+    () => {
+      const summary = document.querySelector(".inspection-summary .inspection-badge");
+      const hasOutput = Boolean(
+        document.querySelector('textarea[aria-label="Extracted Markdown"]') ||
+          document.querySelector(".inspection-table")
+      );
+      return Boolean(summary && hasOutput);
+    },
+    25_000,
+    300
+  );
+  await sleep(300);
+  await snapTo(`${outDir}/r3-05-inspect-pdf.png`);
+  document.querySelector<HTMLButtonElement>('button[aria-label="Close document tools"]')?.click();
+  await waitFor(
+    "tools drawer closed",
+    () => !document.querySelector('.side-drawer.is-open[aria-label="Document Tools"]'),
+    5_000
+  );
+  await sleep(250);
+
+  // r3-06: Document Chat drawer (Local Index Only, Open Tabs scope, query + citation chips)
+  document.querySelector<HTMLButtonElement>('button[aria-label="Chat with Documents"]')?.click();
+  await waitFor(
+    "document chat drawer open",
+    () => Boolean(document.querySelector(".chat-drawer.is-open")),
+    5_000
+  );
+  const openTabsScopeBtn = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.chat-drawer [aria-label="Document scope"] button')
+  ).find((b) => b.textContent?.trim() === "Open Tabs");
+  openTabsScopeBtn?.click();
+  await waitFor(
+    "document chat index ready",
+    () => {
+      const status = document.querySelector(".chat-drawer .chat-count")?.textContent ?? "";
+      return status.includes("doc") && status.includes("chunk") && !status.includes("Indexing");
+    },
+    20_000,
+    300
+  );
+  const composer = document.querySelector<HTMLTextAreaElement>('.chat-drawer textarea[aria-label="Question"]');
+  if (composer) {
+    setTextareaValue(composer, "attention transformer");
+  }
+  await sleep(100);
+  const askBtn = document.querySelector<HTMLButtonElement>('.chat-drawer form.chat-compose button[type="submit"]');
+  askBtn?.click();
+  await waitFor(
+    "document chat answer with citation chips",
+    () => {
+      const turns = document.querySelectorAll(".chat-drawer .chat-turn").length;
+      const sources = document.querySelectorAll(".chat-drawer .chat-source").length;
+      return turns > 0 && sources > 0;
+    },
+    10_000,
+    200
+  );
+  await sleep(300);
+  await snapTo(`${outDir}/r3-06-document-chat.png`);
+
+  await log("Round 3 capture complete (6 PNGs + 16 GIF frames).");
+}
+
 export async function runCaptureShots(): Promise<void> {
   let exitCode = 0;
   installCaptureRafPump();
@@ -263,6 +580,10 @@ export async function runCaptureShots(): Promise<void> {
     void invoke("capture_log", { message: `UNHANDLED REJECTION: ${String(ev.reason)}` }).catch(() => {});
   });
   try {
+    if (await isCaptureRound3()) {
+      await runRound3CaptureShots();
+      return;
+    }
     await log("Starting App Store screenshot capture...");
     await invoke("resize_capture_window", { width: 1440, height: 900 });
     await log("Window resized to 1440x900");
