@@ -2317,6 +2317,73 @@ pub async fn export_document_as(
     .map_err(|e| format!("Export worker panicked: {e}"))?
 }
 
+#[cfg(all(feature = "byok", target_os = "macos"))]
+mod chat_keychain {
+    use security_framework::passwords;
+
+    const SERVICE: &str = "com.folio.app.chat";
+    const ACCOUNT: &str = "openai-compatible-api-key";
+    const ITEM_NOT_FOUND: i32 = -25300;
+
+    pub fn set(key: &str) -> Result<(), String> {
+        passwords::set_generic_password(SERVICE, ACCOUNT, key.as_bytes())
+            .map_err(|_| "Could not save the key in macOS Keychain.".into())
+    }
+
+    pub fn read() -> Result<Option<String>, String> {
+        match passwords::get_generic_password(SERVICE, ACCOUNT) {
+            Ok(bytes) => String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|_| "Invalid stored key.".into()),
+            Err(e) if e.code() == ITEM_NOT_FOUND => Ok(None),
+            Err(_) => Err("Could not read macOS Keychain.".into()),
+        }
+    }
+
+    pub fn delete() -> Result<(), String> {
+        match passwords::delete_generic_password(SERVICE, ACCOUNT) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == ITEM_NOT_FOUND => Ok(()),
+            Err(_) => Err("Could not remove the key from macOS Keychain.".into()),
+        }
+    }
+}
+
+#[cfg(not(all(feature = "byok", target_os = "macos")))]
+mod chat_keychain {
+    pub fn set(_: &str) -> Result<(), String> {
+        Err("Keychain is unavailable in this build.".into())
+    }
+    pub fn read() -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    pub fn delete() -> Result<(), String> {
+        Err("Keychain is unavailable in this build.".into())
+    }
+}
+
+#[cfg(feature = "byok")]
+pub(crate) use chat_keychain::read as read_chat_key;
+
+#[tauri::command]
+pub async fn chat_keychain_set(key: String) -> std::result::Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() || key.contains(char::is_control) {
+        return Err("Enter a valid API key.".into());
+    }
+    chat_keychain::set(key)
+}
+
+#[tauri::command]
+pub async fn chat_keychain_status() -> std::result::Result<bool, String> {
+    chat_keychain::read().map(|key| key.is_some())
+}
+
+#[tauri::command]
+pub async fn chat_keychain_delete() -> std::result::Result<(), String> {
+    chat_keychain::delete()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

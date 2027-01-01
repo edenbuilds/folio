@@ -13,6 +13,8 @@ import {
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import { headingSelector, proseRoot, readChatSource } from "./lib/chatSources";
+import type { DocCitation } from "./lib/docIndex";
 import { AiDrawer } from "./components/AiDrawer";
 import { CommandPalette, type PaletteItem, type PaletteMode } from "./components/CommandPalette";
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
@@ -22,6 +24,7 @@ import {
   AlertIcon,
   ArrowRightIcon,
   CanvasGridIcon,
+  ChatIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -46,7 +49,6 @@ import {
   SettingsIcon,
   SidebarIcon,
   SplitViewIcon,
-  TerminalIcon,
   ThemeModeIcon,
   ToolsIcon,
   ZoomInIcon,
@@ -1695,6 +1697,53 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     [setActiveTabId, updateTab, loadPath]
   );
 
+  const toggleChat = useCallback(() => {
+    setSettingsOpen(false);
+    setToolsOpen(false);
+    setPaletteOpen(false);
+    setJumpOpen(false);
+    setAiOpen(open => !open);
+  }, []);
+
+  const followCitation = (citation: DocCitation) => {
+    const tab = tabs.find(t => t.doc?.metadata.docId === citation.docId);
+    if (!tab) {
+      setToast("Source closed or reloaded. Re-index and ask again.");
+      return;
+    }
+    const { id } = tab;
+    setCanvasMode(false);
+    setAiOpen(false);
+    if (id === effectiveSplitTab?.id) setSplitTabId(currentTabId);
+    setActivePane("primary");
+    setActiveTabId(id);
+    const sheet = tab.doc?.metadata.sheets.find(s => s.name === citation.sheetName);
+    updateTab(id, t => ({ ...t, searchQuery: "", activeSheetIndex: sheet?.index ?? t.activeSheetIndex }));
+    requestAnimationFrame(() => {
+      const panel = scrollRefs.current[id];
+      panel?.focus({ preventScroll: true });
+      if (citation.page !== undefined) {
+        pdfRefs.current[id]?.jumpToPage(citation.page);
+      } else if (citation.slideIndex !== undefined) {
+        pptxRefs.current[id]?.jumpToSlide(citation.slideIndex + 1);
+      } else if (citation.headingIndex !== undefined) {
+        const root = proseRoot(panel);
+        const heading = (citation.headingId && root?.querySelector(`#${CSS.escape(citation.headingId)}`))
+          || root?.querySelectorAll(headingSelector)[citation.headingIndex];
+        if (heading && panel) {
+          if (tab.editMode) heading.scrollIntoView({ block: "center" });
+          else {
+            // The translucent toolbar overlays the first part of the scroll panel.
+            const inset = parseFloat(getComputedStyle(panel).paddingTop) + 16;
+            panel.scrollTop += heading.getBoundingClientRect().top - panel.getBoundingClientRect().top - inset;
+          }
+        }
+      } else if (!sheet && panel) {
+        panel.scrollTop = 0;
+      }
+    });
+  };
+
   // Keep the native listeners installed while React state changes.
   const runAction = useEffectEvent((action: string) => {
     if (pendingCloseTabId) return;
@@ -1767,6 +1816,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           .catch((err) => setBannerError(formatError(err)));
         break;
       }
+      case "document-chat": toggleChat(); break;
       case "settings": setPaletteOpen(false); setAiOpen(false); setToolsOpen(false); setSettingsOpen(true); break;
       case "document-tools":
         setPaletteOpen(false);
@@ -2079,11 +2129,6 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       if (mod && e.altKey && key === "g" && active?.doc) {
         e.preventDefault();
         setJumpOpen((v) => !v);
-      } else if (mod && key === "j") {
-        e.preventDefault();
-        setSettingsOpen(false);
-        setToolsOpen(false);
-        setAiOpen((v) => !v);
       } else if ((mod && e.key === "/") || (!mod && !e.altKey && e.key === "?" && !editable)) {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -2567,18 +2612,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         onSelect: () => setShortcutsOpen(true),
       },
       {
-        id: "act:ai",
+        id: "act:document-chat",
         group: "Actions",
         category: "Tools",
-        label: "Toggle AI Assistant (BYOK)",
-        keywords: "summarize prompt ollama openai",
-        shortcut: ["Cmd", "J"],
-        icon: <TerminalIcon size={14} />,
-        onSelect: () => {
-          setSettingsOpen(false);
-          setToolsOpen(false);
-          setAiOpen((v) => !v);
-        },
+        label: "Chat with Documents...",
+        keywords: "pdf search index summarize prompt ollama openai",
+        shortcut: ["Cmd", "Shift", "J"],
+        icon: <ChatIcon size={14} />,
+        onSelect: toggleChat,
       },
       {
         id: "act:print",
@@ -2654,6 +2695,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     handleCopyStyledHtml,
     handleZoom,
     toggleFormatSidebar,
+    toggleChat,
   ]);
 
   const effectiveSidebarOpen = sidebarOpen && !focusMode;
@@ -3464,6 +3506,16 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                 title={`Appearance: ${themeModeLabel(themeSettings.themeMode)} (Cmd+Shift+D)`}
               >
                 <ThemeModeIcon mode={themeSettings.themeMode} size={15} />
+              </button>
+              <button
+                className={`toolbar-icon-btn ${aiOpen ? "is-active" : ""}`}
+                type="button"
+                onClick={toggleChat}
+                aria-label="Chat with Documents"
+                aria-pressed={aiOpen}
+                title="Chat with Documents (Cmd+Shift+J)"
+              >
+                <ChatIcon />
               </button>
               <button
                 className={`toolbar-icon-btn ${toolsOpen ? "is-active" : ""}`}
@@ -4457,10 +4509,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           onChange={setThemeSettings}
           onClose={() => setSettingsOpen(false)}
           onCopyStyledHtml={handleCopyStyledHtml}
-          onOpenAi={() => {
-            setSettingsOpen(false);
-            setAiOpen(true);
-          }}
+          onOpenAi={toggleChat}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           canExportHtml={canExportHtml}
         />
@@ -4468,7 +4517,20 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         <AiDrawer
           open={aiOpen}
           onClose={() => setAiOpen(false)}
-          getContextText={getContextText}
+          activeId={activePane === "secondary" && effectiveSplitTab ? effectiveSplitTab.id : currentTabId}
+          canvasIds={canvasCardItems.map(card => card.tabId)}
+          tabs={tabs.flatMap(tab => {
+            const doc = tab.doc;
+            if (!doc || tab.loading || doc.initial.kind === "image") return [];
+            const { id } = tab;
+            return [{
+              id, docId: doc.metadata.docId, name: doc.metadata.fileName,
+              version: [tab.editVersion, tab.saveStatus, tab.pdfMeta?.pageCount].join("/"),
+              read: (signal: AbortSignal) => readChatSource(doc, scrollRefs.current[id],
+                pdfRefs.current[id], pptxRefs.current[id], signal),
+            }];
+          })}
+          onCitation={followCitation}
         />
 
         <ToolsDrawer

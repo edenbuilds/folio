@@ -9,6 +9,7 @@ This file documents third-party dependency licenses verified from lockfiles in t
 
 | Package | Version | License | Notes |
 | --- | --- | --- | --- |
+| `@fontsource-variable/plus-jakarta-sans` | locked in `package-lock.json` | OFL-1.1 | Local UI font, license bundled in `public/Plus-Jakarta-Sans-LICENSE.txt` |
 | `@tanstack/react-virtual` | locked in `package-lock.json` | MIT | Virtualized grid |
 | `@tauri-apps/api` | `2.13.0` | Apache-2.0 OR MIT | Tauri IPC runtime |
 | `@tauri-apps/plugin-dialog` | `2.9.0` | MIT OR Apache-2.0 | Native file picker binding |

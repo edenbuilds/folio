@@ -6,7 +6,7 @@ import {
   type ThemeMode,
   type UserThemeSettings,
 } from "../themes/presets";
-import { CloseIcon, KeyboardIcon, TerminalIcon } from "./Icons";
+import { CloseIcon, KeyboardIcon, ChatIcon } from "./Icons";
 
 interface SwitchRowProps {
   id: string;
@@ -17,7 +17,7 @@ interface SwitchRowProps {
   shortcut?: string[];
 }
 
-function MacSwitchRow({ id, label, description, checked, onToggle, shortcut }: SwitchRowProps) {
+export function MacSwitchRow({ id, label, description, checked, onToggle, shortcut }: SwitchRowProps) {
   return (
     <div className="drawer-switch-row">
       <div className="drawer-switch-copy">
@@ -284,10 +284,10 @@ export function SettingsDrawer({
                 }}
               >
                 <span className="drawer-link-left">
-                  <TerminalIcon size={14} />
-                  <span>AI Assistant (BYOK)</span>
+                  <ChatIcon size={14} />
+                  <span>Document Chat</span>
                 </span>
-                <kbd className="kbd-pill">Cmd+J</kbd>
+                <kbd className="kbd-pill">Cmd+Shift+J</kbd>
               </button>
               <button
                 className="drawer-link-row"
@@ -305,7 +305,7 @@ export function SettingsDrawer({
               </button>
             </div>
             <p className="drawer-hint">
-              BYOK assistant connects only when you click Run. API keys are stored in macOS Keychain.
+              Document Chat searches locally. Model connections are off by default.
             </p>
           </section>
 

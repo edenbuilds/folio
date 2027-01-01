@@ -187,20 +187,17 @@ export async function promptSaveAs(args: {
 
 export const byokAvailable = () => invoke<boolean>("byok_available");
 
-export const byokSetKey = (provider: string, apiKey: string) =>
-  invoke<void>("byok_set_key", { provider, apiKey });
+export const chatKeychainSet = (key: string) => invoke<void>("chat_keychain_set", { key });
+export const chatKeychainStatus = () => invoke<boolean>("chat_keychain_status");
+export const chatKeychainDelete = () => invoke<void>("chat_keychain_delete");
 
-export const byokHasKey = (provider: string) =>
-  invoke<boolean>("byok_has_key", { provider });
+export const detectOllama = () =>
+  invoke<{ available: boolean; models: string[] }>("detect_ollama");
 
-export const byokDeleteKey = (provider: string) =>
-  invoke<void>("byok_delete_key", { provider });
-
-export const byokComplete = (req: {
-  provider: string;
-  baseUrl: string;
+export const chatWithEndpoint = (args: {
+  endpointUrl: string;
   model: string;
-  prompt: string;
-  context: string;
-}) =>
-  invoke<{ text: string; model: string; contextChars: number }>("byok_complete", { req });
+  systemPrompt: string;
+  userPrompt: string;
+  useKeychain: boolean;
+}) => invoke<string>("chat_with_endpoint", args);

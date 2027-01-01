@@ -67,7 +67,7 @@ See [BENCHMARKS.md](BENCHMARKS.md) for host details and reproduction scripts, an
 - **Word Documents (`.docx`):** Pure-Rust `zip` + `quick-xml` reader with headings, paragraphs, tables, basic inline styles, and safe raster image handling with zip-slip and decompression guards.
 - **PDF (`.pdf`):** Byte-range streaming over a custom `docstream://` protocol to a self-hosted local `pdfjs-dist` worker.
 - **In-Memory Draft Mode:** Lazy-loaded Tiptap editor on Markdown files so you can draft edits without mutating read-only originals, then copy HTML or ProseMirror JSON.
-- **Optional BYOK AI Panel (OSS build only):** Connect local Ollama/MLX or OpenAI-compatible endpoints (OpenAI, OpenRouter, DeepSeek). API keys are stored only in macOS Keychain and stripped completely from Mac App Store (`mas`) builds.
+- **Document Chat** searches the current tab, open tabs or Workspace Canvas offline. Select an excerpt to jump to its page, section, slide or sheet. In OSS, enable a model to discover local Ollama models or configure an OpenAI-compatible endpoint. Send shares your question and matching excerpts with the selected model. API keys are stored only in macOS Keychain. Model connections are off at launch and excluded from Mac App Store builds.
 
 ---
 
@@ -87,7 +87,7 @@ See [BENCHMARKS.md](BENCHMARKS.md) for host details and reproduction scripts, an
 | `Cmd+Shift+D` | Cycle System / Light / Dark appearance |
 | `Space` / `Shift+Space` | Quick Look page scroll / slide advance / image zoom toggle |
 | `Cmd+/` | Keyboard shortcuts cheat-sheet |
-| `Cmd+J` | Toggle optional BYOK AI drawer (`oss` build) |
+| `Cmd+Shift+J` | Toggle Document Chat |
 
 ---
 

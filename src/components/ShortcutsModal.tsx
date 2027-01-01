@@ -66,7 +66,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Cmd", "Shift", "D"], label: "Cycle Light / Dark / System theme" },
       { keys: ["Cmd", ","], label: "Open Settings drawer" },
       { keys: ["Cmd", "Shift", "T"], label: "Toggle Document Tools drawer" },
-      { keys: ["Cmd", "J"], label: "Toggle AI assistant drawer" },
+      { keys: ["Cmd", "Shift", "J"], label: "Chat with Documents" },
       { keys: ["Cmd", "/"], label: "Toggle shortcuts sheet" },
     ],
   },

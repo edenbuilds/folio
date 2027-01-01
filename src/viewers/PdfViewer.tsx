@@ -606,6 +606,24 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     };
   }, [pageNum, scale, pageCount, revision]);
 
+  const readPageTexts = useCallback(async (signal: AbortSignal) => {
+    if (loadingTaskRef.current) await loadingTaskRef.current.promise;
+    const doc = docRef.current;
+    if (!doc) throw new Error("PDF unavailable");
+    if (pageTextsRef.current.length !== doc.numPages) {
+      const texts: string[] = [];
+      for (let p = 1; p <= doc.numPages; p++) {
+        signal.throwIfAborted();
+        const page = await doc.getPage(p);
+        texts.push(await readPageText(page.streamTextContent()));
+      }
+      signal.throwIfAborted();
+      if (docRef.current !== doc) throw new Error("PDF changed");
+      pageTextsRef.current = texts;
+    }
+    return pageTextsRef.current;
+  }, []);
+
   // Full-text search across all pages.
   useEffect(() => {
     const doc = docRef.current;
@@ -617,21 +635,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       return;
     }
 
-    let cancelled = false;
-    void (async () => {
-      if (pageTextsRef.current.length !== doc.numPages) {
-        const texts: string[] = [];
-        for (let p = 1; p <= doc.numPages; p++) {
-          if (cancelled) return;
-          const page = await doc.getPage(p);
-          if (cancelled) return;
-          texts.push(await readPageText(page.streamTextContent()));
-        }
-        if (cancelled) return;
-        pageTextsRef.current = texts;
-      }
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readPageTexts(signal).then((texts) => {
+      if (signal.aborted) return;
       const hits: SearchHit[] = [];
-      pageTextsRef.current.forEach((txt, idx) => {
+      texts.forEach((txt, idx) => {
         const lower = txt.toLowerCase();
         let pos = 0;
         while ((pos = lower.indexOf(q, pos)) !== -1) {
@@ -647,17 +656,17 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       } else {
         onMatchStateChange?.({ currentMatch: 0, totalMatches: 0 });
       }
-    })().catch((err) => {
-      if (cancelled) return;
+    }).catch((err) => {
+      if (signal.aborted) return;
       setSearchHits([]);
       onMatchStateChange?.({ currentMatch: 0, totalMatches: 0 });
       console.warn("PDF search unavailable", err);
     });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [searchQuery, pageCount, revision, onMatchStateChange]);
+  }, [searchQuery, pageCount, revision, onMatchStateChange, readPageTexts]);
 
   const jumpHit = useCallback(
     (delta: number) => {
@@ -840,6 +849,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       },
       nextMatch: () => jumpHit(1),
       prevMatch: () => jumpHit(-1),
+      readPageTexts,
       jumpToPage: (target: number) => {
         if (pageCount <= 0) return;
         const clamped = Math.min(pageCount, Math.max(1, target));
@@ -854,7 +864,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       toggleThumbs: () => setThumbsOpen((v) => !v),
       scrollPage: scrollStagePage,
     }),
-    [docId, ensureBytesLoaded, markDirty, jumpHit, pageCount, reorderPage, updateScale, scrollStagePage]
+    [docId, readPageTexts, ensureBytesLoaded, markDirty, jumpHit, pageCount, reorderPage, updateScale, scrollStagePage]
   );
 
   const commitPageJump = () => {

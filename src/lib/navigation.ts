@@ -35,6 +35,7 @@ export function shortcutAction(
         w: "close-window",
         s: "save-as",
         t: "document-tools",
+        j: "document-chat",
         g: "toggle-canvas",
         d: "appearance",
         p: "print",

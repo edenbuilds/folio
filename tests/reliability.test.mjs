@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildIndex, citationLabel, citedSources, groundedPrompt, queryIndex, selectScope } from "../src/lib/docIndex.ts";
 import { describeOpenError } from "../src/lib/format.ts";
 import { renderMarkdownPreviewHtml } from "../src/lib/markdownLite.ts";
 import { fuzzyScore, reorderTabs, shortcutAction } from "../src/lib/navigation.ts";
@@ -392,4 +393,98 @@ test("PII separates phone and card columns and rejects 20 grouped digits", async
   assert.deepEqual(findPii(line).map(m => [m.category, line.slice(m.start, m.end)]),
     [["Phone", "+44 20 7946 0958"], ["Credit Card", "4111 1111 1111 1111"]]);
   assert.deepEqual(findPii("1234 5678 9012 3456 7890"), []);
+});
+
+const paper = { docId: "p", fileName: "paper.pdf", kind: "pdf", pages: ["Abstract", "   ", "Sparse matrix"] };
+
+test("PDF citations count empty pages without indexing them", () => {
+  const chunks = buildIndex([paper]);
+  assert.deepEqual(chunks.map(c => c.citation.page), [1, 3]);
+  assert.deepEqual(queryIndex(chunks, "matrix")[0].citation,
+    { docId: "p", fileName: "paper.pdf", label: "p. 3", page: 3 });
+});
+
+test("Markdown and DOCX headings preserve preambles and duplicate titles", () => {
+  for (const kind of ["markdown", "docx"]) {
+    const chunks = buildIndex([{ docId: "m", fileName: "Notes", kind, blocks: [
+      { text: "Introduction" }, { text: "Setup", headingId: "setup" }, { text: "Local install" },
+      { text: "Setup", headingId: "setup-2" }, { text: "Remote deployment" },
+    ] }]);
+    assert.equal(chunks.length, 3);
+    assert.equal(chunks[0].citation.headingId, undefined);
+    const hit = queryIndex(chunks, "deployment")[0];
+    assert.equal(hit.citation.headingId, "setup-2");
+    assert.equal(hit.citation.headingText, "Setup");
+    assert.equal(hit.citation.label, "Section");
+    assert.doesNotMatch(hit.snippet, /Local/);
+  }
+});
+
+test("PPTX uses zero-based slide targets and human slide numbers", () => {
+  const chunks = buildIndex([{ docId: "d", fileName: "Deck.pptx", kind: "pptx", slides: ["", "Costs", "Profit"] }]);
+  const hit = queryIndex(chunks, "profit")[0];
+  assert.equal(hit.citation.slideIndex, 2);
+  assert.equal(hit.citation.label, "Slide 3");
+});
+
+test("sheet chunks retain workbook targets across long sheets and CSV headers", () => {
+  const chunks = buildIndex([{ docId: "x", fileName: "Books.xlsx", kind: "tabular", sheets: [
+    { name: "Sales", text: "Budget" }, { name: "Payroll", text: "salary ".repeat(1500) + "bonus" }
+  ] }, { docId: "c", fileName: "names.csv", kind: "tabular", sheets: [{ name: "names.csv", text: "surname" }] }]);
+  const hit = queryIndex(chunks, "bonus")[0];
+  assert.equal(hit.citation.sheetName, "Payroll");
+  assert.equal(hit.citation.label, "Sheet");
+  assert.match(hit.snippet, /bonus/);
+  assert.ok(hit.snippet.length <= 320);
+  assert.equal(queryIndex(chunks, "surname")[0].citation.docId, "c");
+});
+
+test("TF-IDF favors rare words and cosine rewards focused excerpts", () => {
+  const chunks = buildIndex([{ ...paper, pages: ["reports", "reports", "reports", "neutrino", "neutrino galaxy star"] }]);
+  assert.equal(queryIndex(chunks, "Which reports discuss neutrino?")[0].citation.page, 4);
+  assert.deepEqual(queryIndex(chunks, "neutrino").map(c => c.citation.page), [4, 5]);
+  assert.deepEqual(queryIndex(chunks, "missing"), []);
+  assert.deepEqual(queryIndex(chunks, "  ?!"), []);
+  assert.deepEqual(queryIndex(chunks, "reports", 0), []);
+});
+
+test("exact phrase wins a bag-of-words tie, with Unicode and top K", () => {
+  const chunks = buildIndex([{ ...paper, pages: ["budget café", "CAFÉ budget", ...Array(8).fill("budget")] }]);
+  assert.equal(queryIndex(chunks, "café budget", 1)[0].citation.page, 2);
+  assert.equal(queryIndex(chunks, "budget").length, 5);
+});
+
+test("current, open and canvas restrict sources before extraction", () => {
+  const tabs = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.deepEqual(selectScope(tabs, "current", "b", ["a"]), [tabs[1]]);
+  assert.deepEqual(selectScope(tabs, "current", "missing", []), []);
+  assert.deepEqual(selectScope(tabs, "open", "b", ["a"]), tabs);
+  assert.deepEqual(selectScope(tabs, "canvas", "b", ["c", "a"]), [tabs[0], tabs[2]]);
+  assert.deepEqual(selectScope(tabs, "canvas", "b", []), tabs);
+});
+
+test("Cmd+Shift+J maps to Document Chat", () => {
+  assert.equal(shortcutAction({ key: "J", metaKey: true, shiftKey: true }), "document-chat");
+});
+
+test("grounding uses ranked snippets only and validates model references", () => {
+  const hits = queryIndex(buildIndex([{ ...paper, docId: "private-session-id" }]), "sparse abstract matrix");
+  const prompt = groundedPrompt("What matches?", hits);
+  assert.match(prompt, /\[1\] paper.pdf · p. 3\nSparse matrix/);
+  assert.match(prompt, /\[2\] paper.pdf · p. 1\nAbstract/);
+  assert.doesNotMatch(prompt, /private-session-id/);
+  assert.deepEqual(citedSources("See [2] and [2], ignore [0] or [99]", hits), [2]);
+  assert.deepEqual(citedSources("No numbered claims", hits), []);
+});
+
+test("cosine uses a normalized query and unit length passage vectors", () => {
+  const chunks = buildIndex([{ ...paper, pages: ["alpha beta", "alpha", "beta"] }]);
+  const [first, second] = queryIndex(chunks, "alpha");
+  assert.equal(first.citation.page, 2);
+  assert.equal(first.score, 1);
+  assert.ok(Math.abs(second.score - Math.SQRT1_2) < 1e-9);
+});
+
+test("a CSV chip does not repeat the filename when it is also the sheet name", () => {
+  assert.equal(citationLabel({ fileName: "sales.csv", sheetName: "sales.csv", label: "Sheet" }), "sales.csv · Sheet");
 });

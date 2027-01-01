@@ -209,6 +209,7 @@ export interface TabularViewerHandle extends EditorSaveHandle, SearchNavigationH
 export interface PptxViewerHandle extends EditorSaveHandle, SearchNavigationHandle {
   nextSlide: () => void;
   prevSlide: () => void;
+  readSlideTexts: () => string[];
   jumpToSlide: (slideNum1Based: number) => void;
   reorderSlide: (fromIndex: number, toIndex: number) => void;
   getSlideCount: () => number;
@@ -226,6 +227,7 @@ export interface ImageViewerHandle extends EditorSaveHandle {
 }
 
 export interface PdfViewerHandle extends EditorSaveHandle, SearchNavigationHandle {
+  readPageTexts: (signal: AbortSignal) => Promise<string[]>;
   jumpToPage: (pageNum1Based: number) => void;
   reorderPage: (fromPage1Based: number, toPage1Based: number) => Promise<void>;
   getPageCount: () => number;

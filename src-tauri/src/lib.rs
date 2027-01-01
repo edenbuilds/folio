@@ -98,6 +98,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&action("toggle-split", "Toggle Split View", "Cmd+\\")?)
         .item(&action("toggle-canvas", "Workspace Canvas", "Cmd+Shift+G")?)
         .item(&action("toggle-focus", "Toggle Focus Mode", "Cmd+Alt+F")?)
+        .item(&action("document-chat", "Chat with Documents...", "Cmd+Shift+J")?)
         .item(&action("document-tools", "Document Tools...", "Cmd+Shift+T")?)
         .separator()
         .item(&action("zoom-in", "Zoom In", "Cmd+=")?)
@@ -542,10 +543,11 @@ pub fn run() {
         commands::read_binary_file,
         commands::write_binary_file,
         byok::byok_available,
-        byok::byok_set_key,
-        byok::byok_has_key,
-        byok::byok_delete_key,
-        byok::byok_complete,
+        commands::chat_keychain_set,
+        commands::chat_keychain_status,
+        commands::chat_keychain_delete,
+        byok::detect_ollama,
+        byok::chat_with_endpoint,
         capture::is_capture_mode,
         capture::capture_log,
         capture::capture_sleep,
@@ -584,10 +586,11 @@ pub fn run() {
         commands::read_binary_file,
         commands::write_binary_file,
         byok::byok_available,
-        byok::byok_set_key,
-        byok::byok_has_key,
-        byok::byok_delete_key,
-        byok::byok_complete,
+        commands::chat_keychain_set,
+        commands::chat_keychain_status,
+        commands::chat_keychain_delete,
+        byok::detect_ollama,
+        byok::chat_with_endpoint,
     ]);
 
     let app = builder

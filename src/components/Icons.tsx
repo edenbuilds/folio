@@ -47,6 +47,15 @@ export function FolderOpenIcon({ size = 15 }: { size?: number }) {
   );
 }
 
+export function ChatIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H10l-6 3v-4a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3Z" />
+      <path d="M8 9h8M8 13h5" />
+    </svg>
+  );
+}
+
 export function SearchIcon({ size = 15 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

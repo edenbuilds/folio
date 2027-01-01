@@ -86,7 +86,7 @@ function highlightText(text: string, query: string): React.ReactNode {
   return parts;
 }
 
-function slideSearchText(model: SlideModel): string {
+function slideText(model: SlideModel): string {
   const chunks: string[] = [model.title, ...model.bodyParagraphs, model.notes];
   if (model.original) {
     for (const tbl of model.original.tables) {
@@ -95,7 +95,7 @@ function slideSearchText(model: SlideModel): string {
       }
     }
   }
-  return chunks.join("\n").toLowerCase();
+  return chunks.join("\n");
 }
 
 function renderSlideContent(model: SlideModel, isThumb: boolean, query: string) {
@@ -349,7 +349,7 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
     if (!q) return [] as number[];
     const matches: number[] = [];
     slides.forEach((s, idx) => {
-      if (slideSearchText(s).includes(q)) matches.push(idx);
+      if (slideText(s).toLowerCase().includes(q)) matches.push(idx);
     });
     return matches;
   }, [slides, searchQuery]);
@@ -530,6 +530,7 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
         setActiveIdx(Math.min(slides.length - 1, Math.max(0, slideNum1Based - 1)));
       },
       reorderSlide,
+      readSlideTexts: () => slides.map(slideText),
       getSlideCount: () => slides.length,
       zoomIn: () => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2))),
       zoomOut: () => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2))),
