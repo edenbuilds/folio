@@ -2,6 +2,7 @@ export const TAB_DRAG_MIME = "application/x-folio-tab";
 
 export interface ShortcutEventLike {
   key: string;
+  code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
   shiftKey?: boolean;
@@ -22,6 +23,9 @@ export function shortcutAction(
   }
   if (e.altKey && !e.shiftKey && key === "f") {
     return "toggle-focus";
+  }
+  if (e.altKey && !e.shiftKey && (key === "0" || e.code === "Digit0")) {
+    return "toggle-inspector";
   }
   if (e.altKey) {
     return undefined;

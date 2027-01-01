@@ -10,27 +10,63 @@ import {
 } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
-import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import StarterKit from "@tiptap/starter-kit";
+import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import Highlight from "@tiptap/extension-highlight";
+import TextAlign from "@tiptap/extension-text-align";
+import Image from "@tiptap/extension-image";
+import { CharacterCount, Placeholder } from "@tiptap/extensions";
+import Typography from "@tiptap/extension-typography";
+import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
+import Subscript from "@tiptap/extension-subscript";
+import Superscript from "@tiptap/extension-superscript";
+import { TextStyle } from "@tiptap/extension-text-style";
+import Color from "@tiptap/extension-color";
+import { NodeSelection } from "@tiptap/pm/state";
 import { RewriteDiff } from "../components/FolioMotionKit";
 import {
+  AlignCenterIcon,
+  AlignJustifyIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
   BoldIcon,
   CodeBlockIcon,
+  CopyIcon,
   DividerIcon,
+  GripDotsIcon,
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
+  HighlightIcon,
+  ImageIcon,
   InlineCodeIcon,
   ItalicIcon,
+  LinkIcon,
   ListBulletIcon,
   ListOrderedIcon,
   QuoteIcon,
   RedoIcon,
+  SquareCheckIcon,
   StrikeIcon,
+  SubscriptIcon,
+  SuperscriptIcon,
   TableIcon,
+  TrashIcon,
+  TypeIcon,
+  UnderlineIcon,
   UndoIcon,
 } from "../components/Icons";
+import type {
+  EditorBlockType,
+  EditorHeadingItem,
+  EditorInspectorActions,
+  EditorInspectorState,
+  EditorTextAlign,
+} from "../lib/editorInspector";
 import { saveDocx } from "../lib/ipc";
+import { lazyLowlight, loadCodeBlockLanguages } from "../lib/lowlightLazy";
+import { cleanPastedHtml } from "../lib/smartPaste";
 import type { EditorSaveHandle } from "../types/document";
 
 interface Props {
@@ -44,6 +80,10 @@ interface Props {
   embedded?: boolean;
   leadingControl?: ReactNode;
   extraRightControl?: ReactNode;
+  onInspectorChange?: (
+    state: EditorInspectorState | null,
+    actions: EditorInspectorActions | null
+  ) => void;
 }
 
 interface SlashCommandItem {
@@ -52,7 +92,7 @@ interface SlashCommandItem {
   description: string;
   keywords: string[];
   icon: ReactNode;
-  run: (editor: Editor, range: { from: number; to: number }) => void;
+  run: (editor: Editor, range: { from: number; to: number }, requestImage?: () => void) => void;
 }
 
 interface SlashMenuState {
@@ -63,6 +103,53 @@ interface SlashMenuState {
   top: number;
   activeIndex: number;
 }
+
+interface HoveredBlock {
+  pos: number;
+  size: number;
+  top: number;
+  left: number;
+  height: number;
+}
+
+interface BlockDragState {
+  fromPos: number;
+  fromSize: number;
+  targetIndex: number;
+  indicatorTop: number;
+  indicatorLeft: number;
+  indicatorWidth: number;
+}
+
+const HIGHLIGHT_SWATCHES = [
+  { label: "Acid Lime", value: "#D2FC59" },
+  { label: "Lavender", value: "#DAD9FB" },
+  { label: "Cobalt Tint", value: "#DCE5FF" },
+  { label: "Warm Sand", value: "#FDE68A" },
+  { label: "Soft Rose", value: "#FECDD3" },
+] as const;
+
+const TEXT_COLOR_SWATCHES = [
+  { label: "Ink", value: "#17161B" },
+  { label: "Cobalt", value: "#3760F9" },
+  { label: "Muted", value: "#52515E" },
+  { label: "Crimson", value: "#991B1B" },
+  { label: "Forest", value: "#166534" },
+] as const;
+
+const ResizableImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      width: {
+        default: null,
+        parseHTML: (el) => el.getAttribute("width") || el.style.width || null,
+        renderHTML: (attrs) =>
+          attrs.width ? { style: `width: ${attrs.width}; max-width: 100%; height: auto;` } : {},
+      },
+    };
+  },
+});
 
 const SLASH_COMMANDS: SlashCommandItem[] = [
   {
@@ -116,23 +203,13 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     },
   },
   {
-    id: "quote",
-    label: "Quote",
-    description: "Blockquote callout",
-    keywords: ["blockquote", "quote", "cite"],
-    icon: <QuoteIcon size={14} />,
+    id: "task",
+    label: "Task List",
+    description: "Interactive checklist items",
+    keywords: ["todo", "task", "check", "checkbox", "list"],
+    icon: <SquareCheckIcon size={14} />,
     run: (editor, range) => {
-      editor.chain().focus().deleteRange(range).toggleBlockquote().run();
-    },
-  },
-  {
-    id: "code",
-    label: "Code Block",
-    description: "Monospace code snippet",
-    keywords: ["code", "pre", "fence", "snippet"],
-    icon: <CodeBlockIcon size={14} />,
-    run: (editor, range) => {
-      editor.chain().focus().deleteRange(range).toggleCodeBlock().run();
+      editor.chain().focus().deleteRange(range).toggleTaskList().run();
     },
   },
   {
@@ -148,6 +225,37 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
         .deleteRange(range)
         .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
         .run();
+    },
+  },
+  {
+    id: "code",
+    label: "Code Block",
+    description: "Syntax-highlighted snippet",
+    keywords: ["code", "pre", "fence", "snippet"],
+    icon: <CodeBlockIcon size={14} />,
+    run: (editor, range) => {
+      editor.chain().focus().deleteRange(range).toggleCodeBlock().run();
+    },
+  },
+  {
+    id: "quote",
+    label: "Blockquote",
+    description: "Quoted callout block",
+    keywords: ["blockquote", "quote", "cite"],
+    icon: <QuoteIcon size={14} />,
+    run: (editor, range) => {
+      editor.chain().focus().deleteRange(range).toggleBlockquote().run();
+    },
+  },
+  {
+    id: "image",
+    label: "Image",
+    description: "Insert from URL or file",
+    keywords: ["image", "img", "photo", "picture"],
+    icon: <ImageIcon size={14} />,
+    run: (editor, range, requestImage) => {
+      editor.chain().focus().deleteRange(range).run();
+      requestImage?.();
     },
   },
   {
@@ -171,12 +279,6 @@ const INITIAL_SLASH_STATE: SlashMenuState = {
   activeIndex: 0,
 };
 
-function countWords(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
-}
-
 function findSlashMatch(editor: Editor): { query: string; from: number; to: number } | null {
   const { selection } = editor.state;
   if (!selection.empty) return null;
@@ -184,7 +286,6 @@ function findSlashMatch(editor: Editor): { query: string; from: number; to: numb
   if ($from.parent.type.name === "codeBlock") return null;
 
   const textBefore = $from.parent.textBetween(0, $from.parentOffset, "\n", "\0");
-  // Trigger only when `/` is at the start of a line/block or preceded by whitespace.
   const match = textBefore.match(/(?:^|\s)\/([^\s/]*)$/);
   if (!match) return null;
 
@@ -192,6 +293,94 @@ function findSlashMatch(editor: Editor): { query: string; from: number; to: numb
   const from = $from.pos - query.length - 1;
   const to = $from.pos;
   return { query, from, to };
+}
+
+function detectBlockType(editor: Editor): { blockType: EditorBlockType; headingLevel: number | null } {
+  if (editor.isActive("heading", { level: 1 })) return { blockType: "heading1", headingLevel: 1 };
+  if (editor.isActive("heading", { level: 2 })) return { blockType: "heading2", headingLevel: 2 };
+  if (editor.isActive("heading", { level: 3 })) return { blockType: "heading3", headingLevel: 3 };
+  if (editor.isActive("taskList")) return { blockType: "taskList", headingLevel: null };
+  if (editor.isActive("bulletList")) return { blockType: "bulletList", headingLevel: null };
+  if (editor.isActive("orderedList")) return { blockType: "orderedList", headingLevel: null };
+  if (editor.isActive("blockquote")) return { blockType: "blockquote", headingLevel: null };
+  if (editor.isActive("codeBlock")) return { blockType: "codeBlock", headingLevel: null };
+  return { blockType: "paragraph", headingLevel: null };
+}
+
+function detectTextAlign(editor: Editor): EditorTextAlign {
+  if (editor.isActive({ textAlign: "center" })) return "center";
+  if (editor.isActive({ textAlign: "right" })) return "right";
+  if (editor.isActive({ textAlign: "justify" })) return "justify";
+  return "left";
+}
+
+function buildInspectorState(editor: Editor): EditorInspectorState {
+  const { blockType, headingLevel } = detectBlockType(editor);
+  const headings: EditorHeadingItem[] = [];
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === "heading") {
+      const level = Number(node.attrs.level ?? 1);
+      const text = node.textContent.trim();
+      if (text) headings.push({ level, text, pos });
+    }
+  });
+
+  const cc = editor.storage.characterCount as
+    | { words?: () => number; characters?: () => number }
+    | undefined;
+  const rawText = editor.getText();
+  const wordCount =
+    cc?.words?.() ?? (rawText.trim() ? rawText.trim().split(/\s+/).length : 0);
+  const charCount = cc?.characters?.() ?? rawText.length;
+  const readingTimeMinutes = wordCount === 0 ? 0 : Math.max(1, Math.round(wordCount / 200));
+
+  const isImage = editor.isActive("image");
+  const imgAttrs = isImage ? editor.getAttributes("image") : null;
+  const textStyleAttrs = editor.getAttributes("textStyle");
+  const highlightAttrs = editor.getAttributes("highlight");
+
+  return {
+    active: true,
+    blockType,
+    headingLevel,
+    textAlign: detectTextAlign(editor),
+    marks: {
+      bold: editor.isActive("bold"),
+      italic: editor.isActive("italic"),
+      underline: editor.isActive("underline"),
+      strike: editor.isActive("strike"),
+      code: editor.isActive("code"),
+      highlight: editor.isActive("highlight"),
+      subscript: editor.isActive("subscript"),
+      superscript: editor.isActive("superscript"),
+      link: editor.isActive("link"),
+    },
+    textColor: typeof textStyleAttrs?.color === "string" ? textStyleAttrs.color : null,
+    highlightColor: typeof highlightAttrs?.color === "string" ? highlightAttrs.color : null,
+    inTable: editor.isActive("table"),
+    isImage,
+    imageAttrs: isImage
+      ? {
+          src: String(imgAttrs?.src ?? ""),
+          alt: String(imgAttrs?.alt ?? ""),
+          width: String(imgAttrs?.width ?? ""),
+        }
+      : null,
+    headings,
+    wordCount,
+    charCount,
+    readingTimeMinutes,
+  };
+}
+
+function getTopLevelBlocks(editor: Editor): Array<{ pos: number; size: number; index: number }> {
+  const blocks: Array<{ pos: number; size: number; index: number }> = [];
+  let index = 0;
+  editor.state.doc.forEach((node, offset) => {
+    blocks.push({ pos: offset, size: node.nodeSize, index });
+    index += 1;
+  });
+  return blocks;
 }
 
 const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
@@ -205,22 +394,49 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
     embedded = false,
     leadingControl,
     extraRightControl,
+    onInspectorChange,
   },
   ref
 ) {
   const shellRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const slashStateRef = useRef<SlashMenuState>(INITIAL_SLASH_STATE);
   const filteredCommandsRef = useRef<SlashCommandItem[]>(SLASH_COMMANDS);
   const editorRef = useRef<Editor | null>(null);
+  const onInspectorChangeRef = useRef(onInspectorChange);
+  onInspectorChangeRef.current = onInspectorChange;
 
   const [slashState, setSlashState] = useState<SlashMenuState>(INITIAL_SLASH_STATE);
   const [wordCount, setWordCount] = useState(0);
+  const [charCount, setCharCount] = useState(0);
   const [isDirty, setIsDirty] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
   const [savedHtml, setSavedHtml] = useState(initialHtml);
   const [savedText, setSavedText] = useState("");
   const [draftText, setDraftText] = useState("");
   const [, setSelectionTick] = useState(0);
+
+  // Popover state inside Bubble Menu
+  const [bubbleSubmenu, setBubbleSubmenu] = useState<"none" | "highlight" | "color" | "link" | "align">("none");
+  const [linkDraft, setLinkDraft] = useState("");
+
+  // Block drag handle state
+  const [hoveredBlock, setHoveredBlock] = useState<HoveredBlock | null>(null);
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const [blockDrag, setBlockDrag] = useState<BlockDragState | null>(null);
+  const blockDragRef = useRef<BlockDragState | null>(null);
+  blockDragRef.current = blockDrag;
+
+  // Image prompt modal (lightweight inline bar)
+  const [imagePromptOpen, setImagePromptOpen] = useState(false);
+  const [imageUrlDraft, setImageUrlDraft] = useState("");
+
+  const requestImageInsert = useCallback(() => {
+    setImageUrlDraft("");
+    setImagePromptOpen(true);
+  }, []);
 
   const updateSlash = useCallback((next: SlashMenuState) => {
     slashStateRef.current = next;
@@ -250,9 +466,9 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
       const current = slashStateRef.current;
       if (!instance || !current.open) return;
       closeSlash();
-      item.run(instance, current.range);
+      item.run(instance, current.range, requestImageInsert);
     },
-    [closeSlash]
+    [closeSlash, requestImageInsert]
   );
 
   const syncSlashFromEditor = useCallback(
@@ -265,10 +481,10 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
       }
       const coords = instance.view.coordsAtPos(match.from);
       const rect = container.getBoundingClientRect();
-      const menuWidth = 236;
+      const menuWidth = 244;
       const rawLeft = coords.left - rect.left;
       const left = Math.max(12, Math.min(rawLeft, rect.width - menuWidth - 12));
-      const top = Math.max(44, coords.bottom - rect.top + 6);
+      const top = Math.max(44, coords.bottom - rect.top + 8);
       const prev = slashStateRef.current;
       const queryChanged = prev.query !== match.query;
       updateSlash({
@@ -283,16 +499,144 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
     [closeSlash, updateSlash]
   );
 
+  const applyBlockType = useCallback((instance: Editor, type: EditorBlockType) => {
+    const chain = instance.chain().focus();
+    switch (type) {
+      case "paragraph":
+        chain.setParagraph().run();
+        break;
+      case "heading1":
+        chain.setHeading({ level: 1 }).run();
+        break;
+      case "heading2":
+        chain.setHeading({ level: 2 }).run();
+        break;
+      case "heading3":
+        chain.setHeading({ level: 3 }).run();
+        break;
+      case "blockquote":
+        chain.toggleBlockquote().run();
+        break;
+      case "codeBlock":
+        chain.toggleCodeBlock().run();
+        break;
+      case "bulletList":
+        chain.toggleBulletList().run();
+        break;
+      case "orderedList":
+        chain.toggleOrderedList().run();
+        break;
+      case "taskList":
+        chain.toggleTaskList().run();
+        break;
+    }
+  }, []);
+
+  const buildActions = useCallback(
+    (instance: Editor): EditorInspectorActions => ({
+      setBlockType: (type) => applyBlockType(instance, type),
+      setTextAlign: (align) => {
+        instance.chain().focus().setTextAlign(align).run();
+      },
+      setTextColor: (color) => {
+        if (!color) instance.chain().focus().unsetColor().run();
+        else instance.chain().focus().setColor(color).run();
+      },
+      setHighlightColor: (color) => {
+        if (!color) instance.chain().focus().unsetHighlight().run();
+        else instance.chain().focus().setHighlight({ color }).run();
+      },
+      jumpToHeading: (pos) => {
+        if (instance.isDestroyed) return;
+        const clamped = Math.max(0, Math.min(pos + 1, instance.state.doc.content.size));
+        instance.chain().focus().setTextSelection(clamped).run();
+        const dom = instance.view.nodeDOM(pos);
+        if (dom instanceof HTMLElement) {
+          dom.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      },
+      tableAction: (action) => {
+        const chain = instance.chain().focus();
+        switch (action) {
+          case "addRowBefore":
+            chain.addRowBefore().run();
+            break;
+          case "addRowAfter":
+            chain.addRowAfter().run();
+            break;
+          case "deleteRow":
+            chain.deleteRow().run();
+            break;
+          case "addColumnBefore":
+            chain.addColumnBefore().run();
+            break;
+          case "addColumnAfter":
+            chain.addColumnAfter().run();
+            break;
+          case "deleteColumn":
+            chain.deleteColumn().run();
+            break;
+          case "toggleHeaderRow":
+            chain.toggleHeaderRow().run();
+            break;
+          case "deleteTable":
+            chain.deleteTable().run();
+            break;
+        }
+      },
+      updateImage: (attrs) => {
+        if (!instance.isActive("image")) return;
+        instance.chain().focus().updateAttributes("image", attrs).run();
+      },
+    }),
+    [applyBlockType]
+  );
+
+  const emitInspector = useCallback(
+    (instance: Editor) => {
+      const state = buildInspectorState(instance);
+      setWordCount(state.wordCount);
+      setCharCount(state.charCount);
+      onInspectorChangeRef.current?.(state, buildActions(instance));
+    },
+    [buildActions]
+  );
+
   const editor = useEditor({
     extensions: [
-      StarterKit,
+      // StarterKit v3 already includes Link and Underline; disable codeBlock in favor of CodeBlockLowlight.
+      StarterKit.configure({
+        codeBlock: false,
+        link: {
+          openOnClick: false,
+          autolink: true,
+        },
+      }),
+      CodeBlockLowlight.configure({
+        lowlight: lazyLowlight,
+      }),
       Table.configure({ resizable: false }),
       TableRow,
       TableHeader,
       TableCell,
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Highlight.configure({ multicolor: true }),
+      TextAlign.configure({ types: ["heading", "paragraph"] }),
+      ResizableImage.configure({ inline: false, allowBase64: true }),
+      Placeholder.configure({
+        placeholder: "Write something, or type / for blocks...",
+      }),
+      Typography,
+      CharacterCount,
+      Subscript,
+      Superscript,
+      TextStyle,
+      Color,
     ],
     content: initialHtml,
     editorProps: {
+      transformPastedHTML: (html) => cleanPastedHtml(html),
       handleKeyDown: (_view, event) => {
         const current = slashStateRef.current;
         if (!current.open) return false;
@@ -338,32 +682,40 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
       const text = instance.getText();
       setSavedText(text);
       setDraftText(text);
-      setWordCount(countWords(text));
+      loadCodeBlockLanguages(instance);
+      emitInspector(instance);
     },
     onUpdate: ({ editor: instance }) => {
       const text = instance.getText();
       setDraftText(text);
-      setWordCount(countWords(text));
       setIsDirty(true);
       onDirtyChange?.(true);
       onHtmlChange?.(instance.getHTML());
+      loadCodeBlockLanguages(instance);
+      emitInspector(instance);
       syncSlashFromEditor(instance);
     },
     onSelectionUpdate: ({ editor: instance }) => {
       setSelectionTick((t) => t + 1);
+      setBubbleSubmenu("none");
+      emitInspector(instance);
       syncSlashFromEditor(instance);
     },
-    onTransaction: () => {
+    onTransaction: ({ editor: instance }) => {
       setSelectionTick((t) => t + 1);
+      loadCodeBlockLanguages(instance);
     },
   });
 
   useEffect(() => {
     editorRef.current = editor ?? null;
     if (editor) {
-      setWordCount(countWords(editor.getText()));
+      emitInspector(editor);
     }
-  }, [editor]);
+    return () => {
+      onInspectorChangeRef.current?.(null, null);
+    };
+  }, [editor, emitInspector]);
 
   useEffect(() => {
     if (!slashState.open) return;
@@ -375,6 +727,17 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
     window.addEventListener("mousedown", onPointerDown);
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, [slashState.open, closeSlash]);
+
+  useEffect(() => {
+    if (!blockMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest(".block-action-menu") || target?.closest(".block-drag-handle")) return;
+      setBlockMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [blockMenuOpen]);
 
   useImperativeHandle(
     ref,
@@ -397,27 +760,244 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
     [editor, saveMode, docId, onDirtyChange, onSavedHtml]
   );
 
-  const insertTable = () => {
-    editor
-      ?.chain()
-      .focus()
-      .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
-      .run();
-  };
-
-  const toggleCodeBlock = () => {
-    editor?.chain().focus().toggleCodeBlock().run();
-  };
-
   const handleRevert = () => {
     if (!editor) return;
     editor.commands.setContent(savedHtml, { emitUpdate: false });
     const text = editor.getText();
     setDraftText(text);
-    setWordCount(countWords(text));
+    emitInspector(editor);
     setIsDirty(false);
     setShowDiff(false);
     onDirtyChange?.(false);
+  };
+
+  // --- Custom MIT-only Block Drag Handle ---
+  const findTopLevelBlockAtY = useCallback((clientY: number): HoveredBlock | null => {
+    const instance = editorRef.current;
+    const canvas = canvasRef.current;
+    if (!instance || !canvas || instance.isDestroyed) return null;
+    const pm = canvas.querySelector(".ProseMirror");
+    if (!pm) return null;
+    const canvasRect = canvas.getBoundingClientRect();
+    const children = Array.from(pm.children) as HTMLElement[];
+    if (children.length === 0) return null;
+
+    let bestEl: HTMLElement | null = null;
+    let bestIndex = -1;
+    for (let i = 0; i < children.length; i++) {
+      const rect = children[i].getBoundingClientRect();
+      if (clientY >= rect.top - 4 && clientY <= rect.bottom + 4) {
+        bestEl = children[i];
+        bestIndex = i;
+        break;
+      }
+    }
+    if (!bestEl || bestIndex < 0) return null;
+    const blocks = getTopLevelBlocks(instance);
+    const meta = blocks[bestIndex];
+    if (!meta) return null;
+
+    const elRect = bestEl.getBoundingClientRect();
+    return {
+      pos: meta.pos,
+      size: meta.size,
+      top: elRect.top - canvasRect.top,
+      left: elRect.left - canvasRect.left - 28,
+      height: elRect.height,
+    };
+  }, []);
+
+  const handleCanvasMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (blockMenuOpen || blockDragRef.current) return;
+      const hit = findTopLevelBlockAtY(e.clientY);
+      setHoveredBlock((prev) => {
+        if (!hit && !prev) return null;
+        if (hit && prev && hit.pos === prev.pos && Math.abs(hit.top - prev.top) < 1) {
+          return prev;
+        }
+        return hit;
+      });
+    },
+    [blockMenuOpen, findTopLevelBlockAtY]
+  );
+
+  const handleCanvasMouseLeave = useCallback(() => {
+    if (blockMenuOpen || blockDragRef.current) return;
+    setHoveredBlock(null);
+  }, [blockMenuOpen]);
+
+  const computeDropTarget = useCallback((clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const pm = canvas.querySelector(".ProseMirror");
+    if (!pm) return null;
+    const canvasRect = canvas.getBoundingClientRect();
+    const pmRect = pm.getBoundingClientRect();
+    const children = Array.from(pm.children) as HTMLElement[];
+    if (children.length === 0) return null;
+
+    let targetIndex = children.length;
+    let indicatorTop = children[children.length - 1].getBoundingClientRect().bottom - canvasRect.top;
+
+    for (let i = 0; i < children.length; i++) {
+      const rect = children[i].getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) {
+        targetIndex = i;
+        indicatorTop = rect.top - canvasRect.top - 2;
+        break;
+      }
+    }
+
+    return {
+      targetIndex,
+      indicatorTop,
+      indicatorLeft: pmRect.left - canvasRect.left,
+      indicatorWidth: pmRect.width,
+    };
+  }, []);
+
+  const handleGripPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!hoveredBlock || !editor) return;
+    const startY = e.clientY;
+    const startX = e.clientX;
+    const origin = hoveredBlock;
+    let moved = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) {
+        return;
+      }
+      moved = true;
+      setBlockMenuOpen(false);
+      const drop = computeDropTarget(ev.clientY);
+      if (drop) {
+        setBlockDrag({
+          fromPos: origin.pos,
+          fromSize: origin.size,
+          ...drop,
+        });
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+
+      const activeDrag = blockDragRef.current;
+      setBlockDrag(null);
+      if (!moved) {
+        setBlockMenuOpen((v) => !v);
+        return;
+      }
+      if (!activeDrag || editor.isDestroyed) return;
+
+      const blocks = getTopLevelBlocks(editor);
+      const fromIdx = blocks.findIndex((b) => b.pos === activeDrag.fromPos);
+      if (fromIdx < 0) return;
+      let insertIdx = activeDrag.targetIndex;
+      if (insertIdx === fromIdx || insertIdx === fromIdx + 1) return;
+
+      const doc = editor.state.doc;
+      const movedNode = doc.nodeAt(activeDrag.fromPos);
+      if (!movedNode) return;
+
+      const insertPos =
+        insertIdx >= blocks.length ? doc.content.size : blocks[insertIdx].pos;
+      const tr = editor.state.tr;
+      const fromStart = activeDrag.fromPos;
+      const fromEnd = fromStart + activeDrag.fromSize;
+
+      if (insertPos > fromEnd) {
+        tr.insert(insertPos, movedNode);
+        tr.delete(fromStart, fromEnd);
+      } else {
+        tr.delete(fromStart, fromEnd);
+        tr.insert(insertPos, movedNode);
+      }
+      editor.view.dispatch(tr.scrollIntoView());
+      setHoveredBlock(null);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const selectHoveredBlock = () => {
+    if (!editor || !hoveredBlock) return;
+    const node = editor.state.doc.nodeAt(hoveredBlock.pos);
+    if (!node) return;
+    if (node.isTextblock) {
+      editor.chain().focus().setTextSelection(hoveredBlock.pos + 1).run();
+    } else {
+      const tr = editor.state.tr.setSelection(
+        NodeSelection.create(editor.state.doc, hoveredBlock.pos)
+      );
+      editor.view.dispatch(tr);
+      editor.commands.focus();
+    }
+  };
+
+  const duplicateHoveredBlock = () => {
+    if (!editor || !hoveredBlock) return;
+    const node = editor.state.doc.nodeAt(hoveredBlock.pos);
+    if (!node) return;
+    const end = hoveredBlock.pos + hoveredBlock.size;
+    editor.view.dispatch(editor.state.tr.insert(end, node.copy(node.content)));
+    setBlockMenuOpen(false);
+  };
+
+  const deleteHoveredBlock = () => {
+    if (!editor || !hoveredBlock) return;
+    const end = hoveredBlock.pos + hoveredBlock.size;
+    editor.view.dispatch(editor.state.tr.delete(hoveredBlock.pos, end));
+    setBlockMenuOpen(false);
+    setHoveredBlock(null);
+  };
+
+  const turnHoveredBlockInto = (type: EditorBlockType) => {
+    if (!editor || !hoveredBlock) return;
+    selectHoveredBlock();
+    applyBlockType(editor, type);
+    setBlockMenuOpen(false);
+  };
+
+  const applyLink = () => {
+    if (!editor) return;
+    const trimmed = linkDraft.trim();
+    if (!trimmed) {
+      editor.chain().focus().extendMarkRange("link").unsetLink().run();
+    } else {
+      const href = /^(https?:\/\/|mailto:|#|\/)/i.test(trimmed)
+        ? trimmed
+        : `https://${trimmed}`;
+      editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+    }
+    setBubbleSubmenu("none");
+  };
+
+  const insertImageByUrl = () => {
+    if (!editor) return;
+    const src = imageUrlDraft.trim();
+    if (src) {
+      editor.chain().focus().setImage({ src }).run();
+    }
+    setImagePromptOpen(false);
+    setImageUrlDraft("");
+  };
+
+  const handleImageFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !editor) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        editor.chain().focus().setImage({ src: reader.result, alt: file.name }).run();
+        setImagePromptOpen(false);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const activeClampedIndex =
@@ -466,27 +1046,97 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
           <span className="editor-bar-sep" aria-hidden="true" />
           <button
             type="button"
+            className={`editor-icon-btn ${editor?.isActive("taskList") ? "is-active" : ""}`}
+            onClick={() => editor?.chain().focus().toggleTaskList().run()}
+            aria-label="Task List"
+            title="Task List (/task)"
+          >
+            <SquareCheckIcon size={15} />
+          </button>
+          <button
+            type="button"
             className={`editor-icon-btn ${editor?.isActive("table") ? "is-active" : ""}`}
-            onClick={insertTable}
+            onClick={() =>
+              editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+            }
             aria-label="Insert Table"
-            title="Insert Table (type /table)"
+            title="Insert Table (/table)"
           >
             <TableIcon size={15} />
           </button>
           <button
             type="button"
             className={`editor-icon-btn ${editor?.isActive("codeBlock") ? "is-active" : ""}`}
-            onClick={toggleCodeBlock}
+            onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
             aria-label="Code Block"
-            title="Code Block (Cmd+Alt+C or ```)"
+            title="Code Block (/code)"
           >
             <CodeBlockIcon size={15} />
           </button>
+          <button
+            type="button"
+            className="editor-icon-btn"
+            onClick={requestImageInsert}
+            aria-label="Insert Image"
+            title="Insert Image (/image)"
+          >
+            <ImageIcon size={15} />
+          </button>
           <span className="editor-bar-meta" aria-live="polite">
-            {wordCount.toLocaleString()} {wordCount === 1 ? "word" : "words"}
+            {wordCount.toLocaleString()} {wordCount === 1 ? "word" : "words"} / {charCount.toLocaleString()} chars
           </span>
         </div>
       </div>
+
+      {imagePromptOpen && (
+        <div className="editor-inline-prompt" role="dialog" aria-label="Insert image">
+          <input
+            type="url"
+            className="editor-inline-input"
+            placeholder="Paste image URL (https://...) or choose a local file"
+            value={imageUrlDraft}
+            autoFocus
+            onChange={(e) => setImageUrlDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                insertImageByUrl();
+              } else if (e.key === "Escape") {
+                setImagePromptOpen(false);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="mac-btn primary tool-btn-sm"
+            onClick={insertImageByUrl}
+            disabled={!imageUrlDraft.trim()}
+          >
+            Insert
+          </button>
+          <button
+            type="button"
+            className="mac-btn tool-btn-sm"
+            onClick={() => imageInputRef.current?.click()}
+          >
+            File...
+          </button>
+          <button
+            type="button"
+            className="mac-btn tool-btn-sm"
+            onClick={() => setImagePromptOpen(false)}
+          >
+            Cancel
+          </button>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={handleImageFilePicked}
+          />
+        </div>
+      )}
 
       {editor && (
         <BubbleMenu
@@ -500,68 +1150,270 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
             return true;
           }}
         >
-          <div className="editor-bubble-menu" role="toolbar" aria-label="Text formatting">
-            <button
-              type="button"
-              className={`bubble-icon-btn ${editor.isActive("bold") ? "is-active" : ""}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => editor.chain().focus().toggleBold().run()}
-              aria-label="Bold"
-              title="Bold (Cmd+B)"
-            >
-              <BoldIcon size={14} />
-            </button>
-            <button
-              type="button"
-              className={`bubble-icon-btn ${editor.isActive("italic") ? "is-active" : ""}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => editor.chain().focus().toggleItalic().run()}
-              aria-label="Italic"
-              title="Italic (Cmd+I)"
-            >
-              <ItalicIcon size={14} />
-            </button>
-            <button
-              type="button"
-              className={`bubble-icon-btn ${editor.isActive("strike") ? "is-active" : ""}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => editor.chain().focus().toggleStrike().run()}
-              aria-label="Strikethrough"
-              title="Strikethrough (Cmd+Shift+S)"
-            >
-              <StrikeIcon size={14} />
-            </button>
-            <button
-              type="button"
-              className={`bubble-icon-btn ${editor.isActive("code") ? "is-active" : ""}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => editor.chain().focus().toggleCode().run()}
-              aria-label="Inline Code"
-              title="Inline Code (`text`)"
-            >
-              <InlineCodeIcon size={14} />
-            </button>
-            <span className="bubble-sep" aria-hidden="true" />
-            <button
-              type="button"
-              className={`bubble-icon-btn ${editor.isActive("heading", { level: 2 }) ? "is-active" : ""}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-              aria-label="Heading 2"
-              title="Heading 2 (Cmd+Alt+2)"
-            >
-              <Heading2Icon size={14} />
-            </button>
-            <button
-              type="button"
-              className={`bubble-icon-btn ${editor.isActive("blockquote") ? "is-active" : ""}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => editor.chain().focus().toggleBlockquote().run()}
-              aria-label="Quote"
-              title="Quote (Cmd+Shift+B)"
-            >
-              <QuoteIcon size={14} />
-            </button>
+          <div className="editor-bubble-wrap">
+            <div className="editor-bubble-menu" role="toolbar" aria-label="Text formatting">
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("bold") ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleBold().run()}
+                aria-label="Bold"
+                title="Bold (Cmd+B)"
+              >
+                <BoldIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("italic") ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleItalic().run()}
+                aria-label="Italic"
+                title="Italic (Cmd+I)"
+              >
+                <ItalicIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("underline") ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleUnderline().run()}
+                aria-label="Underline"
+                title="Underline (Cmd+U)"
+              >
+                <UnderlineIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("strike") ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleStrike().run()}
+                aria-label="Strikethrough"
+                title="Strikethrough (Cmd+Shift+S)"
+              >
+                <StrikeIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("highlight") || bubbleSubmenu === "highlight" ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  setBubbleSubmenu((m) => (m === "highlight" ? "none" : "highlight"))
+                }
+                aria-label="Highlight"
+                title="Highlight color"
+              >
+                <HighlightIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${bubbleSubmenu === "color" ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  setBubbleSubmenu((m) => (m === "color" ? "none" : "color"))
+                }
+                aria-label="Text Color"
+                title="Text color"
+              >
+                <span className="bubble-color-glyph">A</span>
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("code") ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleCode().run()}
+                aria-label="Inline Code"
+                title="Inline Code (`text`)"
+              >
+                <InlineCodeIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("subscript") ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleSubscript().run()}
+                aria-label="Subscript"
+                title="Subscript"
+              >
+                <SubscriptIcon size={13} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("superscript") ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleSuperscript().run()}
+                aria-label="Superscript"
+                title="Superscript"
+              >
+                <SuperscriptIcon size={13} />
+              </button>
+              <span className="bubble-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className={`bubble-icon-btn ${bubbleSubmenu === "align" ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  setBubbleSubmenu((m) => (m === "align" ? "none" : "align"))
+                }
+                aria-label="Alignment"
+                title="Text alignment"
+              >
+                <AlignLeftIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("link") || bubbleSubmenu === "link" ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const currentHref = String(editor.getAttributes("link")?.href ?? "");
+                  setLinkDraft(currentHref);
+                  setBubbleSubmenu((m) => (m === "link" ? "none" : "link"));
+                }}
+                aria-label="Link"
+                title="Add or edit link"
+              >
+                <LinkIcon size={14} />
+              </button>
+              <span className="bubble-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("heading", { level: 2 }) ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+                aria-label="Heading 2"
+                title="Heading 2 (Cmd+Alt+2)"
+              >
+                <Heading2Icon size={14} />
+              </button>
+              <button
+                type="button"
+                className={`bubble-icon-btn ${editor.isActive("blockquote") ? "is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleBlockquote().run()}
+                aria-label="Quote"
+                title="Quote (Cmd+Shift+B)"
+              >
+                <QuoteIcon size={14} />
+              </button>
+            </div>
+
+            {bubbleSubmenu === "highlight" && (
+              <div className="bubble-submenu" role="group" aria-label="Highlight colors">
+                {HIGHLIGHT_SWATCHES.map((s) => (
+                  <button
+                    key={s.value}
+                    type="button"
+                    className="color-dot"
+                    style={{ backgroundColor: s.value }}
+                    title={s.label}
+                    aria-label={s.label}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      editor.chain().focus().toggleHighlight({ color: s.value }).run();
+                      setBubbleSubmenu("none");
+                    }}
+                  />
+                ))}
+                <button
+                  type="button"
+                  className="bubble-clear-btn"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    editor.chain().focus().unsetHighlight().run();
+                    setBubbleSubmenu("none");
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+
+            {bubbleSubmenu === "color" && (
+              <div className="bubble-submenu" role="group" aria-label="Text colors">
+                {TEXT_COLOR_SWATCHES.map((s) => (
+                  <button
+                    key={s.value}
+                    type="button"
+                    className="color-dot"
+                    style={{ backgroundColor: s.value }}
+                    title={s.label}
+                    aria-label={s.label}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      editor.chain().focus().setColor(s.value).run();
+                      setBubbleSubmenu("none");
+                    }}
+                  />
+                ))}
+                <button
+                  type="button"
+                  className="bubble-clear-btn"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    editor.chain().focus().unsetColor().run();
+                    setBubbleSubmenu("none");
+                  }}
+                >
+                  Reset
+                </button>
+              </div>
+            )}
+
+            {bubbleSubmenu === "align" && (
+              <div className="bubble-submenu" role="group" aria-label="Text alignment">
+                {(
+                  [
+                    { id: "left", label: "Left", icon: <AlignLeftIcon size={13} /> },
+                    { id: "center", label: "Center", icon: <AlignCenterIcon size={13} /> },
+                    { id: "right", label: "Right", icon: <AlignRightIcon size={13} /> },
+                    { id: "justify", label: "Justify", icon: <AlignJustifyIcon size={13} /> },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`bubble-icon-btn ${editor.isActive({ textAlign: item.id }) ? "is-active" : ""}`}
+                    title={item.label}
+                    aria-label={`Align ${item.label}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      editor.chain().focus().setTextAlign(item.id).run();
+                      setBubbleSubmenu("none");
+                    }}
+                  >
+                    {item.icon}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {bubbleSubmenu === "link" && (
+              <div className="bubble-submenu bubble-link-form">
+                <input
+                  type="url"
+                  className="editor-inline-input"
+                  placeholder="https://example.com"
+                  value={linkDraft}
+                  autoFocus
+                  onChange={(e) => setLinkDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      applyLink();
+                    } else if (e.key === "Escape") {
+                      setBubbleSubmenu("none");
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="bubble-clear-btn is-primary"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={applyLink}
+                >
+                  Apply
+                </button>
+              </div>
+            )}
           </div>
         </BubbleMenu>
       )}
@@ -614,8 +1466,105 @@ const TiptapEditor = forwardRef<EditorSaveHandle, Props>(function TiptapEditor(
         />
       )}
 
-      <div className="tiptap-scroll">
-        <div className={`doc-prose tiptap-canvas ${saveMode === "docx" ? "docx-page docx-editor-page" : ""}`}>
+      <div ref={scrollRef} className="tiptap-scroll">
+        <div
+          ref={canvasRef}
+          className={`doc-prose tiptap-canvas ${saveMode === "docx" ? "docx-page docx-editor-page" : ""}`}
+          onMouseMove={handleCanvasMouseMove}
+          onMouseLeave={handleCanvasMouseLeave}
+        >
+          {hoveredBlock && (
+            <button
+              type="button"
+              className={`block-drag-handle ${blockMenuOpen ? "is-open" : ""}`}
+              style={{
+                top: `${Math.max(0, hoveredBlock.top + 2)}px`,
+                left: `${Math.max(4, hoveredBlock.left)}px`,
+              }}
+              aria-label="Drag to reorder or click for block actions"
+              title="Drag to reorder, click for block actions"
+              onPointerDown={handleGripPointerDown}
+            >
+              <GripDotsIcon size={12} />
+            </button>
+          )}
+
+          {hoveredBlock && blockMenuOpen && (
+            <div
+              className="block-action-menu"
+              role="menu"
+              aria-label="Block actions"
+              style={{
+                top: `${Math.max(0, hoveredBlock.top + 28)}px`,
+                left: `${Math.max(4, hoveredBlock.left)}px`,
+              }}
+            >
+              <div className="block-menu-label">Turn into</div>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("paragraph")}>
+                <TypeIcon size={13} />
+                <span>Text</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("heading1")}>
+                <Heading1Icon size={13} />
+                <span>Heading 1</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("heading2")}>
+                <Heading2Icon size={13} />
+                <span>Heading 2</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("heading3")}>
+                <Heading3Icon size={13} />
+                <span>Heading 3</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("bulletList")}>
+                <ListBulletIcon size={13} />
+                <span>Bullet List</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("orderedList")}>
+                <ListOrderedIcon size={13} />
+                <span>Ordered List</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("taskList")}>
+                <SquareCheckIcon size={13} />
+                <span>Task List</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("blockquote")}>
+                <QuoteIcon size={13} />
+                <span>Blockquote</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => turnHoveredBlockInto("codeBlock")}>
+                <CodeBlockIcon size={13} />
+                <span>Code Block</span>
+              </button>
+              <div className="popover-sep" role="separator" />
+              <button type="button" role="menuitem" onClick={duplicateHoveredBlock}>
+                <CopyIcon size={13} />
+                <span>Duplicate</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="is-danger"
+                onClick={deleteHoveredBlock}
+              >
+                <TrashIcon size={13} />
+                <span>Delete</span>
+              </button>
+            </div>
+          )}
+
+          {blockDrag && (
+            <div
+              className="block-drop-indicator"
+              aria-hidden="true"
+              style={{
+                top: `${blockDrag.indicatorTop}px`,
+                left: `${blockDrag.indicatorLeft}px`,
+                width: `${blockDrag.indicatorWidth}px`,
+              }}
+            />
+          )}
+
           <EditorContent editor={editor} />
         </div>
       </div>

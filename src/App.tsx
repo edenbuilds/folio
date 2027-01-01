@@ -25,7 +25,17 @@ import type {
   ConnectAiScopeMode,
 } from "./components/ConnectAiModal";
 import { FileHoverCard, type HoverCardPayload } from "./components/FileHoverCard";
-import { FileInfoPanel } from "./components/FileInfoPanel";
+import {
+  RightInspector,
+  loadInspectorPrefs,
+  saveInspectorPrefs,
+  type InspectorMode,
+  type InspectorTabId,
+} from "./components/RightInspector";
+import type {
+  EditorInspectorActions,
+  EditorInspectorState,
+} from "./lib/editorInspector";
 import {
   AnimatedList,
   Folder,
@@ -73,6 +83,7 @@ import {
   GripDotsIcon,
   HomeTabIcon,
   InfoIcon,
+  InspectorRightIcon,
   KeyboardIcon,
   KindBadge,
   MoreHorizontalIcon,
@@ -209,9 +220,6 @@ const WorkspaceCanvas = lazy(() =>
 );
 const ToolsDrawer = lazy(() =>
   import("./components/ToolsDrawer").then((m) => ({ default: m.ToolsDrawer }))
-);
-const AiDrawer = lazy(() =>
-  import("./components/AiDrawer").then((m) => ({ default: m.AiDrawer }))
 );
 const ExportModal = lazy(() =>
   import("./components/ExportModal").then((m) => ({ default: m.ExportModal }))
@@ -696,7 +704,57 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [recentExpanded, setRecentExpanded] = useState(true);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
+  const [inspectorPrefs, setInspectorPrefs] = useState(() => loadInspectorPrefs());
+  const [inspectorOverlay, setInspectorOverlay] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 960px)").matches : false
+  );
+  const [editorInspectorState, setEditorInspectorState] = useState<EditorInspectorState | null>(null);
+  const [editorInspectorActions, setEditorInspectorActions] = useState<EditorInspectorActions | null>(null);
+  const inspectorMode = inspectorPrefs.mode;
+  const inspectorWidth = inspectorPrefs.width;
+  const inspectorTab = inspectorPrefs.activeTab;
+  const aiOpen = inspectorMode === "expanded" && inspectorTab === "ask";
+  const fileInfoOpen = inspectorMode === "expanded" && inspectorTab === "info";
+  const setInspectorMode = useCallback((next: InspectorMode) => {
+    setInspectorPrefs((prev) => (prev.mode === next ? prev : { ...prev, mode: next }));
+  }, []);
+  const setInspectorWidth = useCallback((next: number) => {
+    setInspectorPrefs((prev) => (prev.width === next ? prev : { ...prev, width: next }));
+  }, []);
+  const setInspectorTab = useCallback((next: InspectorTabId) => {
+    setInspectorPrefs((prev) => (prev.activeTab === next ? prev : { ...prev, activeTab: next }));
+  }, []);
+  const toggleInspectorPanel = useCallback(() => {
+    setInspectorPrefs((prev) => ({
+      ...prev,
+      mode: prev.mode === "expanded" ? "rail" : "expanded",
+    }));
+  }, []);
+  const setAiOpen = useCallback((value: boolean | ((prev: boolean) => boolean)) => {
+    setInspectorPrefs((prev) => {
+      const wasOpen = prev.mode === "expanded" && prev.activeTab === "ask";
+      const next = typeof value === "function" ? value(wasOpen) : value;
+      if (next) return { ...prev, mode: "expanded", activeTab: "ask" };
+      if (wasOpen) return { ...prev, mode: "rail" };
+      return prev;
+    });
+  }, []);
+  const setFileInfoOpen = useCallback((value: boolean | ((prev: boolean) => boolean)) => {
+    setInspectorPrefs((prev) => {
+      const wasOpen = prev.mode === "expanded" && prev.activeTab === "info";
+      const next = typeof value === "function" ? value(wasOpen) : value;
+      if (next) return { ...prev, mode: "expanded", activeTab: "info" };
+      if (wasOpen) return { ...prev, mode: "rail" };
+      return prev;
+    });
+  }, []);
+  const handleEditorInspectorChange = useCallback(
+    (state: EditorInspectorState | null, actions: EditorInspectorActions | null) => {
+      setEditorInspectorState(state);
+      setEditorInspectorActions(actions);
+    },
+    []
+  );
   const [toolsOpen, setToolsOpen] = useState(false);
   const [toolsInitialId, setToolsInitialId] = useState<ToolId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -704,7 +762,6 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportModalMode, setExportModalMode] = useState<"single" | "batch">("single");
   const [exportModalGroupId, setExportModalGroupId] = useState<string | null>(null);
-  const [fileInfoOpen, setFileInfoOpen] = useState(false);
   const [workspaceGroups, setWorkspaceGroups] = useState<WorkspaceGroupsState>(() =>
     loadWorkspaceGroups()
   );
@@ -861,6 +918,19 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   useEffect(() => {
     isCompactViewportRef.current = isCompactViewport;
   }, [isCompactViewport]);
+
+  useEffect(() => {
+    saveInspectorPrefs(inspectorPrefs);
+  }, [inspectorPrefs]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 960px)");
+    const onChange = (e: MediaQueryListEvent) => setInspectorOverlay(e.matches);
+    setInspectorOverlay(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   // Detect macOS native fullscreen so the ~78px traffic-light inset collapses cleanly.
   useEffect(() => {
@@ -1747,6 +1817,13 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   };
 
   useEffect(() => {
+    if (!effectiveActiveTab.editMode) {
+      setEditorInspectorState(null);
+      setEditorInspectorActions(null);
+    }
+  }, [currentTabId, effectiveActiveTab.editMode]);
+
+  useEffect(() => {
     if (effectiveActiveTab.editMode) return;
     const pendingId = pendingEditRestoreRef.current;
     if (!pendingId || pendingId !== currentTabId) return;
@@ -2136,6 +2213,9 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           setSidebarOpen((v) => !v);
         }
         break;
+      case "toggle-inspector":
+        toggleInspectorPanel();
+        break;
       case "zoom-in": handleZoom("in"); break;
       case "zoom-out": handleZoom("out"); break;
       case "actual-size": handleZoom("reset"); break;
@@ -2419,7 +2499,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         return;
       }
 
-      if (mod && e.altKey && key === "g" && active?.doc) {
+      if (mod && e.altKey && (key === "0" || e.code === "Digit0")) {
+        e.preventDefault();
+        runAction("toggle-inspector");
+      } else if (mod && e.altKey && key === "g" && active?.doc) {
         e.preventDefault();
         setJumpOpen((v) => !v);
       } else if ((mod && e.key === "/") || (!mod && !e.altKey && e.key === "?" && !editable)) {
@@ -4753,6 +4836,16 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               >
                 {effectiveActiveTab.editMode ? <CheckIcon size={15} /> : <EditIcon size={15} />}
               </button>
+              <button
+                className={`toolbar-icon-btn ${inspectorMode === "expanded" ? "is-active" : ""}`}
+                type="button"
+                onClick={() => runAction("toggle-inspector")}
+                aria-label="Toggle Inspector"
+                aria-pressed={inspectorMode === "expanded"}
+                title="Toggle Inspector (Cmd+Option+0)"
+              >
+                <InspectorRightIcon size={16} />
+              </button>
               <div ref={moreMenuRef} className="toolbar-more-wrap">
                 <button
                   className={`toolbar-icon-btn ${moreMenuOpen ? "is-active" : ""}`}
@@ -5797,6 +5890,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           initialMarkdown={doc.initial.rawMarkdown}
                           initialHtml={doc.initial.html}
                           onDirtyChange={getDirtyHandler(tab.id)}
+                          onInspectorChange={isActive ? handleEditorInspectorChange : undefined}
                           onSavedContent={(nextMarkdown, nextHtml) => {
                             updateTab(tab.id, (t) =>
                               t.doc && t.doc.initial.kind === "markdown"
@@ -5874,6 +5968,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           initialHtml={doc.initial.html}
                           saveMode="docx"
                           onDirtyChange={getDirtyHandler(tab.id)}
+                          onInspectorChange={isActive ? handleEditorInspectorChange : undefined}
                           onSavedHtml={(nextHtml) => {
                             updateTab(tab.id, (t) =>
                               t.doc && t.doc.initial.kind === "docx"
@@ -6063,33 +6158,6 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           canExportHtml={canExportHtml}
         />
 
-        <LazyPanel open={aiOpen}>
-          <AiDrawer
-            open={aiOpen}
-            onClose={() => setAiOpen(false)}
-            activeId={activePane === "secondary" && effectiveSplitTab ? effectiveSplitTab.id : currentTabId}
-            canvasIds={canvasCardItems.map(card => card.tabId)}
-            tabs={tabs.flatMap(tab => {
-              const doc = tab.doc;
-              if (!doc || tab.loading || doc.initial.kind === "image") return [];
-              const { id } = tab;
-              return [{
-                id, docId: doc.metadata.docId, name: doc.metadata.fileName, path: tab.path,
-                version: [tab.editVersion, tab.saveStatus, tab.pdfMeta?.pageCount].join("/"),
-                read: (signal: AbortSignal) => readChatSource(doc, scrollRefs.current[id],
-                  pdfRefs.current[id], pptxRefs.current[id], signal),
-              }];
-            })}
-            onCitation={followCitation}
-            prefillPrompt={aiPrefillPrompt}
-            onClearPrefill={() => setAiPrefillPrompt(null)}
-            groupFilterPaths={aiGroupFilter?.paths ?? null}
-            groupFilterName={aiGroupFilter?.name ?? null}
-            onClearGroupFilter={() => setAiGroupFilter(null)}
-            onAiEnabledChange={setAiModelEnabled}
-          />
-        </LazyPanel>
-
         <LazyPanel open={toolsOpen}>
           <ToolsDrawer
             open={toolsOpen}
@@ -6159,6 +6227,86 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         )}
       </section>
 
+      {!focusMode && (
+        <RightInspector
+          mode={inspectorMode}
+          width={inspectorWidth}
+          activeTab={inspectorTab}
+          overlay={inspectorOverlay}
+          onModeChange={setInspectorMode}
+          onWidthChange={setInspectorWidth}
+          onTabChange={setInspectorTab}
+          doc={activeDoc}
+          filePath={effectiveActiveTab.path}
+          editMode={effectiveActiveTab.editMode}
+          zoomPercent={effectiveActiveTab.zoomPercent}
+          pdfPageCount={effectiveActiveTab.pdfMeta?.pageCount}
+          pdfPageNum={effectiveActiveTab.pdfMeta?.pageNum}
+          pptxTitles={effectiveActiveTab.pptxMeta?.titles}
+          pptxSlideIndex={effectiveActiveTab.pptxMeta?.slideIndex}
+          imageWidth={effectiveActiveTab.imageMeta?.width ?? (activeDoc?.initial.kind === "image" ? activeDoc.initial.width ?? undefined : undefined)}
+          imageHeight={effectiveActiveTab.imageMeta?.height ?? (activeDoc?.initial.kind === "image" ? activeDoc.initial.height ?? undefined : undefined)}
+          headings={headings}
+          activeHeadingId={activeHeadingId}
+          sheets={sheets}
+          activeSheetIndex={effectiveActiveTab.activeSheetIndex}
+          onJumpHeading={handleSelectHeading}
+          onJumpPdfPage={(page) => pdfRefs.current[currentTabId]?.jumpToPage(page)}
+          onJumpPptxSlide={(slide1Based) => pptxRefs.current[currentTabId]?.jumpToSlide(slide1Based)}
+          onSelectSheet={(idx) =>
+            updateTab(currentTabId, (t) => ({ ...t, activeSheetIndex: idx }))
+          }
+          pinned={isFilePinned(workspaceGroups, effectiveActiveTab.path)}
+          tags={getFileTags(workspaceGroups, effectiveActiveTab.path)}
+          aiModelEnabled={aiModelEnabled}
+          onTogglePin={() => {
+            if (!effectiveActiveTab.path) return;
+            setWorkspaceGroups((prev) => togglePinFile(prev, effectiveActiveTab.path!));
+          }}
+          onAddTag={(tag) => {
+            if (!effectiveActiveTab.path) return;
+            setWorkspaceGroups((prev) => addFileTag(prev, effectiveActiveTab.path!, tag));
+          }}
+          onRemoveTag={(tag) => {
+            if (!effectiveActiveTab.path) return;
+            setWorkspaceGroups((prev) => removeFileTag(prev, effectiveActiveTab.path!, tag));
+          }}
+          onSummarizeWithAi={(prompt) => {
+            openChatWithPrompt(prompt);
+          }}
+          onNotify={(msg) => setToast(msg)}
+          annotations={activeAnnotations}
+          annotationFilter={annotationFilter}
+          onAnnotationFilterChange={setAnnotationFilter}
+          onJumpAnnotation={handleJumpToAnnotation}
+          onDeleteAnnotation={handleDeleteAnnotation}
+          onExportAnnotations={(format) => void handleExportAnnotations(format)}
+          onTriggerImportAnnotations={() => annotationImportRef.current?.click()}
+          chatActiveId={activePane === "secondary" && effectiveSplitTab ? effectiveSplitTab.id : currentTabId}
+          chatTabs={tabs.flatMap((tab) => {
+            const doc = tab.doc;
+            if (!doc || tab.loading || doc.initial.kind === "image") return [];
+            const { id } = tab;
+            return [{
+              id, docId: doc.metadata.docId, name: doc.metadata.fileName, path: tab.path,
+              version: [tab.editVersion, tab.saveStatus, tab.pdfMeta?.pageCount].join("/"),
+              read: (signal: AbortSignal) => readChatSource(doc, scrollRefs.current[id],
+                pdfRefs.current[id], pptxRefs.current[id], signal),
+            }];
+          })}
+          canvasIds={canvasCardItems.map((card) => card.tabId)}
+          onCitation={followCitation}
+          aiPrefillPrompt={aiPrefillPrompt}
+          onClearAiPrefill={() => setAiPrefillPrompt(null)}
+          aiGroupFilterPaths={aiGroupFilter?.paths ?? null}
+          aiGroupFilterName={aiGroupFilter?.name ?? null}
+          onClearAiGroupFilter={() => setAiGroupFilter(null)}
+          onAiEnabledChange={setAiModelEnabled}
+          editorState={editorInspectorState}
+          editorActions={editorInspectorActions}
+        />
+      )}
+
       <CommandPalette
         open={paletteOpen}
         mode={paletteMode}
@@ -6194,34 +6342,6 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           onNotify={(msg) => setToast(msg)}
         />
       </LazyPanel>
-
-      <FileInfoPanel
-        open={fileInfoOpen}
-        onClose={() => setFileInfoOpen(false)}
-        doc={activeDoc}
-        filePath={effectiveActiveTab.path}
-        pdfPageCount={effectiveActiveTab.pdfMeta?.pageCount}
-        pinned={isFilePinned(workspaceGroups, effectiveActiveTab.path)}
-        tags={getFileTags(workspaceGroups, effectiveActiveTab.path)}
-        aiModelEnabled={aiModelEnabled}
-        onTogglePin={() => {
-          if (!effectiveActiveTab.path) return;
-          setWorkspaceGroups((prev) => togglePinFile(prev, effectiveActiveTab.path!));
-        }}
-        onAddTag={(tag) => {
-          if (!effectiveActiveTab.path) return;
-          setWorkspaceGroups((prev) => addFileTag(prev, effectiveActiveTab.path!, tag));
-        }}
-        onRemoveTag={(tag) => {
-          if (!effectiveActiveTab.path) return;
-          setWorkspaceGroups((prev) => removeFileTag(prev, effectiveActiveTab.path!, tag));
-        }}
-        onSummarizeWithAi={(prompt) => {
-          setFileInfoOpen(false);
-          openChatWithPrompt(prompt);
-        }}
-        onNotify={(msg) => setToast(msg)}
-      />
 
       <FileHoverCard data={hoverCard} />
 

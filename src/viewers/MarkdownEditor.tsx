@@ -13,6 +13,7 @@ import { RewriteDiff } from "../components/FolioMotionKit";
 import { CodeBlockIcon, RedoIcon, TableIcon, UndoIcon } from "../components/Icons";
 import { saveMarkdown } from "../lib/ipc";
 import { htmlToMarkdown, renderMarkdownPreviewHtml } from "../lib/markdownLite";
+import type { EditorInspectorActions, EditorInspectorState } from "../lib/editorInspector";
 import type { EditorSaveHandle } from "../types/document";
 import { RichHtmlViewer } from "./RichHtmlViewer";
 
@@ -26,10 +27,14 @@ interface Props {
   initialHtml: string;
   onDirtyChange: (dirty: boolean) => void;
   onSavedContent: (markdown: string, html: string) => void;
+  onInspectorChange?: (
+    state: EditorInspectorState | null,
+    actions: EditorInspectorActions | null
+  ) => void;
 }
 
 export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function MarkdownEditor(
-  { docId, initialMarkdown, initialHtml, onDirtyChange, onSavedContent },
+  { docId, initialMarkdown, initialHtml, onDirtyChange, onSavedContent, onInspectorChange },
   ref
 ) {
   const [mode, setMode] = useState<EditorMode>("wysiwyg");
@@ -320,6 +325,7 @@ export const MarkdownEditor = forwardRef<EditorSaveHandle, Props>(function Markd
                 wysiwygEditedRef.current = true;
                 setWysiwygHtml(html);
               }}
+              onInspectorChange={onInspectorChange}
             />
           </Suspense>
         </div>

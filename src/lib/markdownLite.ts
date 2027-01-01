@@ -27,9 +27,17 @@ function renderInline(text: string): string {
     (_m, label: string, href: string, title?: string) =>
       `<a href="${href}"${title ? ` title="${title}"` : ""}>${label}</a>`
   );
+  // Restore safe inline semantic HTML tags supported in Markdown round-trips.
+  out = out.replace(/&lt;(\/?(?:u|sub|sup))&gt;/gi, "<$1>");
+  out = out.replace(/&lt;mark(?:\s+data-color=&quot;([^&"]+)&quot;)?&gt;([\s\S]*?)&lt;\/mark&gt;/gi, (_m, color: string | undefined, inner: string) =>
+    color
+      ? `<mark data-color="${color}" style="background-color: ${color}">${inner}</mark>`
+      : `<mark>${inner}</mark>`
+  );
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/__([^_]+)__/g, "<strong>$1</strong>");
   out = out.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  out = out.replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
   out = out.replace(/(^|[^\*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
   out = out.replace(/(^|[^_])_([^_\n]+)_/g, "$1<em>$2</em>");
   out = out.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => codeSlots[Number(idx)] ?? "");
@@ -153,23 +161,48 @@ export function renderMarkdownPreviewHtml(markdown: string): string {
       continue;
     }
 
-    // Unordered list.
+    // Unordered list or Tiptap-compatible task list.
     if (/^\s*[-*+]\s+/.test(line)) {
-      const items: string[] = [];
+      const items: Array<{ isTask: boolean; checked: boolean; html: string }> = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
         const content = lines[i].replace(/^\s*[-*+]\s+/, "");
         const taskMatch = content.match(/^\[([ xX])\]\s+(.*)$/);
         if (taskMatch) {
-          const checked = taskMatch[1].toLowerCase() === "x" ? " checked" : "";
-          items.push(
-            `<li><input type="checkbox" disabled${checked} /> ${renderInline(taskMatch[2])}</li>`
-          );
+          items.push({
+            isTask: true,
+            checked: taskMatch[1].toLowerCase() === "x",
+            html: renderInline(taskMatch[2]),
+          });
         } else {
-          items.push(`<li>${renderInline(content)}</li>`);
+          items.push({
+            isTask: false,
+            checked: false,
+            html: renderInline(content),
+          });
         }
         i++;
       }
-      out.push(`<ul>${items.join("")}</ul>`);
+      const allTasks = items.length > 0 && items.every((item) => item.isTask);
+      if (allTasks) {
+        out.push(
+          `<ul data-type="taskList">${items
+            .map(
+              (item) =>
+                `<li data-type="taskItem" data-checked="${item.checked ? "true" : "false"}"><label><input type="checkbox"${item.checked ? ' checked="checked"' : ""} /><span></span></label><div><p>${item.html}</p></div></li>`
+            )
+            .join("")}</ul>`
+        );
+      } else {
+        out.push(
+          `<ul>${items
+            .map((item) =>
+              item.isTask
+                ? `<li><input type="checkbox" disabled${item.checked ? " checked" : ""} /> ${item.html}</li>`
+                : `<li>${item.html}</li>`
+            )
+            .join("")}</ul>`
+        );
+      }
       continue;
     }
 
@@ -240,8 +273,18 @@ function serializeNode(node: Node): string {
   if (tag === "hr") return "\n---\n\n";
   if (tag === "strong" || tag === "b") return `**${serializeNodeChildren(node)}**`;
   if (tag === "em" || tag === "i") return `*${serializeNodeChildren(node)}*`;
+  if (tag === "u") return `<u>${serializeNodeChildren(node)}</u>`;
+  if (tag === "sub") return `<sub>${serializeNodeChildren(node)}</sub>`;
+  if (tag === "sup") return `<sup>${serializeNodeChildren(node)}</sup>`;
+  if (tag === "mark") return `==${serializeNodeChildren(node)}==`;
   if (tag === "s" || tag === "del" || tag === "strike") {
     return `~~${serializeNodeChildren(node)}~~`;
+  }
+  if (tag === "label" && node.parentElement?.getAttribute("data-type") === "taskItem") {
+    return "";
+  }
+  if (tag === "input" && node.getAttribute("type") === "checkbox") {
+    return "";
   }
   if (tag === "code") {
     if (node.parentElement?.tagName.toLowerCase() === "pre") {
@@ -284,9 +327,21 @@ function serializeNode(node: Node): string {
     return `${quoted}\n\n`;
   }
   if (tag === "ul") {
+    const isTaskList = node.getAttribute("data-type") === "taskList";
     const lines: string[] = [];
     Array.from(node.children).forEach((child) => {
-      if (child.tagName.toLowerCase() === "li") {
+      if (child.tagName.toLowerCase() !== "li") return;
+      const itemIsTask =
+        isTaskList ||
+        child.getAttribute("data-type") === "taskItem" ||
+        Boolean(child.querySelector('input[type="checkbox"]'));
+      if (itemIsTask) {
+        const checkedAttr = child.getAttribute("data-checked");
+        const checkbox = child.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+        const checked = checkedAttr === "true" || Boolean(checkbox?.checked);
+        const text = serializeNodeChildren(child).trim().replace(/\n+/g, " ");
+        lines.push(`- [${checked ? "x" : " "}] ${text}`);
+      } else {
         lines.push(`- ${serializeNodeChildren(child).trim().replace(/\n+/g, " ")}`);
       }
     });

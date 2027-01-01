@@ -918,3 +918,38 @@ test("buildLocalSummary produces concise local summaries without em dashes", asy
   assert.equal(summary.headline.includes("\u2014"), false);
   assert.equal(summary.excerpt.includes("\u2014"), false);
 });
+
+test("shortcutAction maps Cmd+Option+0 to toggle-inspector", () => {
+  assert.equal(
+    shortcutAction({ key: "0", metaKey: true, altKey: true }),
+    "toggle-inspector"
+  );
+  assert.equal(
+    shortcutAction({ key: "º", code: "Digit0", metaKey: true, altKey: true }),
+    "toggle-inspector"
+  );
+});
+
+test("renderMarkdownPreviewHtml preserves task lists, highlights, underline, sub, and sup", () => {
+  const html = renderMarkdownPreviewHtml(
+    "This is ==highlighted==, <u>underlined</u>, H<sub>2</sub>O, and x<sup>2</sup>.\n\n- [ ] Todo item\n- [x] Done item"
+  );
+  assert.ok(html.includes("<mark>highlighted</mark>"));
+  assert.ok(html.includes("<u>underlined</u>"));
+  assert.ok(html.includes("<sub>2</sub>"));
+  assert.ok(html.includes("<sup>2</sup>"));
+  assert.ok(html.includes('data-type="taskList"'));
+  assert.ok(html.includes('data-checked="false"'));
+  assert.ok(html.includes('data-checked="true"'));
+});
+
+test("cleanPastedHtml strips Office tags and comments cleanly", async () => {
+  const { cleanPastedHtml } = await import("../src/lib/smartPaste.ts");
+  const dirty =
+    '<!-- StartFragment --><!--[if gte mso 9]><xml></xml><![endif]--><p class="MsoNormal"><o:p>Hello</o:p></p><!-- EndFragment -->';
+  const cleaned = cleanPastedHtml(dirty);
+  assert.equal(cleaned.includes("<o:p>"), false);
+  assert.equal(cleaned.includes("MsoNormal"), false);
+  assert.equal(cleaned.includes("<!--"), false);
+  assert.ok(cleaned.includes("Hello"));
+});

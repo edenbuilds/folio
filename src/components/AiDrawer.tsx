@@ -9,7 +9,7 @@ import { ChatModelSettings, localModel } from "./ChatModelSettings";
 import { SourceStack, type SourceStackItem } from "./FolioMotionKit";
 import { CloseIcon } from "./Icons";
 
-interface ChatTab {
+export interface ChatTab {
   id: string;
   docId: string;
   name: string;
@@ -18,9 +18,8 @@ interface ChatTab {
   read: (signal: AbortSignal) => Promise<IndexSource>;
 }
 
-interface Props {
-  open: boolean;
-  onClose: () => void;
+export interface AiChatContentProps {
+  active: boolean;
   activeId: string;
   tabs: ChatTab[];
   canvasIds: string[];
@@ -31,6 +30,11 @@ interface Props {
   groupFilterName?: string | null;
   onClearGroupFilter?: () => void;
   onAiEnabledChange?: (enabled: boolean) => void;
+}
+
+interface Props extends Omit<AiChatContentProps, "active"> {
+  open: boolean;
+  onClose: () => void;
 }
 
 interface Turn {
@@ -98,9 +102,8 @@ function Response({ turn, onCitation }: { turn: Turn; onCitation: Props["onCitat
   );
 }
 
-export function AiDrawer({
-  open,
-  onClose,
+export function AiChatContent({
+  active,
   activeId,
   tabs,
   canvasIds,
@@ -111,7 +114,7 @@ export function AiDrawer({
   groupFilterName,
   onClearGroupFilter,
   onAiEnabledChange,
-}: Props) {
+}: AiChatContentProps) {
   const [scope, setScope] = useState<ChatScope>("current");
   const [revision, setRevision] = useState(0);
   const [index, setIndex] = useState<{ key: string; count: number; chunks: DocChunk[]; failed: string[] }>();
@@ -160,30 +163,30 @@ export function AiDrawer({
   });
 
   useEffect(() => {
-    if (!open) {
+    if (!active) {
       setIndex(undefined);
       return;
     }
     const controller = new AbortController();
     void readSelected(controller.signal);
     return () => controller.abort();
-  }, [open, key]);
+  }, [active, key]);
 
   useEffect(() => {
-    if (open) composer.current?.focus({ preventScroll: true });
-  }, [open]);
+    if (active) composer.current?.focus({ preventScroll: true });
+  }, [active]);
 
   useEffect(() => {
-    if (open && prefillPrompt) {
+    if (active && prefillPrompt) {
       setDraft(prefillPrompt);
       onClearPrefill?.();
       window.setTimeout(() => composer.current?.focus({ preventScroll: true }), 40);
     }
-  }, [open, prefillPrompt, onClearPrefill]);
+  }, [active, prefillPrompt, onClearPrefill]);
 
   useEffect(() => {
     const log = thread.current;
-    if (!open || !log) return;
+    if (!active || !log) return;
     const showLatest = () => {
       const latest = log.querySelector(".chat-turn:last-of-type");
       if (latest) log.scrollTop += latest.getBoundingClientRect().top - log.getBoundingClientRect().top;
@@ -192,7 +195,7 @@ export function AiDrawer({
     const observer = new ResizeObserver(showLatest);
     observer.observe(log);
     return () => observer.disconnect();
-  }, [turns, open]);
+  }, [turns, active]);
 
   async function send() {
     if (!canSend) return;
@@ -219,73 +222,96 @@ export function AiDrawer({
   }
 
   return (
+    <div
+      className="ri-chat-root"
+      onKeyDown={e => { if (!e.metaKey && !e.ctrlKey && e.key !== "Escape") e.stopPropagation(); }}
+    >
+      <div className="chat-controls">
+        {groupFilterName && groupFilterPaths?.length ? (
+          <div className="chat-group-banner">
+            <span>Group: <strong>{groupFilterName}</strong> ({selected.length} open)</span>
+            <button
+              type="button"
+              className="sidebar-mini-text-btn"
+              onClick={() => onClearGroupFilter?.()}
+            >
+              Clear
+            </button>
+          </div>
+        ) : null}
+        <div className="segmented-toggle full-width" role="group" aria-label="Document scope">
+          <div className="seg-track seg-track-3">
+            <span className="seg-thumb" aria-hidden="true" style={{ transform: `translateX(${scopeIds.indexOf(scope) * 100}%)` }} />
+            {scopeIds.map(id => (
+              <button key={id} type="button" className={`segmented-btn ${scope === id ? "active" : ""}`}
+                aria-pressed={scope === id} onClick={() => setScope(id)}>{scopes[id]}</button>
+            ))}
+          </div>
+        </div>
+        <div className="drawer-row">
+          <span className="chat-count" role="status">{current
+            ? `${count} doc${count === 1 ? "" : "s"} · ${chunks.length} chunk${chunks.length === 1 ? "" : "s"}`
+            : "Indexing..."}</span>
+          <button className="mac-btn" type="button" disabled={!current || !selected.length}
+            onClick={() => setRevision(n => n + 1)}>Re-index</button>
+        </div>
+        {!!current?.failed.length && <p className="chat-error" role="alert">Could not index {current.failed.join(", ")}. Try Re-index.</p>}
+        <ChatModelSettings config={config} onChange={setConfig} open={active} />
+      </div>
+      <div className="chat-thread" role="log" aria-label="Conversation" ref={thread}>
+        {turns.map((turn, i) => <Response key={i} turn={turn} onCitation={onCitation} />)}
+        {current && (!turns.length || !chunks.length) && (
+          <p className="chat-empty">{!selected.length ? "Open a text document or choose another scope."
+            : !chunks.length ? "No searchable text in this scope. Scanned pages need OCR."
+            : "Ask a question, then select a source to jump to the passage."}</p>
+        )}
+      </div>
+      <form className="chat-compose" onSubmit={e => { e.preventDefault(); void send(); }}>
+        {config.enabled && <span className="drawer-hint">{ready
+          ? `Send to ${config.custom ? config.endpointUrl : "local Ollama"} · ${config.model}`
+          : "Choose a model in Privacy & Model Settings."}</span>}
+        <div className="drawer-row">
+          <textarea aria-label="Question" placeholder="Ask about your documents" value={draft}
+            ref={composer} rows={2} maxLength={2000} onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }} />
+          <button className="mac-btn primary" type="submit" disabled={!canSend}>{config.enabled ? "Send" : "Ask"}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function AiDrawer(props: Props) {
+  const { open, onClose } = props;
+  return (
     <>
       <div className={`drawer-scrim ${open ? "is-open" : ""}`} aria-hidden="true" onClick={onClose} />
       <aside className={`side-drawer chat-drawer ${open ? "is-open" : ""}`} aria-label="Document Chat"
-        aria-hidden={!open} inert={!open}
-        onKeyDown={e => { if (!e.metaKey && !e.ctrlKey && e.key !== "Escape") e.stopPropagation(); }}>
+        aria-hidden={!open} inert={!open}>
         <div className="drawer-header">
           <strong>Document Chat</strong>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close Document Chat" title="Close (Esc)">
             <CloseIcon size={13} />
           </button>
         </div>
-        <div className="chat-controls">
-          {groupFilterName && groupFilterPaths?.length ? (
-            <div className="chat-group-banner">
-              <span>Group: <strong>{groupFilterName}</strong> ({selected.length} open)</span>
-              <button
-                type="button"
-                className="sidebar-mini-text-btn"
-                onClick={() => onClearGroupFilter?.()}
-              >
-                Clear
-              </button>
-            </div>
-          ) : null}
-          <div className="segmented-toggle full-width" role="group" aria-label="Document scope">
-            <div className="seg-track seg-track-3">
-              <span className="seg-thumb" aria-hidden="true" style={{ transform: `translateX(${scopeIds.indexOf(scope) * 100}%)` }} />
-              {scopeIds.map(id => (
-                <button key={id} type="button" className={`segmented-btn ${scope === id ? "active" : ""}`}
-                  aria-pressed={scope === id} onClick={() => setScope(id)}>{scopes[id]}</button>
-              ))}
-            </div>
-          </div>
-          <div className="drawer-row">
-            <span className="chat-count" role="status">{current
-              ? `${count} doc${count === 1 ? "" : "s"} · ${chunks.length} chunk${chunks.length === 1 ? "" : "s"}`
-              : "Indexing..."}</span>
-            <button className="mac-btn" type="button" disabled={!current || !selected.length}
-              onClick={() => setRevision(n => n + 1)}>Re-index</button>
-          </div>
-          {!!current?.failed.length && <p className="chat-error" role="alert">Could not index {current.failed.join(", ")}. Try Re-index.</p>}
-          <ChatModelSettings config={config} onChange={setConfig} open={open} />
-        </div>
-        <div className="chat-thread" role="log" aria-label="Conversation" ref={thread}>
-          {turns.map((turn, i) => <Response key={i} turn={turn} onCitation={onCitation} />)}
-          {current && (!turns.length || !chunks.length) && (
-            <p className="chat-empty">{!selected.length ? "Open a text document or choose another scope."
-              : !chunks.length ? "No searchable text in this scope. Scanned pages need OCR."
-              : "Ask a question, then select a source to jump to the passage."}</p>
-          )}
-        </div>
-        <form className="chat-compose" onSubmit={e => { e.preventDefault(); void send(); }}>
-          {config.enabled && <span className="drawer-hint">{ready
-            ? `Send to ${config.custom ? config.endpointUrl : "local Ollama"} · ${config.model}`
-            : "Choose a model in Privacy & Model Settings."}</span>}
-          <div className="drawer-row">
-            <textarea aria-label="Question" placeholder="Ask about your documents" value={draft}
-              ref={composer} rows={2} maxLength={2000} onChange={e => setDraft(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void send();
-                }
-              }} />
-            <button className="mac-btn primary" type="submit" disabled={!canSend}>{config.enabled ? "Send" : "Ask"}</button>
-          </div>
-        </form>
+        <AiChatContent
+          active={open}
+          activeId={props.activeId}
+          tabs={props.tabs}
+          canvasIds={props.canvasIds}
+          onCitation={props.onCitation}
+          prefillPrompt={props.prefillPrompt}
+          onClearPrefill={props.onClearPrefill}
+          groupFilterPaths={props.groupFilterPaths}
+          groupFilterName={props.groupFilterName}
+          onClearGroupFilter={props.onClearGroupFilter}
+          onAiEnabledChange={props.onAiEnabledChange}
+        />
       </aside>
     </>
   );
