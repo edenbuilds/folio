@@ -44,6 +44,7 @@ fn parses_all_available_folio_samples_without_panicking() {
             DocKind::Docx => docx::parse_docx_file(&path).map(|_| ()),
             DocKind::Pptx => pptx::parse_pptx_file(&path).map(|_| ()),
             DocKind::Image => image::inspect_image_file(&path).map(|_| ()),
+            DocKind::Zip => folio_core::archive::list_zip_archive(&path).map(|_| ()),
             DocKind::Pdf => pdf::validate_pdf_size(&path).map(|_| ()),
             DocKind::Csv => tabular::CsvIndex::build(&path, b',').map(|_| ()),
             DocKind::Tsv => tabular::CsvIndex::build(&path, b'\t').map(|_| ()),

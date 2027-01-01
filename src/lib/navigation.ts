@@ -65,6 +65,7 @@ export function shortcutAction(
       f: "find",
       g: "find-next",
       e: "toggle-edit",
+      i: "file-info",
       b: "toggle-sidebar",
       "=": "zoom-in",
       "+": "zoom-in",

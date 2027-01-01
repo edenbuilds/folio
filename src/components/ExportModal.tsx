@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fileBadgeFromDocKind, formatError } from "../lib/format";
-import { exportDocumentAs, promptSaveAs } from "../lib/ipc";
+import { fileBadgeFromDocKind, fileBadgeFromPath, formatBytes, formatError } from "../lib/format";
+import { exportDocumentAs, exportFilesToZip, promptSaveAs } from "../lib/ipc";
+import type { WorkspaceGroup } from "../lib/workspaceGroups";
 import type { DocKind, SaveResponse } from "../types/document";
 import {
+  ArchiveIcon,
   CheckIcon,
   CloseIcon,
   ExportIcon,
@@ -25,6 +27,12 @@ interface ExportOption {
   isPrint?: boolean;
 }
 
+export interface BatchExportCandidate {
+  path: string;
+  name: string;
+  badge: ReturnType<typeof fileBadgeFromPath>;
+}
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -32,9 +40,14 @@ interface Props {
   docKind: DocKind | null;
   fileName: string | null;
   filePath: string | null;
+  initialMode?: "single" | "batch";
+  initialGroupId?: string | null;
+  openFiles?: BatchExportCandidate[];
+  groups?: WorkspaceGroup[];
   onExportHtml: () => Promise<SaveResponse | null>;
   onPrintPdf: () => void;
   onSuccess: (res: SaveResponse) => void;
+  onNotify?: (msg: string) => void;
 }
 
 function replaceExtension(filePath: string | null, fileName: string | null, nextExt: string): string | undefined {
@@ -128,26 +141,61 @@ export function ExportModal({
   docKind,
   fileName,
   filePath,
+  initialMode = "single",
+  initialGroupId = null,
+  openFiles = [],
+  groups = [],
   onExportHtml,
   onPrintPdf,
   onSuccess,
+  onNotify,
 }: Props) {
   const options = useMemo(() => optionsForKind(docKind), [docKind]);
+  const [mode, setMode] = useState<"single" | "batch">(initialMode);
   const [selectedId, setSelectedId] = useState<ExportOptionId>("markdown");
   const [delimiter, setDelimiter] = useState<CsvDelimiter>(",");
   const [filterQuery, setFilterQuery] = useState("");
   const [sortMode, setSortMode] = useState<ExportSortMode>("recommended");
+  const [selectedBatchPaths, setSelectedBatchPaths] = useState<string[]>([]);
+  const [selectedGroupName, setSelectedGroupName] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const closeTimerRef = useRef<number | null>(null);
 
+  const batchCandidates = useMemo<BatchExportCandidate[]>(() => {
+    const map = new Map<string, BatchExportCandidate>();
+    for (const f of openFiles) {
+      map.set(f.path, f);
+    }
+    for (const g of groups) {
+      for (const p of g.filePaths) {
+        if (!map.has(p)) {
+          const slash = p.lastIndexOf("/");
+          const name = slash >= 0 ? p.slice(slash + 1) : p;
+          map.set(p, { path: p, name, badge: fileBadgeFromPath(p) });
+        }
+      }
+    }
+    return [...map.values()];
+  }, [openFiles, groups]);
+
   useEffect(() => {
     if (!open) return;
+    const defaultToBatch = initialMode === "batch" || !docKind;
+    setMode(defaultToBatch ? "batch" : "single");
     setSelectedId(options[0]?.id ?? "print");
     setDelimiter(docKind === "tsv" ? "\t" : ",");
     setFilterQuery("");
     setSortMode("recommended");
+    if (initialGroupId) {
+      const grp = groups.find((g) => g.id === initialGroupId);
+      setSelectedBatchPaths(grp ? [...grp.filePaths] : []);
+      setSelectedGroupName(grp?.name ?? null);
+    } else {
+      setSelectedBatchPaths(openFiles.map((f) => f.path));
+      setSelectedGroupName(null);
+    }
     setExporting(false);
     setStatusMessage(null);
     setError(null);
@@ -157,7 +205,7 @@ export function ExportModal({
         closeTimerRef.current = null;
       }
     };
-  }, [open, docKind, options]);
+  }, [open, docKind, options, initialMode, initialGroupId]);
 
   const visibleOptions = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -188,10 +236,54 @@ export function ExportModal({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, onClose]);
 
-  const isOpen = open && Boolean(docKind && docId);
+  const isOpen = open && (Boolean(docKind && docId) || mode === "batch");
   const selectedOption = visibleOptions.find((o) => o.id === selectedId) ?? visibleOptions[0];
 
+  const toggleBatchPath = (p: string) => {
+    setSelectedGroupName(null);
+    setSelectedBatchPaths((prev) =>
+      prev.includes(p) ? prev.filter((item) => item !== p) : [...prev, p]
+    );
+  };
+
+  const handleBatchZipExport = async () => {
+    if (selectedBatchPaths.length === 0 || exporting) return;
+    setError(null);
+    setStatusMessage(null);
+    setExporting(true);
+    try {
+      const slug = (selectedGroupName ?? "folio-bundle")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "folio-bundle";
+      const destZipPath = await promptSaveAs({
+        defaultPath: `${slug}.zip`,
+        filterName: "ZIP Archive",
+        extensions: ["zip"],
+      });
+      if (!destZipPath) {
+        setExporting(false);
+        return;
+      }
+      const res = await exportFilesToZip(selectedBatchPaths, destZipPath);
+      const summary = `Exported ${res.fileCount} ${res.fileCount === 1 ? "file" : "files"} (${formatBytes(res.bytesWritten)}) to ZIP.`;
+      setStatusMessage(summary);
+      onNotify?.(summary);
+      closeTimerRef.current = window.setTimeout(() => {
+        onClose();
+      }, 800);
+    } catch (err) {
+      setError(formatError(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const handleExport = async () => {
+    if (mode === "batch") {
+      await handleBatchZipExport();
+      return;
+    }
     if (!isOpen || !docId || !selectedOption || exporting) return;
     setError(null);
     setStatusMessage(null);
@@ -263,12 +355,22 @@ export function ExportModal({
       >
         <div className="modal-header">
           <div>
-            <h2 id="export-modal-title">Export Document</h2>
+            <h2 id="export-modal-title">
+              {mode === "batch" ? "Batch / Group Export to ZIP" : "Export Document"}
+            </h2>
             <p className="modal-subtitle export-doc-line">
-              {docKind && (
-                <KindBadge kind={fileBadgeFromDocKind(docKind, fileName ?? undefined)} compact />
+              {mode === "batch" ? (
+                <span>
+                  {selectedBatchPaths.length} {selectedBatchPaths.length === 1 ? "file" : "files"} selected
+                </span>
+              ) : (
+                <>
+                  {docKind && (
+                    <KindBadge kind={fileBadgeFromDocKind(docKind, fileName ?? undefined)} compact />
+                  )}
+                  <span>{fileName ?? "Untitled"}</span>
+                </>
               )}
-              <span>{fileName ?? "Untitled"}</span>
             </p>
           </div>
           <button
@@ -282,7 +384,116 @@ export function ExportModal({
           </button>
         </div>
 
-        <div className="export-filter-row">
+        <div className="export-mode-tabs" role="tablist" aria-label="Export mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "single"}
+            disabled={!docKind || !docId}
+            className={`filter-pill ${mode === "single" ? "is-active" : ""}`}
+            onClick={() => {
+              setMode("single");
+              setError(null);
+              setStatusMessage(null);
+            }}
+          >
+            Current Document
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "batch"}
+            className={`filter-pill ${mode === "batch" ? "is-active" : ""}`}
+            onClick={() => {
+              setMode("batch");
+              setError(null);
+              setStatusMessage(null);
+            }}
+          >
+            <ArchiveIcon size={12} />
+            <span>Batch / Group ZIP</span>
+          </button>
+        </div>
+
+        {mode === "batch" ? (
+          <div className="export-batch-body">
+            <div className="export-batch-quick-row">
+              {groups.map((grp) => (
+                <button
+                  key={grp.id}
+                  type="button"
+                  className={`filter-pill ${selectedGroupName === grp.name ? "is-active" : ""}`}
+                  onClick={() => {
+                    setSelectedBatchPaths([...grp.filePaths]);
+                    setSelectedGroupName(grp.name);
+                  }}
+                >
+                  <span
+                    className="group-color-dot"
+                    style={{ background: grp.color || "#3760F9" }}
+                    aria-hidden="true"
+                  />
+                  <span>{grp.name} ({grp.filePaths.length})</span>
+                </button>
+              ))}
+              {openFiles.length > 0 && (
+                <button
+                  type="button"
+                  className="filter-pill"
+                  onClick={() => {
+                    setSelectedBatchPaths(openFiles.map((f) => f.path));
+                    setSelectedGroupName(null);
+                  }}
+                >
+                  All Open ({openFiles.length})
+                </button>
+              )}
+              {selectedBatchPaths.length > 0 && (
+                <button
+                  type="button"
+                  className="filter-pill"
+                  onClick={() => {
+                    setSelectedBatchPaths([]);
+                    setSelectedGroupName(null);
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div className="export-batch-list" role="group" aria-label="Files to include in ZIP">
+              {batchCandidates.length === 0 ? (
+                <div className="palette-empty">
+                  Open files or add files to a Group to bundle them into a ZIP archive.
+                </div>
+              ) : (
+                batchCandidates.map((item) => {
+                  const checked = selectedBatchPaths.includes(item.path);
+                  return (
+                    <label
+                      key={item.path}
+                      className={`export-batch-item ${checked ? "is-selected" : ""}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleBatchPath(item.path)}
+                      />
+                      <KindBadge kind={item.badge} compact />
+                      <span className="export-batch-copy">
+                        <span className="export-batch-name">{item.name}</span>
+                        <span className="export-batch-path">{item.path}</span>
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="export-filter-row">
           <div className="export-filter-input-wrap">
             <SearchIcon size={13} />
             <input
@@ -402,6 +613,8 @@ export function ExportModal({
             </div>
           </div>
         )}
+          </>
+        )}
 
         {error && (
           <div className="viewer-inline-error export-feedback" role="alert">
@@ -427,16 +640,28 @@ export function ExportModal({
             <button
               className="mac-btn primary"
               type="button"
-              disabled={exporting || Boolean(statusMessage) || !selectedOption}
+              disabled={
+                exporting ||
+                Boolean(statusMessage) ||
+                (mode === "batch" ? selectedBatchPaths.length === 0 : !selectedOption)
+              }
               onClick={() => void handleExport()}
             >
-              {selectedOption?.isPrint ? <PrinterIcon size={14} /> : <ExportIcon size={14} />}
+              {mode === "batch" ? (
+                <ArchiveIcon size={14} />
+              ) : selectedOption?.isPrint ? (
+                <PrinterIcon size={14} />
+              ) : (
+                <ExportIcon size={14} />
+              )}
               <span>
                 {exporting
                   ? "Exporting..."
-                  : selectedOption?.isPrint
-                    ? "Open Print Dialog"
-                    : "Export..."}
+                  : mode === "batch"
+                    ? `Export ${selectedBatchPaths.length} to ZIP...`
+                    : selectedOption?.isPrint
+                      ? "Open Print Dialog"
+                      : "Export..."}
               </span>
             </button>
           </div>

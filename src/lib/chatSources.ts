@@ -69,5 +69,14 @@ export async function readChatSource(
     }
     case "image":
       throw new Error("Images have no text layer");
+    case "zip":
+      return {
+        docId,
+        fileName,
+        kind: "markdown",
+        blocks: initial.archive.entries.map((entry) => ({
+          text: `${entry.path} (${entry.isDir ? "folder" : `${entry.uncompressedSize} bytes`})`,
+        })),
+      };
   }
 }

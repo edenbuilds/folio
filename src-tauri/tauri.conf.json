@@ -30,7 +30,8 @@
   "bundle": {
     "active": true,
     "fileAssociations": [
-      { "ext": ["json", "geojson"], "name": "JSON Document", "role": "Editor" }
+      { "ext": ["json", "geojson"], "name": "JSON Document", "role": "Editor" },
+      { "ext": ["zip"], "name": "ZIP Archive", "role": "Viewer" }
     ],
     "category": "public.app-category.productivity",
     "targets": ["app"],

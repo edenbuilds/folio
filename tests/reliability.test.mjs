@@ -799,3 +799,122 @@ test("pdfESign computes SHA-256, flattens fields, and appends audit trail only i
   const preparedDoc = await PDFDocument.load(prepared.bytes);
   assert.equal(preparedDoc.getPageCount(), 1);
 });
+
+test("workspaceGroups handles create/rename/delete, move, pin, tags, persistence, and format filters", async () => {
+  const {
+    addFileTag,
+    addFileToGroup,
+    createEmptyWorkspaceGroupsState,
+    createGroup,
+    deleteGroup,
+    getFileTags,
+    getGroupsForFile,
+    isFilePinned,
+    loadWorkspaceGroups,
+    matchesFormatFilter,
+    moveFileBetweenGroups,
+    removeFileTag,
+    renameGroup,
+    saveWorkspaceGroups,
+    sortWithPinnedFirst,
+    togglePinFile,
+    WORKSPACE_GROUPS_STORAGE_KEY,
+  } = await import("../src/lib/workspaceGroups.ts");
+
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v),
+  };
+
+  let state = createEmptyWorkspaceGroupsState();
+  const created1 = createGroup(state, "  Q1 Launch  ");
+  state = created1.state;
+  const g1 = created1.group;
+  assert.ok(g1);
+  assert.equal(g1.name, "Q1 Launch");
+
+  const created2 = createGroup(state, "Contracts");
+  state = created2.state;
+  const g2 = created2.group;
+  assert.ok(g2);
+
+  state = renameGroup(state, g1.id, "Q1 Launch Plan");
+  assert.equal(state.groups.find((g) => g.id === g1.id)?.name, "Q1 Launch Plan");
+
+  const pA = "/docs/brief.md";
+  const pB = "/docs/nda.pdf";
+  state = addFileToGroup(state, g1.id, pA);
+  state = addFileToGroup(state, g1.id, pA);
+  state = addFileToGroup(state, g1.id, pB);
+  assert.deepEqual(state.groups.find((g) => g.id === g1.id)?.filePaths, [pA, pB]);
+
+  state = moveFileBetweenGroups(state, g1.id, g2.id, pB);
+  assert.deepEqual(state.groups.find((g) => g.id === g1.id)?.filePaths, [pA]);
+  assert.deepEqual(state.groups.find((g) => g.id === g2.id)?.filePaths, [pB]);
+  assert.deepEqual(getGroupsForFile(state, pB).map((g) => g.id), [g2.id]);
+
+  state = togglePinFile(state, pB);
+  assert.equal(isFilePinned(state, pB), true);
+  assert.equal(isFilePinned(state, pA), false);
+  const sorted = sortWithPinnedFirst(
+    [{ path: pA }, { path: pB }, { path: null }],
+    state.pinnedPaths
+  );
+  assert.deepEqual(sorted.map((x) => x.path), [pB, pA, null]);
+
+  state = addFileTag(state, pA, "#Urgent Review");
+  state = addFileTag(state, pA, "v2");
+  state = addFileTag(state, pA, "V2");
+  assert.deepEqual(getFileTags(state, pA), ["urgent-review", "v2"]);
+  state = removeFileTag(state, pA, "v2");
+  assert.deepEqual(getFileTags(state, pA), ["urgent-review"]);
+
+  saveWorkspaceGroups(state, storage);
+  assert.ok(mem.has(WORKSPACE_GROUPS_STORAGE_KEY));
+  const reloaded = loadWorkspaceGroups(storage);
+  assert.equal(reloaded.groups.length, 2);
+  assert.equal(isFilePinned(reloaded, pB), true);
+  assert.deepEqual(getFileTags(reloaded, pA), ["urgent-review"]);
+
+  state = deleteGroup(state, g2.id);
+  assert.equal(state.groups.length, 1);
+
+  assert.equal(matchesFormatFilter("MD", "All"), true);
+  assert.equal(matchesFormatFilter("MD", "MD"), true);
+  assert.equal(matchesFormatFilter("TSV", "CSV"), true);
+  assert.equal(matchesFormatFilter("ZIP", "ZIP"), true);
+  assert.equal(matchesFormatFilter("PDF", "DOCX"), false);
+});
+
+test("buildLocalSummary produces concise local summaries without em dashes", async () => {
+  const { buildLocalSummary } = await import("../src/lib/fileSummary.ts");
+  const summary = buildLocalSummary({
+    metadata: {
+      docId: "d1",
+      fileName: "plan.md",
+      sizeBytes: 240,
+      kind: "markdown",
+      sheets: [],
+      headings: [
+        { level: 1, text: "Roadmap", id: "roadmap" },
+        { level: 2, text: "Milestones", id: "milestones" },
+      ],
+      hasMedia: false,
+    },
+    initial: {
+      kind: "markdown",
+      html: "<h1>Roadmap</h1><p>Quarterly delivery goals.</p>",
+      rawMarkdown: "# Roadmap\nQuarterly delivery goals.\n## Milestones\nLaunch beta release.\n",
+      headings: [
+        { level: 1, text: "Roadmap", id: "roadmap" },
+        { level: 2, text: "Milestones", id: "milestones" },
+      ],
+    },
+  });
+  assert.ok(summary.headline.includes("Markdown document"));
+  assert.deepEqual(summary.keyHeadings, ["Roadmap", "Milestones"]);
+  assert.ok((summary.wordCount ?? 0) > 4);
+  assert.equal(summary.headline.includes("\u2014"), false);
+  assert.equal(summary.excerpt.includes("\u2014"), false);
+});

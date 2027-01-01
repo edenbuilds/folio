@@ -12,6 +12,7 @@ interface ChatTab {
   id: string;
   docId: string;
   name: string;
+  path?: string | null;
   version: string;
   read: (signal: AbortSignal) => Promise<IndexSource>;
 }
@@ -25,6 +26,10 @@ interface Props {
   onCitation: (citation: DocCitation) => void;
   prefillPrompt?: string | null;
   onClearPrefill?: () => void;
+  groupFilterPaths?: string[] | null;
+  groupFilterName?: string | null;
+  onClearGroupFilter?: () => void;
+  onAiEnabledChange?: (enabled: boolean) => void;
 }
 
 interface Turn {
@@ -79,6 +84,10 @@ export function AiDrawer({
   onCitation,
   prefillPrompt,
   onClearPrefill,
+  groupFilterPaths,
+  groupFilterName,
+  onClearGroupFilter,
+  onAiEnabledChange,
 }: Props) {
   const [scope, setScope] = useState<ChatScope>("current");
   const [revision, setRevision] = useState(0);
@@ -88,9 +97,21 @@ export function AiDrawer({
   const [draft, setDraft] = useState("");
   const composer = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLDivElement>(null);
-  const selected = selectScope(tabs, scope, activeId, canvasIds);
+  const selected = groupFilterPaths?.length
+    ? tabs.filter((tab) => tab.path && groupFilterPaths.includes(tab.path))
+    : selectScope(tabs, scope, activeId, canvasIds);
   // Ignore scroll, zoom and page selection changes. Invalidate old results immediately on a scope change.
-  const key = JSON.stringify([scope, revision, selected.map(t => [t.docId, t.version])]);
+  const key = JSON.stringify([
+    scope,
+    groupFilterName ?? "",
+    groupFilterPaths ?? [],
+    revision,
+    selected.map((t) => [t.docId, t.version]),
+  ]);
+
+  useEffect(() => {
+    onAiEnabledChange?.(config.enabled);
+  }, [config.enabled, onAiEnabledChange]);
   const current = index?.key === key ? index : undefined;
   const chunks = current?.chunks ?? [];
   const count = current?.count ?? 0;
@@ -187,6 +208,18 @@ export function AiDrawer({
           </button>
         </div>
         <div className="chat-controls">
+          {groupFilterName && groupFilterPaths?.length ? (
+            <div className="chat-group-banner">
+              <span>Group: <strong>{groupFilterName}</strong> ({selected.length} open)</span>
+              <button
+                type="button"
+                className="sidebar-mini-text-btn"
+                onClick={() => onClearGroupFilter?.()}
+              >
+                Clear
+              </button>
+            </div>
+          ) : null}
           <div className="segmented-toggle full-width" role="group" aria-label="Document scope">
             <div className="seg-track seg-track-3">
               <span className="seg-thumb" aria-hidden="true" style={{ transform: `translateX(${scopeIds.indexOf(scope) * 100}%)` }} />

@@ -288,6 +288,21 @@ fn tool_open_summary(args: &Value) -> Result<Value, String> {
             let _ = image::inspect_image_file(&path).map_err(|e| e.to_string())?;
             (json!([]), json!([]), true)
         }
+        DocKind::Zip => {
+            let info = folio_core::archive::list_zip_archive(&path).map_err(|e| e.to_string())?;
+            let entries: Vec<_> = info
+                .entries
+                .iter()
+                .take(100)
+                .enumerate()
+                .map(|(i, e)| json!({
+                    "level": 1,
+                    "text": e.path,
+                    "id": format!("zip-{}", i),
+                }))
+                .collect();
+            (json!(entries), json!([]), false)
+        }
     };
 
     Ok(json!({
@@ -434,6 +449,17 @@ fn tool_search_document(args: &Value) -> Result<Value, String> {
             Ok(json!({ "query": query, "count": matches.len(), "matches": matches }))
         }
         DocKind::Image => Err("Image files do not contain searchable text".into()),
+        DocKind::Zip => {
+            let info = folio_core::archive::list_zip_archive(&path).map_err(|e| e.to_string())?;
+            let matches: Vec<_> = info
+                .entries
+                .into_iter()
+                .filter(|e| e.path.to_ascii_lowercase().contains(&q_lower))
+                .take(max_matches)
+                .map(|e| json!({ "path": e.path, "size": e.uncompressed_size, "isDir": e.is_dir }))
+                .collect();
+            Ok(json!({ "query": query, "count": matches.len(), "matches": matches }))
+        }
     }
 }
 

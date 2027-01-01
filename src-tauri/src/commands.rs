@@ -3,9 +3,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use folio_core::security::{validate_input_file, MAX_PDF_BYTES};
 use folio_core::{
-    detect_doc_kind, docx, image, markdown, pdf, pptx, tabular, CellEdit, DocKind,
+    archive, detect_doc_kind, docx, image, markdown, pdf, pptx, tabular, CellEdit, DocKind,
     DocumentMetadata, InitialContent, OpenDocumentResponse, PptxSlideEdit, Result, SheetPage,
-    ViewerError,
+    ViewerError, ZipArchiveInfo, ZipExportResult,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -327,6 +327,37 @@ async fn open_session(path: String, state: &AppState) -> Result<OpenDocumentResp
                         path: parsed_path,
                         mime_type: info.mime_type,
                     },
+                ))
+            }
+            DocKind::Zip => {
+                let archive_info = archive::list_zip_archive(&parsed_path)?;
+                let headings = archive_info
+                    .entries
+                    .iter()
+                    .filter(|e| !e.is_dir)
+                    .take(200)
+                    .enumerate()
+                    .map(|(i, e)| folio_core::HeadingItem {
+                        level: 1,
+                        text: e.path.clone(),
+                        id: format!("zip-{i}"),
+                    })
+                    .collect();
+                let meta = DocumentMetadata {
+                    doc_id: id_for_doc,
+                    file_name,
+                    size_bytes,
+                    kind,
+                    sheets: vec![],
+                    headings,
+                    has_media: false,
+                };
+                Ok((
+                    meta,
+                    InitialContent::Zip {
+                        archive: archive_info,
+                    },
+                    SessionBackend::Static,
                 ))
             }
         }
@@ -1029,6 +1060,7 @@ fn doc_kind_label(kind: DocKind) -> &'static str {
         DocKind::Pdf => "pdf",
         DocKind::Pptx => "pptx",
         DocKind::Image => "image",
+        DocKind::Zip => "zip",
     }
 }
 
@@ -1533,7 +1565,7 @@ fn search_open_documents_impl(
                     match_count,
                 },
             ),
-            DocKind::Pdf | DocKind::Image => None,
+            DocKind::Pdf | DocKind::Image | DocKind::Zip => None,
         };
         if let Some(h) = hit {
             hits.push(h);
@@ -2292,7 +2324,7 @@ fn convert_document_for_export(
                 let (headers, rows) = load_tabular_for_export(path, kind, active_sheet, MAX_EXPORT_ROWS)?;
                 Ok(tabular_to_markdown(&headers, &rows))
             }
-            DocKind::Json | DocKind::Pdf | DocKind::Image => {
+            DocKind::Json | DocKind::Pdf | DocKind::Image | DocKind::Zip => {
                 Err("Export to markdown is not supported for this document type.".into())
             }
         },
@@ -2314,7 +2346,7 @@ fn convert_document_for_export(
                 let (headers, rows) = load_tabular_for_export(path, kind, active_sheet, MAX_EXPORT_ROWS)?;
                 Ok(tabular_to_plain_text(&headers, &rows))
             }
-            DocKind::Pdf | DocKind::Image => {
+            DocKind::Pdf | DocKind::Image | DocKind::Zip => {
                 Err("Export to plain text is not supported for this document type.".into())
             }
         },
@@ -2499,6 +2531,168 @@ mod esign_keychain {
 }
 
 const MAX_ESIGN_KEYCHAIN_BYTES: usize = 512 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInfo {
+    pub path: String,
+    pub file_name: String,
+    pub parent_dir: String,
+    pub extension: String,
+    pub size_bytes: u64,
+    pub created_ms: Option<u64>,
+    pub modified_ms: Option<u64>,
+    pub is_readonly: bool,
+    pub encoding: String,
+    pub kind: Option<String>,
+}
+
+fn system_time_to_ms(t: SystemTime) -> Option<u64> {
+    t.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as u64)
+}
+
+fn detect_encoding_hint(path: &Path) -> String {
+    use std::io::Read;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(
+        ext.as_str(),
+        "pdf" | "docx" | "xlsx" | "xlsm" | "xls" | "ods" | "pptx" | "zip" | "png" | "jpg"
+            | "jpeg" | "webp" | "gif" | "bmp" | "tiff" | "tif" | "avif" | "ico"
+    ) {
+        return "Binary".to_string();
+    }
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return "Unknown".to_string();
+    };
+    let mut buf = vec![0u8; 4096];
+    let n = f.read(&mut buf).unwrap_or(0);
+    let sample = &buf[..n];
+    if sample.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return "UTF-8 (BOM)".to_string();
+    }
+    if sample.starts_with(&[0xFF, 0xFE]) {
+        return "UTF-16 LE".to_string();
+    }
+    if sample.starts_with(&[0xFE, 0xFF]) {
+        return "UTF-16 BE".to_string();
+    }
+    if std::str::from_utf8(sample).is_ok() {
+        return if sample.is_ascii() {
+            "ASCII / UTF-8".to_string()
+        } else {
+            "UTF-8".to_string()
+        };
+    }
+    "Binary / Unknown".to_string()
+}
+
+#[tauri::command]
+pub async fn get_file_info(path: String) -> Result<FileInfo> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<FileInfo> {
+        let canonical = validate_input_file(Path::new(&path))?;
+        let meta = std::fs::metadata(&canonical)?;
+        let file_name = canonical
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Untitled")
+            .to_string();
+        let parent_dir = canonical
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let extension = canonical
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let kind = detect_doc_kind(&canonical)
+            .ok()
+            .map(|k| doc_kind_label(k).to_string());
+        Ok(FileInfo {
+            path: canonical.to_string_lossy().into_owned(),
+            file_name,
+            parent_dir,
+            extension,
+            size_bytes: meta.len(),
+            created_ms: meta.created().ok().and_then(system_time_to_ms),
+            modified_ms: meta.modified().ok().and_then(system_time_to_ms),
+            is_readonly: meta.permissions().readonly(),
+            encoding: detect_encoding_hint(&canonical),
+            kind,
+        })
+    })
+    .await
+    .map_err(|e| ViewerError::Parse(format!("Worker panicked: {e}")))?
+}
+
+#[tauri::command]
+pub async fn reveal_in_finder(path: String) -> Result<()> {
+    let canonical = validate_input_file(Path::new(&path))?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&canonical)
+            .spawn()
+            .map_err(|e| ViewerError::Parse(format!("Could not reveal in Finder: {e}")))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = canonical;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_zip_archive(path: String) -> Result<ZipArchiveInfo> {
+    tauri::async_runtime::spawn_blocking(move || archive::list_zip_archive(Path::new(&path)))
+        .await
+        .map_err(|e| ViewerError::Parse(format!("Worker panicked: {e}")))?
+}
+
+#[tauri::command]
+pub async fn extract_zip_entry_to_temp(
+    zip_path: String,
+    entry_path: String,
+) -> Result<String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<String> {
+        let dir = std::env::temp_dir()
+            .join("folio-zip-preview")
+            .join(Uuid::new_v4().to_string());
+        let extracted = archive::extract_zip_entry_to_dir(Path::new(&zip_path), &entry_path, &dir)?;
+        Ok(extracted.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| ViewerError::Parse(format!("Worker panicked: {e}")))?
+}
+
+#[tauri::command]
+pub async fn extract_zip_all(zip_path: String, dest_dir: String) -> Result<usize> {
+    tauri::async_runtime::spawn_blocking(move || {
+        archive::extract_zip_all_safe(Path::new(&zip_path), Path::new(&dest_dir))
+    })
+    .await
+    .map_err(|e| ViewerError::Parse(format!("Worker panicked: {e}")))?
+}
+
+#[tauri::command]
+pub async fn export_files_to_zip(
+    paths: Vec<String>,
+    dest_zip_path: String,
+) -> Result<ZipExportResult> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        archive::export_files_to_zip_archive(&path_bufs, Path::new(&dest_zip_path))
+    })
+    .await
+    .map_err(|e| ViewerError::Parse(format!("Worker panicked: {e}")))?
+}
 
 #[tauri::command]
 pub async fn esign_keychain_set(data: String) -> std::result::Result<(), String> {

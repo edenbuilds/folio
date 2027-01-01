@@ -16,6 +16,7 @@ pub enum DocKind {
     Pdf,
     Pptx,
     Image,
+    Zip,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,6 +177,10 @@ pub enum InitialContent {
         height: Option<u32>,
         format_label: String,
     },
+    #[serde(rename_all = "camelCase")]
+    Zip {
+        archive: crate::archive::ZipArchiveInfo,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -243,6 +248,7 @@ pub fn detect_doc_kind(path: &Path) -> Result<DocKind> {
         "xlsx" | "xlsm" | "xls" | "ods" => Ok(DocKind::Spreadsheet),
         "docx" => Ok(DocKind::Docx),
         "pptx" => Ok(DocKind::Pptx),
+        "zip" => Ok(DocKind::Zip),
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "tiff" | "tif" | "avif"
         | "ico" => Ok(DocKind::Image),
         "pdf" => Err(ViewerError::Parse(

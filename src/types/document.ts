@@ -7,7 +7,8 @@ export type DocKind =
   | "docx"
   | "pdf"
   | "pptx"
-  | "image";
+  | "image"
+  | "zip";
 
 export interface HeadingItem {
   level: number;
@@ -172,7 +173,49 @@ export type InitialContent =
       width: number | null;
       height: number | null;
       formatLabel: string;
+    }
+  | {
+      kind: "zip";
+      archive: ZipArchiveInfo;
     };
+
+export interface ZipEntryInfo {
+  name: string;
+  path: string;
+  compressedSize: number;
+  uncompressedSize: number;
+  isDir: boolean;
+  extension: string;
+}
+
+export interface ZipArchiveInfo {
+  path: string;
+  fileName: string;
+  totalEntries: number;
+  totalCompressedSize: number;
+  totalUncompressedSize: number;
+  entries: ZipEntryInfo[];
+}
+
+export interface ZipExportResult {
+  destPath: string;
+  fileCount: number;
+  bytesWritten: number;
+  skipped: string[];
+}
+
+export interface FileInfo {
+  path: string;
+  fileName: string;
+  parentDir: string;
+  extension: string;
+  sizeBytes: number;
+  createdMs: number | null;
+  modifiedMs: number | null;
+  isReadonly: boolean;
+  encoding: string;
+  kind: string | null;
+}
 
 export interface OpenDocumentResponse {
   metadata: DocumentMetadata;

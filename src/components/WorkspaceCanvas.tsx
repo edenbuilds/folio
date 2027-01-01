@@ -38,6 +38,7 @@ import {
   CloseIcon,
   KindBadge,
   OpenExternalIcon,
+  PinIcon,
   PlusIcon,
   SplitViewIcon,
 } from "./Icons";
@@ -56,6 +57,11 @@ export interface CanvasCardItem {
   isActive: boolean;
   isSecondary: boolean;
   isWelcome?: boolean;
+  groupId?: string | null;
+  groupName?: string | null;
+  groupColor?: string | null;
+  pinned?: boolean;
+  tags?: string[];
 }
 
 export interface WorkspaceCanvasHandle {
@@ -80,6 +86,8 @@ interface Props {
   onCloseCard: (tabId: string) => void;
   onOpenFile: () => void;
   onExitCanvas: () => void;
+  onCardHover?: (item: CanvasCardItem, rect: DOMRect) => void;
+  onCardHoverEnd?: () => void;
 }
 
 type InteractionState =
@@ -175,6 +183,8 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
       onCloseCard,
       onOpenFile,
       onExitCanvas,
+      onCardHover,
+      onCardHoverEnd,
     },
     ref
   ) {
@@ -602,6 +612,78 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
       { grid: GRID_SIZE, gap: CARD_GAP }
     );
 
+    // Subtle bounding frames for grouped cards, computed purely visually without touching 24px grid snapping.
+    const groupFrames: Array<{
+      id: string;
+      name: string;
+      color: string;
+      count: number;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    }> = [];
+    {
+      const grouped = new Map<
+        string,
+        {
+          name: string;
+          color: string;
+          count: number;
+          minX: number;
+          minY: number;
+          maxX: number;
+          maxY: number;
+        }
+      >();
+      for (const item of items) {
+        if (!item.groupId || !item.groupName) continue;
+        const baseRect = rectMap.get(item.storageKey);
+        if (!baseRect) continue;
+        const isDraggingThis =
+          interaction?.kind === "drag" &&
+          interaction.storageKey === item.storageKey;
+        const isResizingThis =
+          interaction?.kind === "resize" &&
+          interaction.storageKey === item.storageKey;
+        const x = isDraggingThis ? interaction.liveX : baseRect.x;
+        const y = isDraggingThis ? interaction.liveY : baseRect.y;
+        const w = isResizingThis ? interaction.liveW : baseRect.w;
+        const h = isResizingThis ? interaction.liveH : baseRect.h;
+
+        const existing = grouped.get(item.groupId);
+        if (existing) {
+          existing.count += 1;
+          existing.minX = Math.min(existing.minX, x);
+          existing.minY = Math.min(existing.minY, y);
+          existing.maxX = Math.max(existing.maxX, x + w);
+          existing.maxY = Math.max(existing.maxY, y + h);
+        } else {
+          grouped.set(item.groupId, {
+            name: item.groupName,
+            color: item.groupColor || "#3760F9",
+            count: 1,
+            minX: x,
+            minY: y,
+            maxX: x + w,
+            maxY: y + h,
+          });
+        }
+      }
+      for (const [id, g] of grouped.entries()) {
+        groupFrames.push({
+          id,
+          name: g.name,
+          color: g.color,
+          count: g.count,
+          x: Math.round(g.minX - 14),
+          y: Math.round(g.minY - 34),
+          w: Math.round(g.maxX - g.minX + 28),
+          h: Math.round(g.maxY - g.minY + 48),
+        });
+      }
+    }
+
     return (
       <div
         ref={viewportRef}
@@ -624,6 +706,31 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
             transform: `translate3d(${viewport.panX}px, ${viewport.panY}px, 0) scale(${viewport.zoom})`,
           }}
         >
+          {/* Subtle labeled group frames rendered behind cards without affecting snapping */}
+          {groupFrames.map((frame) => (
+            <div
+              key={frame.id}
+              className="canvas-group-frame"
+              aria-label={`Group ${frame.name}`}
+              style={{
+                transform: `translate3d(${frame.x}px, ${frame.y}px, 0)`,
+                width: frame.w,
+                height: frame.h,
+                borderColor: `${frame.color}44`,
+              }}
+            >
+              <div className="canvas-group-header">
+                <span
+                  className="canvas-group-dot"
+                  style={{ background: frame.color }}
+                  aria-hidden="true"
+                />
+                <span className="canvas-group-name">{frame.name}</span>
+                <span className="canvas-group-count tabular-nums">{frame.count}</span>
+              </div>
+            </div>
+          ))}
+
           {/* Snap preview ghost while dragging or resizing a card */}
           {interaction?.kind === "drag" && (
             <div
@@ -686,6 +793,11 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
                 }}
                 aria-label={item.title}
                 onPointerDown={(e) => handleCardPointerDown(e, baseRect)}
+                onPointerEnter={(e) => {
+                  if (interaction) return;
+                  onCardHover?.(item, e.currentTarget.getBoundingClientRect());
+                }}
+                onPointerLeave={() => onCardHoverEnd?.()}
                 onDoubleClick={(e) => {
                   const target = e.target as HTMLElement;
                   if (
@@ -703,6 +815,11 @@ export const WorkspaceCanvas = forwardRef<WorkspaceCanvasHandle, Props>(
                     <span className="canvas-card-title" title={item.path ?? item.title}>
                       {item.title}
                     </span>
+                    {item.pinned && (
+                      <span className="canvas-card-pin" title="Pinned" aria-label="Pinned">
+                        <PinIcon size={10} filled />
+                      </span>
+                    )}
                     {item.isDirty && (
                       <span
                         className="canvas-card-dirty"

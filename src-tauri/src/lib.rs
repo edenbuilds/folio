@@ -98,6 +98,7 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&action("toggle-split", "Toggle Split View", "Cmd+\\")?)
         .item(&action("toggle-canvas", "Workspace Canvas", "Cmd+Shift+G")?)
         .item(&action("toggle-focus", "Toggle Focus Mode", "Cmd+Alt+F")?)
+        .item(&action("file-info", "File Info", "Cmd+I")?)
         .item(&action("document-chat", "Chat with Documents...", "Cmd+Shift+J")?)
         .item(&action("document-tools", "Document Tools...", "Cmd+Shift+T")?)
         .separator()
@@ -544,6 +545,12 @@ pub fn run() {
         commands::convert_with_pandoc,
         commands::read_binary_file,
         commands::write_binary_file,
+        commands::get_file_info,
+        commands::reveal_in_finder,
+        commands::open_zip_archive,
+        commands::extract_zip_entry_to_temp,
+        commands::extract_zip_all,
+        commands::export_files_to_zip,
         byok::byok_available,
         commands::chat_keychain_set,
         commands::chat_keychain_status,
@@ -593,6 +600,12 @@ pub fn run() {
         commands::convert_with_pandoc,
         commands::read_binary_file,
         commands::write_binary_file,
+        commands::get_file_info,
+        commands::reveal_in_finder,
+        commands::open_zip_archive,
+        commands::extract_zip_entry_to_temp,
+        commands::extract_zip_all,
+        commands::export_files_to_zip,
         byok::byok_available,
         commands::chat_keychain_set,
         commands::chat_keychain_status,

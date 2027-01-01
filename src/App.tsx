@@ -20,6 +20,8 @@ import { AiDrawer } from "./components/AiDrawer";
 import { CommandPalette, type PaletteItem, type PaletteMode } from "./components/CommandPalette";
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
 import { ExportModal } from "./components/ExportModal";
+import { FileHoverCard, type HoverCardPayload } from "./components/FileHoverCard";
+import { FileInfoPanel } from "./components/FileInfoPanel";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import { PageAiActions } from "./components/PageAiActions";
 import { PdfESignModal } from "./components/PdfESignModal";
@@ -57,6 +59,7 @@ import {
   FilterIcon,
   FocusModeIcon,
   FolderOpenIcon,
+  FolderPlusIcon,
   FolioMark,
   GripDotsIcon,
   HomeTabIcon,
@@ -64,6 +67,7 @@ import {
   KeyboardIcon,
   KindBadge,
   MoreHorizontalIcon,
+  PinIcon,
   PlusIcon,
   PrinterIcon,
   SearchIcon,
@@ -115,6 +119,28 @@ import {
 } from "./lib/ipc";
 import { reorderTabs, shortcutAction, TAB_DRAG_MIME } from "./lib/navigation";
 import {
+  addFileTag,
+  addFileToGroup,
+  createGroup,
+  deleteGroup,
+  FORMAT_FILTER_CHIPS,
+  getFileTags,
+  getPrimaryGroupForFile,
+  isFilePinned,
+  loadWorkspaceGroups,
+  matchesFormatFilter,
+  moveFileBetweenGroups,
+  removeFileFromGroup,
+  removeFileTag,
+  renameGroup,
+  saveWorkspaceGroups,
+  sortWithPinnedFirst,
+  toggleGroupExpanded,
+  togglePinFile,
+  type FormatFilterChip,
+  type WorkspaceGroupsState,
+} from "./lib/workspaceGroups";
+import {
   applyThemeSettings,
   cycleThemeMode,
   getSystemPrefersDark,
@@ -144,6 +170,7 @@ import { PdfViewer } from "./viewers/PdfViewer";
 import { PptxViewer } from "./viewers/PptxViewer";
 import { RichHtmlViewer } from "./viewers/RichHtmlViewer";
 import { TabularViewer } from "./viewers/TabularViewer";
+import { ZipViewer } from "./viewers/ZipViewer";
 
 // Lazy-loaded so Tiptap adds zero bytes to initial cold-start JS execution.
 const TiptapEditor = lazy(() => import("./viewers/TiptapEditor"));
@@ -175,6 +202,7 @@ const SUPPORTED_EXTENSIONS = [
   "docx",
   "pdf",
   "pptx",
+  "zip",
   "png",
   "jpg",
   "jpeg",
@@ -195,6 +223,8 @@ const FORMAT_CHIPS = [
   { badge: "XLSX" as const, label: "XLSX" },
   { badge: "CSV" as const, label: "CSV" },
   { badge: "PPTX" as const, label: "PPTX" },
+  { badge: "JSON" as const, label: "JSON" },
+  { badge: "ZIP" as const, label: "ZIP" },
   { badge: "IMG" as const, label: "Images" },
 ] as const;
 
@@ -283,6 +313,13 @@ function buildCardExcerpt(tab: FolioTab): string[] {
     lines.push("Portable Document Format");
     return lines;
   }
+  if (doc.initial.kind === "zip") {
+    const files = doc.initial.archive.entries.filter((e) => !e.isDir);
+    return [
+      `${files.length} ${files.length === 1 ? "file" : "files"} in archive`,
+      ...files.slice(0, 4).map((e) => e.path),
+    ];
+  }
   return [];
 }
 
@@ -336,6 +373,8 @@ function saveDialogConfig(kind: DocKind, currentPath: string | null): {
       return { filterName: "PowerPoint", extensions: ["pptx"], defaultPath };
     case "image":
       return { filterName: "Image", extensions: ["png", "jpg", "jpeg", "webp"], defaultPath };
+    case "zip":
+      return { filterName: "ZIP Archive", extensions: ["zip"], defaultPath };
   }
 }
 
@@ -468,6 +507,10 @@ function computeDocStats(tab: FolioTab): string[] {
     }
   }
   if (doc.initial.kind === "json") items.push(doc.initial.count + (doc.initial.count === 1 ? " entry" : " entries"));
+  if (doc.initial.kind === "zip") {
+    const fileCount = doc.initial.archive.entries.filter((e) => !e.isDir).length;
+    items.push(`${fileCount} ${fileCount === 1 ? "file" : "files"}`);
+  }
   items.push(formatBytes(doc.metadata.sizeBytes));
   return items;
 }
@@ -589,6 +632,24 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportModalMode, setExportModalMode] = useState<"single" | "batch">("single");
+  const [exportModalGroupId, setExportModalGroupId] = useState<string | null>(null);
+  const [fileInfoOpen, setFileInfoOpen] = useState(false);
+  const [workspaceGroups, setWorkspaceGroups] = useState<WorkspaceGroupsState>(() =>
+    loadWorkspaceGroups()
+  );
+  const [sidebarFormatFilter, setSidebarFormatFilter] = useState<FormatFilterChip>("All");
+  const [groupsSectionExpanded, setGroupsSectionExpanded] = useState(true);
+  const [openFilesExpanded, setOpenFilesExpanded] = useState(true);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroupName, setEditingGroupName] = useState("");
+  const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
+  const [aiModelEnabled, setAiModelEnabled] = useState(false);
+  const [aiGroupFilter, setAiGroupFilter] = useState<{ name: string; paths: string[] } | null>(null);
+  const [hoverCard, setHoverCard] = useState<HoverCardPayload | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1892,19 +1953,32 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         setGlobalSearchOpen(true);
         break;
       case "export":
-        if (!activeDoc) {
-          setToast("Open a document first to export.");
-          break;
-        }
         setPaletteOpen(false);
         setGlobalSearchOpen(false);
         setShortcutsOpen(false);
         setSettingsOpen(false);
         setAiOpen(false);
         setToolsOpen(false);
+        setFileInfoOpen(false);
         setJumpOpen(false);
-        if (activeDoc.initial.kind === "json") jsonRefs.current[currentTabId]?.convert();
-        else setExportModalOpen(true);
+        if (activeDoc?.initial.kind === "json") {
+          jsonRefs.current[currentTabId]?.convert();
+        } else {
+          setExportModalMode(activeDoc ? "single" : "batch");
+          setExportModalGroupId(null);
+          setExportModalOpen(true);
+        }
+        break;
+      case "file-info":
+        setPaletteOpen(false);
+        setExportModalOpen(false);
+        setGlobalSearchOpen(false);
+        setShortcutsOpen(false);
+        setSettingsOpen(false);
+        setAiOpen(false);
+        setToolsOpen(false);
+        setJumpOpen(false);
+        setFileInfoOpen((v) => !v);
         break;
       case "copy-styled-html": handleCopyStyledHtml(); break;
       case "new-tab": openWelcomeTab(); break;
@@ -2887,6 +2961,50 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     return orderedSheets.filter((s) => s.name.toLowerCase().includes(q));
   }, [orderedSheets, sidebarListFilter]);
 
+  const clearHoverCard = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoverCard(null);
+  }, []);
+
+  const scheduleHoverCard = useCallback(
+    (payload: Omit<HoverCardPayload, "anchorRect">, el: HTMLElement) => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+      const rect = el.getBoundingClientRect();
+      hoverTimerRef.current = window.setTimeout(() => {
+        hoverTimerRef.current = null;
+        setHoverCard({
+          ...payload,
+          anchorRect: {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+          },
+        });
+      }, 320);
+    },
+    []
+  );
+
+  useEffect(() => {
+    saveWorkspaceGroups(workspaceGroups);
+  }, [workspaceGroups]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
+
   const canvasCardItems = useMemo<CanvasCardItem[]>(() => {
     return tabs.map((tab) => {
       const doc = tab.doc;
@@ -2895,6 +3013,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       const summaryStats = doc ? stats.slice(0, -1) : ["Welcome"];
       const imageUrl =
         doc?.initial.kind === "image" ? doc.initial.streamUrl : undefined;
+      const grp = getPrimaryGroupForFile(workspaceGroups, tab.path);
       return {
         tabId: tab.id,
         storageKey: tab.path ?? tab.id,
@@ -2909,9 +3028,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         isActive: tab.id === currentTabId,
         isSecondary: isSplitActive && tab.id === effectiveSplitTab?.id,
         isWelcome: !doc && !tab.loading && !tab.error,
+        groupId: grp?.id ?? null,
+        groupName: grp?.name ?? null,
+        groupColor: grp?.color ?? null,
+        pinned: isFilePinned(workspaceGroups, tab.path),
+        tags: getFileTags(workspaceGroups, tab.path),
       };
     });
-  }, [tabs, currentTabId, isSplitActive, effectiveSplitTab?.id]);
+  }, [tabs, currentTabId, isSplitActive, effectiveSplitTab?.id, workspaceGroups]);
 
   const filteredPdfPages = useMemo(() => {
     const count = effectiveActiveTab.pdfMeta?.pageCount ?? 0;
@@ -2934,6 +3058,51 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     );
   }, [effectiveActiveTab.pptxMeta?.titles, sidebarListFilter]);
 
+  const visibleOpenFiles = useMemo(() => {
+    const q = recentFilter.trim().toLowerCase();
+    const list = tabs
+      .filter((t) => Boolean(t.doc || t.path))
+      .map((t) => {
+        const badge = tabBadgeKind(t);
+        const name = tabDisplayTitle(t);
+        const tags = getFileTags(workspaceGroups, t.path);
+        return {
+          tabId: t.id,
+          path: t.path,
+          name,
+          badge,
+          sizeBytes: t.doc?.metadata.sizeBytes,
+          isDirty: t.isDirty,
+          pinned: isFilePinned(workspaceGroups, t.path),
+          tags,
+          excerpt: buildCardExcerpt(t).slice(0, 2).join(" "),
+        };
+      })
+      .filter((item) => {
+        if (!matchesFormatFilter(item.badge, sidebarFormatFilter)) return false;
+        if (!q) return true;
+        return (
+          item.name.toLowerCase().includes(q) ||
+          (item.path ?? "").toLowerCase().includes(q) ||
+          item.badge.toLowerCase().includes(q) ||
+          item.tags.some((tg) => tg.includes(q))
+        );
+      });
+    return sortWithPinnedFirst(list, workspaceGroups.pinnedPaths);
+  }, [tabs, workspaceGroups, sidebarFormatFilter, recentFilter]);
+
+  const batchExportOpenFiles = useMemo(
+    () =>
+      tabs
+        .filter((t): t is FolioTab & { path: string } => Boolean(t.path))
+        .map((t) => ({
+          path: t.path,
+          name: tabDisplayTitle(t),
+          badge: tabBadgeKind(t),
+        })),
+    [tabs]
+  );
+
   const visibleRecentFiles = useMemo(() => {
     const q = recentFilter.trim().toLowerCase();
     const list = recentFiles
@@ -2943,6 +3112,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         const badge = meta?.kind
           ? fileBadgeFromDocKind(meta.kind, name)
           : fileBadgeFromPath(filePath);
+        const tags = getFileTags(workspaceGroups, filePath);
         return {
           path: filePath,
           name,
@@ -2950,15 +3120,19 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           badge,
           openedAt: meta?.openedAt ?? (recentFiles.length - idx),
           sizeBytes: meta?.sizeBytes,
+          pinned: isFilePinned(workspaceGroups, filePath),
+          tags,
           idx,
         };
       })
       .filter((item) => {
+        if (!matchesFormatFilter(item.badge, sidebarFormatFilter)) return false;
         if (!q) return true;
         return (
           item.name.toLowerCase().includes(q) ||
           item.dir.toLowerCase().includes(q) ||
-          item.badge.toLowerCase().includes(q)
+          item.badge.toLowerCase().includes(q) ||
+          item.tags.some((tg) => tg.includes(q))
         );
       });
 
@@ -2974,8 +3148,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       return b.openedAt - a.openedAt || a.idx - b.idx;
     });
 
-    return list;
-  }, [recentFiles, recentMeta, recentFilter, recentSort]);
+    return sortWithPinnedFirst(list, workspaceGroups.pinnedPaths);
+  }, [recentFiles, recentMeta, recentFilter, recentSort, sidebarFormatFilter, workspaceGroups]);
 
   const activeTabPath = effectiveActiveTab.path;
   const activeTabDocKind = activeDoc?.initial.kind ?? null;
@@ -3162,7 +3336,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       >
         <div className="sidebar-group sidebar-files-group">
           <div className="sidebar-section-label">
-            <span>Files</span>
+            <span>Workspace</span>
           </div>
           <div className="sidebar-files-actions">
             <button
@@ -3179,6 +3353,458 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               <span className="sidebar-shortcut-hint">Cmd+O</span>
             </button>
           </div>
+          <div className="sidebar-format-filter-bar" role="group" aria-label="Filter files by format">
+            {FORMAT_FILTER_CHIPS.map((chip) => {
+              const active = sidebarFormatFilter === chip;
+              return (
+                <button
+                  key={chip}
+                  type="button"
+                  aria-pressed={active}
+                  className={`format-filter-chip ${active ? "is-active" : ""}`}
+                  onClick={() =>
+                    setSidebarFormatFilter((cur) => (cur === chip && chip !== "All" ? "All" : chip))
+                  }
+                >
+                  {chip}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="sidebar-group sidebar-groups-section">
+          <div className="sidebar-section-label-row">
+            <button
+              type="button"
+              className="sidebar-section-toggle"
+              aria-expanded={groupsSectionExpanded}
+              onClick={() => setGroupsSectionExpanded((v) => !v)}
+            >
+              <span className="sidebar-disclosure-icon">
+                {groupsSectionExpanded ? <ChevronDownIcon size={11} /> : <ChevronRightIcon size={11} />}
+              </span>
+              <span>Groups</span>
+              {workspaceGroups.groups.length > 0 && (
+                <span className="sidebar-section-count">{workspaceGroups.groups.length}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="sidebar-mini-icon-btn"
+              aria-label="New Group"
+              title="Create new group"
+              onClick={() => {
+                setGroupsSectionExpanded(true);
+                setCreatingGroup(true);
+                setNewGroupName("");
+              }}
+            >
+              <FolderPlusIcon size={12} />
+            </button>
+          </div>
+
+          {groupsSectionExpanded && (
+            <div className="sidebar-groups-body">
+              {creatingGroup && (
+                <form
+                  className="sidebar-group-create-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const res = createGroup(workspaceGroups, newGroupName);
+                    if (res.group) {
+                      setWorkspaceGroups(res.state);
+                      setToast(`Created group "${res.group.name}"`);
+                    }
+                    setCreatingGroup(false);
+                    setNewGroupName("");
+                  }}
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    className="sidebar-filter-input"
+                    placeholder="Group name (e.g. Q1 Launch)..."
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setCreatingGroup(false);
+                        setNewGroupName("");
+                      }
+                    }}
+                  />
+                  <button type="submit" className="sidebar-mini-text-btn" disabled={!newGroupName.trim()}>
+                    Add
+                  </button>
+                </form>
+              )}
+
+              {workspaceGroups.groups.length === 0 && !creatingGroup ? (
+                <p className="sidebar-hint">Create a group or drag files here to organize.</p>
+              ) : (
+                workspaceGroups.groups.map((grp) => {
+                  const visibleGroupFiles = grp.filePaths
+                    .map((p) => {
+                      const { name, dir } = splitDisplayPath(p);
+                      const meta = recentMeta[p];
+                      const openTab = tabs.find((t) => t.path === p);
+                      const badge = openTab
+                        ? tabBadgeKind(openTab)
+                        : meta?.kind
+                          ? fileBadgeFromDocKind(meta.kind, name)
+                          : fileBadgeFromPath(p);
+                      const tags = getFileTags(workspaceGroups, p);
+                      return {
+                        path: p,
+                        name,
+                        dir,
+                        badge,
+                        sizeBytes: openTab?.doc?.metadata.sizeBytes ?? meta?.sizeBytes,
+                        pinned: isFilePinned(workspaceGroups, p),
+                        tags,
+                      };
+                    })
+                    .filter((item) => {
+                      if (!matchesFormatFilter(item.badge, sidebarFormatFilter)) return false;
+                      const q = recentFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        item.name.toLowerCase().includes(q) ||
+                        item.badge.toLowerCase().includes(q) ||
+                        item.tags.some((tg) => tg.includes(q))
+                      );
+                    });
+
+                  const isDropOver = dragOverGroupId === grp.id;
+                  return (
+                    <div
+                      key={grp.id}
+                      className={`sidebar-group-card ${isDropOver ? "is-drop-over" : ""}`}
+                      onDragOver={(e) => {
+                        if (
+                          e.dataTransfer.types.includes("application/x-folio-file-path") ||
+                          e.dataTransfer.types.includes("text/plain")
+                        ) {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          if (dragOverGroupId !== grp.id) setDragOverGroupId(grp.id);
+                        }
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setDragOverGroupId((cur) => (cur === grp.id ? null : cur));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        const droppedPath = e.dataTransfer.getData("application/x-folio-file-path");
+                        const fromGroupId = e.dataTransfer.getData("application/x-folio-from-group") || null;
+                        setDragOverGroupId(null);
+                        if (!droppedPath) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setWorkspaceGroups((prev) =>
+                          fromGroupId
+                            ? moveFileBetweenGroups(prev, fromGroupId, grp.id, droppedPath)
+                            : addFileToGroup(prev, grp.id, droppedPath)
+                        );
+                        setToast(`Added to "${grp.name}"`);
+                      }}
+                    >
+                      <div className="sidebar-group-header">
+                        {editingGroupId === grp.id ? (
+                          <form
+                            className="sidebar-group-rename-form"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              setWorkspaceGroups((prev) => renameGroup(prev, grp.id, editingGroupName));
+                              setEditingGroupId(null);
+                            }}
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              className="sidebar-filter-input"
+                              value={editingGroupName}
+                              onChange={(e) => setEditingGroupName(e.target.value)}
+                              onBlur={() => setEditingGroupId(null)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") setEditingGroupId(null);
+                              }}
+                            />
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            className="sidebar-group-toggle"
+                            aria-expanded={grp.expanded}
+                            onClick={() =>
+                              setWorkspaceGroups((prev) => toggleGroupExpanded(prev, grp.id))
+                            }
+                            onDoubleClick={() => {
+                              setEditingGroupId(grp.id);
+                              setEditingGroupName(grp.name);
+                            }}
+                            title="Click to expand, double-click to rename"
+                          >
+                            <span
+                              className="group-color-dot"
+                              style={{ background: grp.color || "#3760F9" }}
+                              aria-hidden="true"
+                            />
+                            <span className="sidebar-group-name">{grp.name}</span>
+                            <span className="sidebar-section-count tabular-nums">
+                              {grp.filePaths.length}
+                            </span>
+                          </button>
+                        )}
+                        <div className="sidebar-group-head-actions">
+                          {effectiveActiveTab.path && !grp.filePaths.includes(effectiveActiveTab.path) && (
+                            <button
+                              type="button"
+                              className="sidebar-mini-icon-btn"
+                              title={`Add active file to "${grp.name}"`}
+                              aria-label={`Add active file to ${grp.name}`}
+                              onClick={() => {
+                                setWorkspaceGroups((prev) =>
+                                  addFileToGroup(prev, grp.id, effectiveActiveTab.path!)
+                                );
+                                setToast(`Added to "${grp.name}"`);
+                              }}
+                            >
+                              <PlusIcon size={11} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="sidebar-mini-icon-btn"
+                            title={`Delete group "${grp.name}"`}
+                            aria-label={`Delete group ${grp.name}`}
+                            onClick={() => {
+                              setWorkspaceGroups((prev) => deleteGroup(prev, grp.id));
+                              setToast(`Deleted group "${grp.name}"`);
+                            }}
+                          >
+                            <TrashIcon size={11} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {grp.expanded && (
+                        <>
+                          <div className="sidebar-group-quick-bar">
+                            <button
+                              type="button"
+                              className="sidebar-mini-text-btn"
+                              disabled={grp.filePaths.length === 0}
+                              onClick={() => {
+                                for (const p of grp.filePaths) void loadPath(p);
+                                setToast(`Opened ${grp.filePaths.length} files from "${grp.name}"`);
+                              }}
+                            >
+                              Open All
+                            </button>
+                            <button
+                              type="button"
+                              className="sidebar-mini-text-btn"
+                              disabled={grp.filePaths.length === 0}
+                              onClick={() => {
+                                setExportModalMode("batch");
+                                setExportModalGroupId(grp.id);
+                                setExportModalOpen(true);
+                              }}
+                            >
+                              Export ZIP
+                            </button>
+                            <button
+                              type="button"
+                              className="sidebar-mini-text-btn"
+                              disabled={grp.filePaths.length === 0}
+                              onClick={() => {
+                                for (const p of grp.filePaths) {
+                                  if (!tabsRef.current.some((t) => t.path === p)) {
+                                    void loadPath(p);
+                                  }
+                                }
+                                setAiGroupFilter({ name: grp.name, paths: [...grp.filePaths] });
+                                setSettingsOpen(false);
+                                setToolsOpen(false);
+                                setFileInfoOpen(false);
+                                setAiOpen(true);
+                              }}
+                            >
+                              Connect AI
+                            </button>
+                          </div>
+
+                          {visibleGroupFiles.length === 0 ? (
+                            <p className="sidebar-group-empty">
+                              {grp.filePaths.length === 0
+                                ? "Drop files here or click +."
+                                : "No files match filter."}
+                            </p>
+                          ) : (
+                            <div className="sidebar-group-files">
+                              {visibleGroupFiles.map((item) => {
+                                const isOpenHere = effectiveActiveTab.path === item.path;
+                                return (
+                                  <div
+                                    key={item.path}
+                                    className={`sidebar-file-row ${isOpenHere ? "is-active" : ""}`}
+                                    draggable
+                                    onDragStart={(e) => {
+                                      e.dataTransfer.setData("application/x-folio-file-path", item.path);
+                                      e.dataTransfer.setData("application/x-folio-from-group", grp.id);
+                                      e.dataTransfer.effectAllowed = "move";
+                                    }}
+                                    onMouseEnter={(e) =>
+                                      scheduleHoverCard(
+                                        {
+                                          badge: item.badge,
+                                          name: item.name,
+                                          path: item.path,
+                                          sizeBytes: item.sizeBytes,
+                                          pinned: item.pinned,
+                                          tags: item.tags,
+                                        },
+                                        e.currentTarget
+                                      )
+                                    }
+                                    onMouseLeave={clearHoverCard}
+                                  >
+                                    <button
+                                      type="button"
+                                      className={`sidebar-item ${isOpenHere ? "active" : ""}`}
+                                      onClick={() => {
+                                        clearHoverCard();
+                                        void loadPath(item.path);
+                                        dismissOverlaySidebar();
+                                      }}
+                                    >
+                                      <KindBadge kind={item.badge} compact />
+                                      <span className="sidebar-item-label">{item.name}</span>
+                                      {item.pinned && (
+                                        <span className="sidebar-pin-dot" title="Pinned">
+                                          <PinIcon size={10} filled />
+                                        </span>
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="sidebar-row-action"
+                                      aria-label={`Remove ${item.name} from ${grp.name}`}
+                                      title="Remove from group"
+                                      onClick={() =>
+                                        setWorkspaceGroups((prev) =>
+                                          removeFileFromGroup(prev, grp.id, item.path)
+                                        )
+                                      }
+                                    >
+                                      <CloseIcon size={10} />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="sidebar-group sidebar-open-files-group">
+          <button
+            type="button"
+            className="sidebar-section-toggle"
+            aria-expanded={openFilesExpanded}
+            onClick={() => setOpenFilesExpanded((v) => !v)}
+          >
+            <span className="sidebar-disclosure-icon">
+              {openFilesExpanded ? <ChevronDownIcon size={11} /> : <ChevronRightIcon size={11} />}
+            </span>
+            <span>Open Files</span>
+            {visibleOpenFiles.length > 0 && (
+              <span className="sidebar-section-count tabular-nums">{visibleOpenFiles.length}</span>
+            )}
+          </button>
+          {openFilesExpanded && (
+            visibleOpenFiles.length > 0 ? (
+              <div className="sidebar-recents-list">
+                {visibleOpenFiles.map((item) => {
+                  const isActiveItem = item.tabId === currentTabId;
+                  return (
+                    <div
+                      key={item.tabId}
+                      className={`sidebar-file-row ${isActiveItem ? "is-active" : ""}`}
+                      draggable={Boolean(item.path)}
+                      onDragStart={(e) => {
+                        if (!item.path) return;
+                        e.dataTransfer.setData("application/x-folio-file-path", item.path);
+                        e.dataTransfer.effectAllowed = "copyMove";
+                      }}
+                      onMouseEnter={(e) =>
+                        scheduleHoverCard(
+                          {
+                            badge: item.badge,
+                            name: item.name,
+                            path: item.path,
+                            sizeBytes: item.sizeBytes,
+                            pinned: item.pinned,
+                            tags: item.tags,
+                            excerpt: item.excerpt,
+                          },
+                          e.currentTarget
+                        )
+                      }
+                      onMouseLeave={clearHoverCard}
+                    >
+                      <button
+                        type="button"
+                        className={`sidebar-item ${isActiveItem ? "active" : ""}`}
+                        onClick={() => {
+                          clearHoverCard();
+                          setActiveTabId(item.tabId);
+                          dismissOverlaySidebar();
+                        }}
+                      >
+                        <KindBadge kind={item.badge} compact />
+                        <span className="sidebar-item-label">{item.name}</span>
+                        {item.pinned && (
+                          <span className="sidebar-pin-dot" title="Pinned">
+                            <PinIcon size={10} filled />
+                          </span>
+                        )}
+                      </button>
+                      {item.path && (
+                        <button
+                          type="button"
+                          className={`sidebar-row-action ${item.pinned ? "is-pinned" : ""}`}
+                          aria-label={item.pinned ? `Unpin ${item.name}` : `Pin ${item.name}`}
+                          title={item.pinned ? "Unpin file" : "Pin file"}
+                          onClick={() =>
+                            setWorkspaceGroups((prev) => togglePinFile(prev, item.path!))
+                          }
+                        >
+                          <PinIcon size={10} filled={item.pinned} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="sidebar-hint">
+                {sidebarFormatFilter === "All"
+                  ? "No open documents yet."
+                  : `No open ${sidebarFormatFilter} files.`}
+              </p>
+            )
+          )}
         </div>
         {(docKind === "json" || docKind === "markdown" || docKind === "docx") && (
           <div className="sidebar-group">
@@ -3781,25 +4407,82 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       const isOpenHere =
                         Boolean(effectiveActiveTab.path) && effectiveActiveTab.path === item.path;
                       return (
-                        <button
+                        <div
                           key={item.path}
-                          type="button"
-                          className={`sidebar-item sidebar-recent-item ${isOpenHere ? "active" : ""}`}
-                          aria-current={isOpenHere ? "page" : undefined}
-                          onClick={() => {
-                            void loadPath(item.path);
-                            dismissOverlaySidebar();
+                          className={`sidebar-file-row ${isOpenHere ? "is-active" : ""}`}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("application/x-folio-file-path", item.path);
+                            e.dataTransfer.effectAllowed = "copyMove";
                           }}
-                          title={item.path}
+                          onMouseEnter={(e) =>
+                            scheduleHoverCard(
+                              {
+                                badge: item.badge,
+                                name: item.name,
+                                path: item.path,
+                                sizeBytes: item.sizeBytes,
+                                pinned: item.pinned,
+                                tags: item.tags,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={clearHoverCard}
                         >
-                          <KindBadge kind={item.badge} compact />
-                          <span className="sidebar-item-label">{item.name}</span>
-                          {recentSort === "size" && item.sizeBytes !== undefined && (
-                            <span className="sidebar-item-meta">
-                              {formatBytes(item.sizeBytes)}
-                            </span>
+                          <button
+                            type="button"
+                            className={`sidebar-item sidebar-recent-item ${isOpenHere ? "active" : ""}`}
+                            aria-current={isOpenHere ? "page" : undefined}
+                            onClick={() => {
+                              clearHoverCard();
+                              void loadPath(item.path);
+                              dismissOverlaySidebar();
+                            }}
+                            title={item.path}
+                          >
+                            <KindBadge kind={item.badge} compact />
+                            <span className="sidebar-item-label">{item.name}</span>
+                            {recentSort === "size" && item.sizeBytes !== undefined && (
+                              <span className="sidebar-item-meta tabular-nums">
+                                {formatBytes(item.sizeBytes)}
+                              </span>
+                            )}
+                            {item.pinned && (
+                              <span className="sidebar-pin-dot" title="Pinned">
+                                <PinIcon size={10} filled />
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className={`sidebar-row-action ${item.pinned ? "is-pinned" : ""}`}
+                            aria-label={item.pinned ? `Unpin ${item.name}` : `Pin ${item.name}`}
+                            title={item.pinned ? "Unpin file" : "Pin file"}
+                            onClick={() =>
+                              setWorkspaceGroups((prev) => togglePinFile(prev, item.path))
+                            }
+                          >
+                            <PinIcon size={10} filled={item.pinned} />
+                          </button>
+                          {workspaceGroups.groups.length > 0 && (
+                            <button
+                              type="button"
+                              className="sidebar-row-action"
+                              aria-label={`Add ${item.name} to first group`}
+                              title={`Add to "${workspaceGroups.groups[0].name}"`}
+                              onClick={() => {
+                                const target = workspaceGroups.groups[0];
+                                setWorkspaceGroups((prev) =>
+                                  addFileToGroup(prev, target.id, item.path)
+                                );
+                                setToast(`Added to "${target.name}"`);
+                              }}
+                            >
+                              <PlusIcon size={10} />
+                            </button>
                           )}
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -3864,7 +4547,12 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       )}
                   </div>
                   {(activeMetaSubtitle || saveStatusText) && (
-                    <span className="toolbar-subtitle" data-tauri-drag-region>
+                    <button
+                      type="button"
+                      className="toolbar-subtitle toolbar-subtitle-btn"
+                      onClick={() => runAction("file-info")}
+                      title="Open Smart File Info (Cmd+I)"
+                    >
                       {activeMetaSubtitle}
                       {activeMetaSubtitle && saveStatusText && " · "}
                       {saveStatusText && (
@@ -3875,7 +4563,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           {saveStatusText}
                         </span>
                       )}
-                    </span>
+                    </button>
                   )}
                 </div>
               ) : (
@@ -3976,6 +4664,21 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       <kbd className="popover-kbd">Cmd+Opt+F</kbd>
                     </button>
                     <div className="popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`popover-item ${fileInfoOpen ? "is-active" : ""}`}
+                      disabled={!activeDoc}
+                      title="Smart File Info (Cmd+I)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        runAction("file-info");
+                      }}
+                    >
+                      <InfoIcon size={14} />
+                      <span>File Info</span>
+                      <kbd className="popover-kbd">Cmd+I</kbd>
+                    </button>
                     <button
                       type="button"
                       role="menuitem"
@@ -4161,6 +4864,22 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                           setActiveTabId(tab.id);
                         }
                       }}
+                      onMouseEnter={(e) => {
+                        if (draggedTabId) return;
+                        scheduleHoverCard(
+                          {
+                            badge,
+                            name: title,
+                            path: tab.path,
+                            sizeBytes: tab.doc?.metadata.sizeBytes,
+                            pinned: isFilePinned(workspaceGroups, tab.path),
+                            tags: getFileTags(workspaceGroups, tab.path),
+                            excerpt: tab.doc ? buildCardExcerpt(tab).slice(0, 2).join(" ") : undefined,
+                          },
+                          e.currentTarget
+                        );
+                      }}
+                      onMouseLeave={clearHoverCard}
                       title={`${tab.path ?? "Welcome"}${idx < 9 ? ` (Cmd+${idx + 1})` : ""}`}
                     >
                       {badge === "HOME" ? (
@@ -4366,6 +5085,29 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             onCloseCard={(tabId) => requestCloseTab(tabId)}
             onOpenFile={() => void pickFile()}
             onExitCanvas={() => setCanvasMode(false)}
+            onCardHover={(item, rect) => {
+              if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+              hoverTimerRef.current = window.setTimeout(() => {
+                hoverTimerRef.current = null;
+                setHoverCard({
+                  badge: item.badge,
+                  name: item.title,
+                  path: item.path,
+                  pinned: item.pinned,
+                  tags: item.tags,
+                  excerpt: item.excerptLines.slice(0, 2).join(" "),
+                  anchorRect: {
+                    left: rect.left,
+                    top: rect.top,
+                    right: rect.right,
+                    bottom: rect.bottom,
+                    width: rect.width,
+                    height: rect.height,
+                  },
+                });
+              }, 320);
+            }}
+            onCardHoverEnd={clearHoverCard}
           />
         )}
 
@@ -4726,6 +5468,26 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                               )}
                             </div>
                           </div>
+                          {recentFiles.length > 0 && (
+                            <div className="sidebar-format-filter-bar welcome-format-filter-bar" role="group" aria-label="Filter recent files by format">
+                              {FORMAT_FILTER_CHIPS.map((chip) => {
+                                const active = sidebarFormatFilter === chip;
+                                return (
+                                  <button
+                                    key={chip}
+                                    type="button"
+                                    aria-pressed={active}
+                                    className={`format-filter-chip ${active ? "is-active" : ""}`}
+                                    onClick={() =>
+                                      setSidebarFormatFilter((cur) => (cur === chip && chip !== "All" ? "All" : chip))
+                                    }
+                                  >
+                                    {chip}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                           {recentFiles.length > 1 && (
                             <div className="welcome-filter-wrap">
                               <SearchIcon size={12} />
@@ -5075,6 +5837,15 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     onMetaChange={getImageMetaHandler(tab.id)}
                   />
                 )}
+
+                {!tab.loading && !tab.error && doc?.initial.kind === "zip" && (
+                  <ZipViewer
+                    archive={doc.initial.archive}
+                    searchQuery={tab.searchQuery}
+                    onOpenExtractedFile={(tempPath) => void loadPath(tempPath)}
+                    onNotify={(msg) => setToast(msg)}
+                  />
+                )}
               </div>
             );
           })}
@@ -5103,7 +5874,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             if (!doc || tab.loading || doc.initial.kind === "image") return [];
             const { id } = tab;
             return [{
-              id, docId: doc.metadata.docId, name: doc.metadata.fileName,
+              id, docId: doc.metadata.docId, name: doc.metadata.fileName, path: tab.path,
               version: [tab.editVersion, tab.saveStatus, tab.pdfMeta?.pageCount].join("/"),
               read: (signal: AbortSignal) => readChatSource(doc, scrollRefs.current[id],
                 pdfRefs.current[id], pptxRefs.current[id], signal),
@@ -5112,6 +5883,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           onCitation={followCitation}
           prefillPrompt={aiPrefillPrompt}
           onClearPrefill={() => setAiPrefillPrompt(null)}
+          groupFilterPaths={aiGroupFilter?.paths ?? null}
+          groupFilterName={aiGroupFilter?.name ?? null}
+          onClearGroupFilter={() => setAiGroupFilter(null)}
+          onAiEnabledChange={setAiModelEnabled}
         />
 
         <ToolsDrawer
@@ -5203,10 +5978,45 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         docKind={activeDoc?.metadata.kind ?? null}
         fileName={activeDoc?.metadata.fileName ?? null}
         filePath={effectiveActiveTab.path}
+        initialMode={exportModalMode}
+        initialGroupId={exportModalGroupId}
+        openFiles={batchExportOpenFiles}
+        groups={workspaceGroups.groups}
         onExportHtml={exportActiveDocumentHtml}
         onPrintPdf={() => runAction("print")}
         onSuccess={announceSave}
+        onNotify={(msg) => setToast(msg)}
       />
+
+      <FileInfoPanel
+        open={fileInfoOpen}
+        onClose={() => setFileInfoOpen(false)}
+        doc={activeDoc}
+        filePath={effectiveActiveTab.path}
+        pdfPageCount={effectiveActiveTab.pdfMeta?.pageCount}
+        pinned={isFilePinned(workspaceGroups, effectiveActiveTab.path)}
+        tags={getFileTags(workspaceGroups, effectiveActiveTab.path)}
+        aiModelEnabled={aiModelEnabled}
+        onTogglePin={() => {
+          if (!effectiveActiveTab.path) return;
+          setWorkspaceGroups((prev) => togglePinFile(prev, effectiveActiveTab.path!));
+        }}
+        onAddTag={(tag) => {
+          if (!effectiveActiveTab.path) return;
+          setWorkspaceGroups((prev) => addFileTag(prev, effectiveActiveTab.path!, tag));
+        }}
+        onRemoveTag={(tag) => {
+          if (!effectiveActiveTab.path) return;
+          setWorkspaceGroups((prev) => removeFileTag(prev, effectiveActiveTab.path!, tag));
+        }}
+        onSummarizeWithAi={(prompt) => {
+          setFileInfoOpen(false);
+          openChatWithPrompt(prompt);
+        }}
+        onNotify={(msg) => setToast(msg)}
+      />
+
+      <FileHoverCard data={hoverCard} />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 

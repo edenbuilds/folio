@@ -120,7 +120,7 @@ export function describeOpenError(raw: unknown): FriendlyError {
     return {
       title: "Unsupported file format",
       description:
-        "Folio opens JSON, GeoJSON, Markdown, Word (.docx), PDF, Spreadsheets (.csv, .tsv, .xlsx, .xls, .ods), PowerPoint (.pptx), and common images.",
+        "Folio opens JSON, GeoJSON, Markdown, Word (.docx), PDF, Spreadsheets (.csv, .tsv, .xlsx, .xls, .ods), PowerPoint (.pptx), ZIP archives, and common images.",
       detail: shortDetail,
     };
   }
@@ -131,7 +131,7 @@ export function describeOpenError(raw: unknown): FriendlyError {
   };
 }
 
-export type FileBadgeKind = "JSON" | "MD" | "DOCX" | "PDF" | "XLSX" | "CSV" | "TSV" | "PPTX" | "IMG" | "HOME";
+export type FileBadgeKind = "JSON" | "MD" | "DOCX" | "PDF" | "XLSX" | "CSV" | "TSV" | "PPTX" | "IMG" | "ZIP" | "HOME";
 
 export function fileBadgeFromPath(filePath: string | null): FileBadgeKind {
   if (!filePath) return "HOME";
@@ -146,6 +146,7 @@ export function fileBadgeFromPath(filePath: string | null): FileBadgeKind {
   if (ext === "tsv") return "TSV";
   if (ext === "xlsx" || ext === "xls" || ext === "xlsm" || ext === "ods") return "XLSX";
   if (ext === "pptx") return "PPTX";
+  if (ext === "zip") return "ZIP";
   if (
     ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "tiff", "tif", "avif", "ico"].includes(ext)
   ) {
@@ -164,5 +165,6 @@ export function fileBadgeFromDocKind(kind: string, fileName?: string): FileBadge
   if (kind === "spreadsheet") return "XLSX";
   if (kind === "pptx") return "PPTX";
   if (kind === "image") return "IMG";
+  if (kind === "zip") return "ZIP";
   return fileBadgeFromPath(fileName ?? null);
 }

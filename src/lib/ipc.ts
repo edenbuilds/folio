@@ -3,6 +3,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import type {
   CellEdit,
   DocumentMetadata,
+  FileInfo,
   FolderSearchResponse,
   GlobalSearchHit,
   OpenDocumentResponse,
@@ -11,6 +12,8 @@ import type {
   SampleFileInfo,
   SaveResponse,
   SheetPage,
+  ZipArchiveInfo,
+  ZipExportResult,
 } from "../types/document";
 
 export const usesNativeVibrancy = () => invoke<boolean>("uses_native_vibrancy");
@@ -210,3 +213,21 @@ export const chatWithEndpoint = (args: {
   userPrompt: string;
   useKeychain: boolean;
 }) => invoke<string>("chat_with_endpoint", args);
+
+export const getFileInfo = (path: string) =>
+  invoke<FileInfo>("get_file_info", { path });
+
+export const revealInFinder = (path: string) =>
+  invoke<void>("reveal_in_finder", { path });
+
+export const openZipArchive = (path: string) =>
+  invoke<ZipArchiveInfo>("open_zip_archive", { path });
+
+export const extractZipEntryToTemp = (zipPath: string, entryPath: string) =>
+  invoke<string>("extract_zip_entry_to_temp", { zipPath, entryPath });
+
+export const extractZipAll = (zipPath: string, destDir: string) =>
+  invoke<number>("extract_zip_all", { zipPath, destDir });
+
+export const exportFilesToZip = (paths: string[], destZipPath: string) =>
+  invoke<ZipExportResult>("export_files_to_zip", { paths, destZipPath });
