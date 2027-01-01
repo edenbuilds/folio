@@ -62,13 +62,17 @@ cargo build --release --locked -p folio-mcp --target x86_64-apple-darwin
 
 ARM_BIN="$TARGET_DIR/aarch64-apple-darwin/release/folio-mcp"
 X64_BIN="$TARGET_DIR/x86_64-apple-darwin/release/folio-mcp"
+ARM_DEST="$OUT_DIR/folio-mcp-aarch64-apple-darwin"
+X64_DEST="$OUT_DIR/folio-mcp-x86_64-apple-darwin"
 DEST="$OUT_DIR/folio-mcp-universal-apple-darwin"
 
+cp "$ARM_BIN" "$ARM_DEST"
+cp "$X64_BIN" "$X64_DEST"
 lipo -create -output "$DEST" "$ARM_BIN" "$X64_BIN"
-chmod +x "$DEST"
+chmod +x "$ARM_DEST" "$X64_DEST" "$DEST"
 
 ARCHS="$(lipo -archs "$DEST")"
-echo "Built universal sidecar: $DEST ($ARCHS)"
+echo "Built sidecars: $ARM_DEST, $X64_DEST, $DEST ($ARCHS)"
 [[ "$ARCHS" == *"arm64"* && "$ARCHS" == *"x86_64"* ]] || {
   echo "Error: expected arm64 and x86_64 in $DEST, got: $ARCHS" >&2
   exit 1
