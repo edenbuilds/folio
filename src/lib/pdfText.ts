@@ -17,3 +17,19 @@ export async function readPageText(stream: ReadableStream<TextContent>): Promise
     reader.releaseLock();
   }
 }
+
+export async function readPageContent(stream: ReadableStream<TextContent>) {
+  const reader = stream.getReader();
+  const items: TextContent["items"] = [];
+  const styles: TextContent["styles"] = Object.create(null);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return { items, styles };
+      items.push(...value.items);
+      Object.assign(styles, value.styles);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}

@@ -44,6 +44,9 @@ export function parsePageRanges(
       if (typeof totalPages === "number" && end > totalPages) {
         return { ok: false, error: `Page ${end} is out of range (document has ${totalPages} pages).` };
       }
+      if (end - start >= 100_000) {
+        return { ok: false, error: "Choose at most 100,000 pages per range." };
+      }
       for (let p = start; p <= end; p++) {
         seen.add(p - 1);
       }

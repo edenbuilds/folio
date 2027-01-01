@@ -8,6 +8,7 @@ import {
   type ChangeEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { CitationHighlightOverlay } from "../components/ExtendPrimitives";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { base64ToUint8, formatError, uint8ToBase64 } from "../lib/format";
@@ -133,6 +134,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   { docId, streamUrl, editMode, isActive = true, searchQuery, onDirtyChange, onMatchStateChange, onMetaChange },
   ref
 ) {
+  const [citation, setCitation] = useState<{ page: number; snippet: string }>();
   const [pageCount, setPageCount] = useState(0);
   const [pageNum, setPageNum] = useState(1);
   const [pageInput, setPageInput] = useState("1");
@@ -302,6 +304,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       docRef.current = null;
     };
   }, [docId, streamUrl, loadPdfFromSource, markDirty]);
+
+  useEffect(() => { setCitation(c => c?.page === pageNum ? c : undefined); }, [pageNum]);
 
   // Keep page input synchronized with pageNum.
   useEffect(() => {
@@ -850,6 +854,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       nextMatch: () => jumpHit(1),
       prevMatch: () => jumpHit(-1),
       readPageTexts,
+      cite: (page, snippet) => {
+        setPageNum(page);
+        setCitation({ page, snippet });
+      },
       jumpToPage: (target: number) => {
         if (pageCount <= 0) return;
         const clamped = Math.min(pageCount, Math.max(1, target));
@@ -1151,6 +1159,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           >
             <canvas ref={canvasRef} />
             <div ref={textLayerRef} className="pdf-text-layer" />
+            {citation && citation.page === pageNum && renderedPage === pageNum && (
+              <CitationHighlightOverlay layer={textLayerRef} page={pageNum} snippet={citation.snippet}
+                revision={textRevision} dismiss={() => setCitation(undefined)} />
+            )}
             {dragRect && (
               <div
                 className="pdf-drag-rect"

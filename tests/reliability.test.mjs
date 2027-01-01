@@ -488,3 +488,106 @@ test("cosine uses a normalized query and unit length passage vectors", () => {
 test("a CSV chip does not repeat the filename when it is also the sheet name", () => {
   assert.equal(citationLabel({ fileName: "sales.csv", sheetName: "sales.csv", label: "Sheet" }), "sales.csv · Sheet");
 });
+
+import { layoutJson, replaceJsonLeaf, parseJsonWithLocation, sortJsonKeys, filterJsonTree, validateJsonSchema, jsonToYaml, yamlToJson } from "../src/lib/jsonTools.ts";
+
+test("JSON errors have precise UTF-16 offsets and one-based locations", () => {
+  assert.deepEqual(parseJsonWithLocation("null"), { ok: true, value: null });
+  for (const [raw, line, column, offset] of [
+    ['{\r\n  "a": ]}', 2, 8, 10], ["[1,]", 1, 4, 3], ['{"a":\n', 2, 1, 6],
+    ['["😃", ?]', 1, 8, 7], ['{"a" 1}', 1, 6, 5], ['"bad\\q"', 1, 6, 5],
+    ["tru", 1, 4, 3], ["[falseX]", 1, 7, 6], ["[1.]", 1, 4, 3],
+    ['true false', 1, 6, 5], ['{"a":01}', 1, 7, 6], ["", 1, 1, 0],
+  ]) {
+    const result = parseJsonWithLocation(raw);
+    assert.equal(result.ok, false, raw);
+    assert.deepEqual([result.line, result.column, result.offset], [line, column, offset], raw);
+    assert.ok(result.message.length);
+  }
+});
+
+test("deep JSON sorting and filtering preserve inputs and special keys", () => {
+  const input = JSON.parse('{"z":[{"b":true,"a":null},{"a":"Hello"}],"__proto__":1}');
+  assert.equal(JSON.stringify(sortJsonKeys(input, "asc")), '{"__proto__":1,"z":[{"a":null,"b":true},{"a":"Hello"}]}');
+  assert.equal(JSON.stringify(sortJsonKeys(input, "desc")), JSON.stringify(input));
+  assert.deepEqual(filterJsonTree(input, "HELL"), { z: [{ a: "Hello" }] });
+  assert.deepEqual(filterJsonTree(input, "NULL"), { z: [{ a: null }] });
+  assert.deepEqual(filterJsonTree(input, "z"), { z: input.z });
+  assert.deepEqual(filterJsonTree(input, "missing"), {});
+  assert.equal(filterJsonTree(input, " "), input);
+  assert.deepEqual(Object.keys(input.z[0]), ["b", "a"]);
+});
+
+test("schema checks nested arrays, properties and precise JSONPaths", () => {
+  const schema = { type: "object", required: ["name"], additionalProperties: false, properties: {
+    name: { type: "string", minLength: 2, maxLength: 5, pattern: "^[A-Z]" },
+    "a.b": { type: "array", minItems: 1, maxItems: 2, items: { type: "integer", minimum: 1, maximum: 5 } },
+    tag: { enum: ["a", "b"] }, data: { const: { a: 1, b: 2 } },
+  } };
+  const paths = data => validateJsonSchema(data, schema).map(e => e.path);
+  assert.deepEqual(paths({ name: "Ada", "a.b": [1, 5], tag: "b", data: { b: 2, a: 1 } }), []);
+  assert.deepEqual(paths({ "a.b": [0, 6, 2.5], extra: 1, tag: "c", data: null }),
+    ["$.name", '$["a.b"]', '$["a.b"][0]', '$["a.b"][1]', '$["a.b"][2]', "$.extra", "$.tag", "$.data"]);
+  assert.deepEqual(paths({ name: "x", "a.b": [] }), ["$.name", "$.name", '$["a.b"]']);
+  assert.deepEqual(paths({ name: "Lengthy" }), ["$.name"]);
+  assert.deepEqual(validateJsonSchema("😃", { maxLength: 1 }), []);
+  assert.deepEqual(validateJsonSchema(null, { type: ["string", "null"] }), []);
+  assert.equal(validateJsonSchema("s", { pattern: "[" }).length, 1);
+  assert.equal(validateJsonSchema({ constructor: 1 }, { additionalProperties: false }).length, 1);
+  assert.equal(validateJsonSchema(1, false).length, 1);
+});
+
+test("YAML handles nested records, scalar types, multiline strings and rejects aliases", () => {
+  const data = { nested: [{ text: "line one\nline two\n", a: [-2.5, true, false, null, "true", "001", "a: b", "#", ""] }], empty: {}, list: [] };
+  assert.deepEqual(yamlToJson(jsonToYaml(data)), data);
+  assert.deepEqual(yamlToJson("rows:\n  - name: Ada\n    memo: |-\n      one\n      two"), { rows: [{ name: "Ada", memo: "one\ntwo" }] });
+  assert.throws(() => yamlToJson("a: ["));
+  assert.throws(() => yamlToJson("x: &x [*x]"));
+});
+
+test("tree edits and formatting preserve large integers and string contents", () => {
+  const raw = '{"id":9007199254740993, "a":[ {}, "x : [" ]} ';
+  const edited = replaceJsonLeaf(raw, ["a", 1], '"y"');
+  assert.equal(edited, raw.replace("x : [", "y"));
+  assert.equal(layoutJson(layoutJson(raw, true), false), '{"id":9007199254740993,"a":[{},"x : ["]}');
+});
+
+test("table conversions retain prototype-like columns without inherited data", () => {
+  const rows = csvToJson("__proto__,constructor\nA,B");
+  assert.equal(rows.ok, true);
+  assert.equal(JSON.parse(rows.output)[0].__proto__, "A");
+  assert.equal(jsonToCsv('[{"constructor":"A"},{}]').output, "constructor\nA\n");
+  assert.equal(formatJson('{"__proto__":"ok"}', { mode: "minify", sortKeys: true }).output, '{"__proto__":"ok"}');
+});
+
+test("PDF tools can read geometry and fonts across WebKit stream chunks", async () => {
+  const { readPageContent } = await import("../src/lib/pdfText.ts");
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue({ items: [{ str: "a" }], styles: { x: { ascent: 1 } } });
+      controller.enqueue({ items: [{ str: "b" }], styles: { y: { descent: -1 } } });
+      controller.close();
+    },
+  });
+  Object.defineProperty(stream, Symbol.asyncIterator, { value: undefined });
+  const content = await readPageContent(stream);
+  assert.equal(content.items.length, 2);
+  assert.equal(content.styles.x.ascent, 1);
+  assert.equal(content.styles.y.descent, -1);
+  assert.equal(stream.locked, false);
+});
+
+test("a huge PDF range cannot lock the UI before document bounds are known", () => {
+  assert.equal(parsePageRanges("1-100001").ok, false);
+});
+
+test("duplicate JSON keys edit the same last occurrence JavaScript displays", () => {
+  assert.equal(replaceJsonLeaf('{"a":{"b":1},"a":{"b":2}}', ["a","b"], "3"), '{"a":{"b":1},"a":{"b":3}}');
+});
+
+test("schema validation discloses unsupported constraints and invalid schemas", () => {
+  assert.match(validateJsonSchema([], { items: { $ref: "#/$defs/sample" } })[0].message, /Unsupported/);
+  assert.match(validateJsonSchema([], { uniqueItems: true })[0].message, /Unsupported/);
+  assert.ok(validateJsonSchema({}, { required: 1 }).length);
+  assert.equal(validateJsonSchema(1, { $schema: "https://json-schema.org/draft/2020-12/schema", title: "N", type: "integer" }).length, 0);
+});

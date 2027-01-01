@@ -150,6 +150,10 @@ pub async fn open_document(
     path: String,
     state: State<'_, AppState>,
 ) -> Result<OpenDocumentResponse> {
+    open_session(path, &state).await
+}
+
+async fn open_session(path: String, state: &AppState) -> Result<OpenDocumentResponse> {
     let input = PathBuf::from(&path);
     let canonical = validate_input_file(&input)?;
     let meta_fs = std::fs::metadata(&canonical)?;
@@ -167,6 +171,18 @@ pub async fn open_document(
     let id_for_doc = doc_id.clone();
     let (metadata, initial, backend) = tauri::async_runtime::spawn_blocking(move || -> Result<_> {
         match kind {
+            DocKind::Json => {
+                if size_bytes > folio_core::security::MAX_MARKDOWN_BYTES {
+                    return Err(ViewerError::LimitExceeded("JSON exceeds the 25 MiB text limit".into()));
+                }
+                let raw = std::fs::read_to_string(parsed_path)?;
+                let (count, headings) = folio_core::types::json_outline(&raw);
+                let meta = DocumentMetadata {
+                    doc_id: id_for_doc, file_name, size_bytes, kind, headings,
+                    sheets: vec![], has_media: false,
+                };
+                Ok((meta, InitialContent::Json { raw, count }, SessionBackend::Static))
+            }
             DocKind::Markdown => {
                 let md = markdown::parse_markdown_file_with_doc_id(&parsed_path, Some(&id_for_doc))?;
                 let meta = DocumentMetadata {
@@ -558,6 +574,53 @@ pub async fn export_html(app: tauri::AppHandle, html: String) -> Result<Option<S
 }
 
 #[tauri::command]
+pub async fn save_json(
+    doc_id: String,
+    content: String,
+    save_as_path: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<SaveResponse> {
+    save_json_session(&state, &doc_id, &content, save_as_path)
+}
+
+fn save_json_session(
+    state: &AppState,
+    doc_id: &str,
+    content: &str,
+    save_as_path: Option<String>,
+) -> Result<SaveResponse> {
+    let (source, dest, kind, first) = resolve_source_and_dest(state, doc_id, save_as_path)?;
+    if kind != DocKind::Json {
+        return Err(ViewerError::Parse("Expected a JSON session.".into()));
+    }
+    if content.len() as u64 > folio_core::security::MAX_MARKDOWN_BYTES {
+        return Err(ViewerError::LimitExceeded("JSON exceeds the 25 MiB text limit".into()));
+    }
+    let resp = atomic_save_with_backup(Some(&source), &dest, first, |tmp| {
+        std::fs::write(tmp, content.as_bytes())?;
+        Ok(())
+    })?;
+    finalize_save_state(state, &source, &dest, &resp);
+    if source == dest && let Ok(mut sessions) = state.sessions.lock()
+        && let Some(doc) = sessions.get_mut(doc_id)
+    {
+        doc.metadata.size_bytes = resp.bytes_written;
+        doc.metadata.headings = folio_core::types::json_outline(content).1;
+    }
+    Ok(resp)
+}
+
+#[tauri::command]
+pub async fn import_json_table(path: String) -> std::result::Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = validate_input_file(Path::new(&path)).map_err(|e| e.to_string())?;
+        let kind = detect_doc_kind(&path).map_err(|e| e.to_string())?;
+        let (headers, rows) = load_tabular_for_export(&path, kind, 0, folio_core::security::MAX_SHEET_ROWS)?;
+        rows_to_json(&headers, &rows)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn save_markdown(
     doc_id: String,
     markdown: String,
@@ -819,30 +882,32 @@ pub async fn convert_with_pandoc(
         if !in_path.is_file() {
             return Err("Input file does not exist.".into());
         }
-        if let (Ok(cin), Ok(cout)) = (std::fs::canonicalize(&in_path), std::fs::canonicalize(&out_path)) {
-            if cin == cout {
-                return Err("Choose a new output path so the original file is never overwritten.".into());
-            }
-        }
         let Some(bin) = find_pandoc_binary() else {
             return Err("External pandoc is not installed on PATH.".into());
         };
-        let output = std::process::Command::new(bin)
+        // Reserve the output atomically, including when the user selects an existing
+        // path through a symlink. Pandoc writes directly to that file descriptor.
+        let dest = std::fs::File::create_new(&out_path)
+            .map_err(|e| format!("Choose a new output file: {e}"))?;
+        let result = std::process::Command::new(bin)
             .arg("-t")
             .arg(&trimmed_format)
-            .arg("-o")
-            .arg(&out_path)
-            .arg("--")
+            .args(["-o", "-", "--"])
             .arg(&in_path)
-            .output()
-            .map_err(|e| format!("Failed to invoke pandoc: {e}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "Pandoc conversion failed.".into()
-            } else {
-                format!("Pandoc error: {stderr}")
-            });
+            .stdout(dest)
+            .output();
+        match result {
+            Ok(output) if output.status.success() => {}
+            failed => {
+                let _ = std::fs::remove_file(&out_path);
+                let output = failed.map_err(|e| format!("Failed to invoke pandoc: {e}"))?;
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                return Err(if stderr.is_empty() {
+                    "Pandoc conversion failed.".into()
+                } else {
+                    format!("Pandoc error: {stderr}")
+                });
+            }
         }
         Ok(trimmed_output)
     })
@@ -955,6 +1020,7 @@ pub async fn write_binary_file(
 
 fn doc_kind_label(kind: DocKind) -> &'static str {
     match kind {
+        DocKind::Json => "json",
         DocKind::Markdown => "markdown",
         DocKind::Csv => "csv",
         DocKind::Tsv => "tsv",
@@ -988,6 +1054,7 @@ fn classify_searchable_extension(path: &Path) -> Option<SearchFileKind> {
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())?;
     match ext.as_str() {
+        "json" | "geojson" => Some(SearchFileKind::PlainText("json")),
         "md" | "mdx" | "markdown" => Some(SearchFileKind::PlainText("markdown")),
         "txt" => Some(SearchFileKind::PlainText("text")),
         "csv" => Some(SearchFileKind::PlainText("csv")),
@@ -1403,10 +1470,10 @@ fn search_open_documents_impl(
 
     for (doc_id, path, file_name, kind) in docs {
         let hit = match kind {
-            DocKind::Markdown => std::fs::read(&path).ok().and_then(|bytes| {
+            DocKind::Json | DocKind::Markdown => std::fs::read(&path).ok().and_then(|bytes| {
                 let text = String::from_utf8_lossy(&bytes);
                 let (match_count, snippet, location) =
-                    search_plain_text_content(&text, &query_lower, true)?;
+                    search_plain_text_content(&text, &query_lower, kind == DocKind::Markdown)?;
                 Some(GlobalSearchHit {
                     doc_id: Some(doc_id),
                     path: path.to_string_lossy().into_owned(),
@@ -2184,10 +2251,11 @@ fn load_tabular_for_export(
     path: &Path,
     kind: DocKind,
     active_sheet: usize,
+    limit: usize,
 ) -> std::result::Result<(Vec<String>, Vec<Vec<String>>), String> {
     match kind {
-        DocKind::Csv => read_csv_rows(path, b',', MAX_EXPORT_ROWS),
-        DocKind::Tsv => read_csv_rows(path, b'\t', MAX_EXPORT_ROWS),
+        DocKind::Csv => read_csv_rows(path, b',', limit),
+        DocKind::Tsv => read_csv_rows(path, b'\t', limit),
         DocKind::Spreadsheet => {
             let mut wb = tabular::WorkbookState::open(path).map_err(|e| e.to_string())?;
             let idx = if active_sheet < wb.sheets.len() {
@@ -2195,7 +2263,7 @@ fn load_tabular_for_export(
             } else {
                 0
             };
-            read_workbook_sheet_rows(&mut wb, idx, MAX_EXPORT_ROWS)
+            read_workbook_sheet_rows(&mut wb, idx, limit)
         }
         _ => Err("Document is not tabular.".into()),
     }
@@ -2221,14 +2289,15 @@ fn convert_document_for_export(
                 Ok(pptx_to_markdown(&deck.slides))
             }
             DocKind::Csv | DocKind::Tsv | DocKind::Spreadsheet => {
-                let (headers, rows) = load_tabular_for_export(path, kind, active_sheet)?;
+                let (headers, rows) = load_tabular_for_export(path, kind, active_sheet, MAX_EXPORT_ROWS)?;
                 Ok(tabular_to_markdown(&headers, &rows))
             }
-            DocKind::Pdf | DocKind::Image => {
+            DocKind::Json | DocKind::Pdf | DocKind::Image => {
                 Err("Export to markdown is not supported for this document type.".into())
             }
         },
         "text" => match kind {
+            DocKind::Json => std::fs::read_to_string(path).map_err(|e| e.to_string()),
             DocKind::Markdown => {
                 let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
                 Ok(markdown_to_plain_text(&raw))
@@ -2242,7 +2311,7 @@ fn convert_document_for_export(
                 Ok(pptx_to_plain_text(&deck.slides))
             }
             DocKind::Csv | DocKind::Tsv | DocKind::Spreadsheet => {
-                let (headers, rows) = load_tabular_for_export(path, kind, active_sheet)?;
+                let (headers, rows) = load_tabular_for_export(path, kind, active_sheet, MAX_EXPORT_ROWS)?;
                 Ok(tabular_to_plain_text(&headers, &rows))
             }
             DocKind::Pdf | DocKind::Image => {
@@ -2252,14 +2321,14 @@ fn convert_document_for_export(
         "csv" => match kind {
             DocKind::Csv | DocKind::Tsv | DocKind::Spreadsheet => {
                 let delim = parse_csv_delimiter(csv_delimiter)?;
-                let (headers, rows) = load_tabular_for_export(path, kind, active_sheet)?;
+                let (headers, rows) = load_tabular_for_export(path, kind, active_sheet, MAX_EXPORT_ROWS)?;
                 Ok(rows_to_csv(&headers, &rows, delim))
             }
             _ => Err("CSV export is only supported for tabular documents.".into()),
         },
         "json" => match kind {
             DocKind::Csv | DocKind::Tsv | DocKind::Spreadsheet => {
-                let (headers, rows) = load_tabular_for_export(path, kind, active_sheet)?;
+                let (headers, rows) = load_tabular_for_export(path, kind, active_sheet, MAX_EXPORT_ROWS)?;
                 rows_to_json(&headers, &rows)
             }
             _ => Err("JSON export is only supported for tabular documents.".into()),
@@ -2387,6 +2456,53 @@ pub async fn chat_keychain_delete() -> std::result::Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_sessions_round_trip_geojson_and_preserve_invalid_input() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let src = dir.join("map.geojson");
+        let dest = dir.join("copy.json");
+        let original = r#"{"type":"Point","coordinates":[1,2]}"#;
+        std::fs::write(&src, original).unwrap();
+        let state = AppState::default();
+        tauri::async_runtime::block_on(async {
+            let doc = open_session(src.to_string_lossy().into_owned(), &state).await.unwrap();
+            assert_eq!(doc.metadata.kind, DocKind::Json);
+            assert_eq!(doc.metadata.size_bytes as usize, original.len());
+            assert_eq!(doc.metadata.headings[0].text, "type");
+            let initial = serde_json::to_value(doc.initial).unwrap();
+            assert_eq!(initial["kind"], "json");
+            assert_eq!(initial["raw"], original);
+            assert_eq!(initial["count"], 2);
+            let id = doc.metadata.doc_id;
+            let copy = Some(dest.to_string_lossy().into_owned());
+            save_json_session(&state, &id, "{", copy).unwrap();
+            assert_eq!(std::fs::read_to_string(&src).unwrap(), original);
+            let draft = open_session(dest.to_string_lossy().into_owned(), &state).await.unwrap();
+            assert!(draft.metadata.headings.is_empty());
+            let saved = save_json_session(&state, &id, "[1,2]", None).unwrap();
+            assert_eq!(std::fs::read_to_string(saved.backup_path.unwrap()).unwrap(), original);
+            assert_eq!(std::fs::read_to_string(&src).unwrap(), "[1,2]");
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn table_import_reads_csv_and_first_xlsx_sheet_as_json() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let csv = "name,code\nAda,001\n";
+        std::fs::write(dir.join("data.csv"), csv).unwrap();
+        std::fs::write(dir.join("data.xlsx"), tabular::csv_to_xlsx(csv).unwrap()).unwrap();
+        for name in ["data.csv", "data.xlsx"] {
+            let path = dir.join(name).to_string_lossy().into_owned();
+            let raw = tauri::async_runtime::block_on(import_json_table(path)).unwrap();
+            let data: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(data, serde_json::json!([{"name":"Ada", "code":"001"}]));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn inspection_and_new_file_commands_preserve_existing_files() {
@@ -2706,6 +2822,28 @@ mod tests {
         assert!(convert_document_for_export(&md_path, DocKind::Markdown, 0, "xml", None).is_err());
         assert!(convert_document_for_export(&md_path, DocKind::Pdf, 0, "markdown", None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installed_pandoc_converts_to_a_new_file_only() {
+        if find_pandoc_binary().is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let md = dir.join("note.md");
+        let html = dir.join("note.html");
+        std::fs::write(&md, "# Test conversion").unwrap();
+        let convert = || convert_with_pandoc(
+            md.to_string_lossy().into_owned(),
+            html.to_string_lossy().into_owned(),
+            "html5".into(),
+        );
+        tauri::async_runtime::block_on(convert()).unwrap();
+        assert!(std::fs::read_to_string(&html).unwrap().contains("Test conversion"));
+        assert!(tauri::async_runtime::block_on(convert()).is_err());
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), "# Test conversion");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

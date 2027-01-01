@@ -15,6 +15,34 @@ pub struct PdfInspectionReport {
     pub markdown: String,
     pub tables: Vec<ExtractedTable>,
     pub elapsed_ms: u64,
+    pub pages: Vec<InspectionPage>,
+    pub metadata: InspectionMetadata,
+    pub blocks: LayoutCounts,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionMetadata {
+    pub file_name: String,
+    pub size_bytes: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionPage {
+    pub number: usize,
+    pub snippet: String,
+    pub needs_ocr: bool,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct LayoutCounts {
+    pub heading: usize,
+    pub paragraph: usize,
+    pub table: usize,
+    pub list: usize,
+    pub code: usize,
+    pub image: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -30,7 +58,7 @@ pub fn inspect_pdf_path(path: &Path) -> Result<PdfInspectionReport, String> {
     let path = crate::security::validate_input_file(path).map_err(|e| e.to_string())?;
     crate::pdf::validate_pdf_size(&path).map_err(|e| e.to_string())?;
     // Both APIs must see identical bytes. Only the detector exposes pages_with_text.
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let detection = DetectionConfig {
         strategy: ScanStrategy::Full,
         min_text_ops_per_page: 1,
@@ -74,14 +102,38 @@ pub fn inspect_pdf_path(path: &Path) -> Result<PdfInspectionReport, String> {
             result.pages_needing_ocr,
         )
     };
+    let metadata = InspectionMetadata {
+        file_name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        size_bytes: bytes.len(),
+    };
     drop(bytes);
-    let tables = extract_tables(&raw);
+    let mut pages: Vec<_> = (1..=info.page_count as usize)
+        .map(|number| InspectionPage { number, snippet: String::new(), needs_ocr: false })
+        .collect();
+    for &number in &ocr {
+        if let Some(page) = pages.get_mut((number as usize).saturating_sub(1)) {
+            page.needs_ocr = true;
+        }
+    }
+    let mut current = 1;
+    for line in raw.lines() {
+        if let Some(number) = page_marker(line) {
+            current = number;
+        } else if let Some(page) = pages.get_mut(current.saturating_sub(1))
+            && page.snippet.is_empty() {
+            page.snippet = line.trim_start_matches(['#', ' ', '*', '|']).chars().take(180).collect();
+        }
+    }
+    let (tables, blocks) = extract_layout(&raw);
     let markdown = raw
         .lines()
         .filter(|line| page_marker(line).is_none())
         .collect::<Vec<_>>()
         .join("\n");
     Ok(PdfInspectionReport {
+        metadata,
+        pages,
+        blocks,
         classification: classification.into(),
         confidence: info.confidence.clamp(0.0, 1.0),
         page_count: info.page_count as usize,
@@ -102,11 +154,9 @@ fn page_marker(line: &str) -> Option<usize> {
         .ok()
 }
 
-fn extract_tables(markdown: &str) -> Vec<ExtractedTable> {
+fn extract_layout(markdown: &str) -> (Vec<ExtractedTable>, LayoutCounts) {
     let mut tables = Vec::new();
-    if !markdown.contains('|') {
-        return tables;
-    }
+    let mut blocks = LayoutCounts::default();
     let mut options = Options::default();
     options.extension.table = true;
     let arena = Arena::new();
@@ -119,7 +169,13 @@ fn extract_tables(markdown: &str) -> Vec<ExtractedTable> {
                     page_hint = Some(n);
                 }
             }
+            NodeValue::Heading(_) => blocks.heading += 1,
+            NodeValue::Paragraph => blocks.paragraph += 1,
+            NodeValue::List(_) => blocks.list += 1,
+            NodeValue::CodeBlock(_) => blocks.code += 1,
+            NodeValue::Image(_) => blocks.image += 1,
             NodeValue::Table(_) => {
+                blocks.table += 1;
                 let mut rows = node.children().map(|row| {
                     row.children()
                         .map(|cell| {
@@ -147,7 +203,7 @@ fn extract_tables(markdown: &str) -> Vec<ExtractedTable> {
             _ => {}
         }
     }
-    tables
+    (tables, blocks)
 }
 
 #[cfg(test)]
@@ -169,6 +225,9 @@ mod tests {
         // Sparse text triggers an OCR recommendation even on a text page.
         assert_eq!(report.pages_needing_ocr, [1]);
         assert!(report.markdown.contains("Folio Synthetic Test PDF"));
+        assert_eq!(report.metadata.size_bytes, before.len());
+        assert!(report.pages[0].snippet.contains("Folio Synthetic Test PDF"));
+        assert!(report.blocks.paragraph + report.blocks.heading > 0);
         assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
@@ -204,7 +263,7 @@ mod tests {
 
     #[test]
     fn tables_preserve_escaped_cells_and_page_hints() {
-        let tables = extract_tables(
+        let (tables, _) = extract_layout(
             "<!-- Page 3 -->\n| Name | Code |\n| :--- | ---: |\n| A \\| B | 01 |\n\nText | here\n\n| X | Y |\n| --- | --- |\n| 1 | 2 |",
         );
         assert_eq!(tables.len(), 2);

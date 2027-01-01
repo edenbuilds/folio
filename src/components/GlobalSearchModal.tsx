@@ -437,9 +437,9 @@ export function GlobalSearchModal({
                 : ""}
             </span>
           ) : scope === "folder" && !folderPath ? (
-            <span>Select a folder to search Markdown, DOCX, PPTX, CSV, TSV, and spreadsheets.</span>
+            <span>Select a folder to search JSON, Markdown, DOCX, PPTX, CSV, TSV, and spreadsheets.</span>
           ) : (
-            <span>Supports Markdown, DOCX, PPTX, CSV, TSV, and spreadsheets.</span>
+            <span>Supports JSON, Markdown, DOCX, PPTX, CSV, TSV, and spreadsheets.</span>
           )}
         </div>
 

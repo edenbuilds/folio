@@ -38,6 +38,7 @@ import {
   splitPdf,
   watermarkPdf,
 } from "../lib/pdfTools";
+import { JsonToolPanel } from "./JsonToolPanel";
 import { PdfInspectionView } from "./PdfInspectionView";
 import { PdfRedactionView } from "./PdfRedactionView";
 import type { DocKind } from "../types/document";
@@ -59,6 +60,9 @@ export type ToolCategoryFilter = "All" | ToolCategory;
 export type ToolSortMode = "recommended" | "name" | "category";
 
 export type ToolId =
+  | "json-schema"
+  | "json-yaml"
+  | "pdf-json"
   | "pdf-inspect"
   | "pdf-redact"
   | "pdf-blank"
@@ -93,6 +97,27 @@ export const DOCUMENT_TOOLS: DocumentToolDef[] = [
     name: "Inspect PDF",
     description: "Check page types, find pages needing OCR and extract Markdown or tables.",
     keywords: "pdf inspect scanned text image classification confidence markdown tables csv ocr",
+  },
+  {
+    id: "pdf-json",
+    category: "PDF",
+    name: "Inspect PDF -> JSON",
+    description: "Review pages, tables and metadata, then copy or save the JSON report.",
+    keywords: "inspect structured report export",
+  },
+  {
+    id: "json-schema",
+    category: "Text & Data",
+    name: "JSON Schema Validator",
+    description: "Check JSON against a schema and locate problems by path.",
+    keywords: "validate schema properties types required",
+  },
+  {
+    id: "json-yaml",
+    category: "Convert",
+    name: "JSON <-> YAML Converter",
+    description: "Convert structured data between JSON and YAML.",
+    keywords: "yml import export",
   },
   {
     id: "pdf-redact",
@@ -275,6 +300,7 @@ interface Props {
   activeFilePath: string | null;
   getContextText: () => string;
   onOpenExportModal: () => void;
+  onPdfCitation: (path: string, page: number, snippet: string) => void;
   onPrintPdf: () => void;
   onNotify: (message: string) => void;
 }
@@ -290,6 +316,7 @@ export function ToolsDrawer({
   activeFilePath,
   getContextText,
   onOpenExportModal,
+  onPdfCitation,
   onPrintPdf,
   onNotify,
 }: Props) {
@@ -312,7 +339,7 @@ export function ToolsDrawer({
   const [pdfSourcePath, setPdfSourcePath] = useState<string | null>(null);
   const [blankSize, setBlankSize] = useState<BlankSize>("match");
   const [blankPosition, setBlankPosition] = useState("1");
-  const [pageRangeSpec, setPageRangeSpec] = useState("1-3");
+  const [pageRangeSpec, setPageRangeSpec] = useState("1");
   const [rotateDegrees, setRotateDegrees] = useState<90 | 180 | 270>(90);
   const [pdfCompressInfo, setPdfCompressInfo] = useState<{ before: number; after: number } | null>(null);
   const [extractedText, setExtractedText] = useState("");
@@ -353,7 +380,8 @@ export function ToolsDrawer({
   const [imgWidth, setImgWidth] = useState<string>("");
   const [imgHeight, setImgHeight] = useState<string>("");
   const [imgLockAspect, setImgLockAspect] = useState(true);
-  const [imgFormat, setImgFormat] = useState<"image/png" | "image/jpeg" | "image/webp">("image/webp");
+  const [supportsWebp] = useState(() => document.createElement("canvas").toDataURL("image/webp").startsWith("data:image/webp;"));
+  const [imgFormat, setImgFormat] = useState<"image/png" | "image/jpeg" | "image/webp">(supportsWebp ? "image/webp" : "image/png");
   const [imgQuality, setImgQuality] = useState(0.85);
   const [imgResult, setImgResult] = useState<{
     dataUrl: string;
@@ -397,7 +425,7 @@ export function ToolsDrawer({
   // Detect optional external pandoc when drawer opens or Convert tool opens.
   useEffect(() => {
     if (!open) return;
-    if (pandocVersion !== undefined && activeTool !== "convert-pandoc") return;
+    if (activeTool !== "convert-pandoc") return;
     let cancelled = false;
     void detectPandoc()
       .then((ver) => {
@@ -409,24 +437,34 @@ export function ToolsDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, activeTool, pandocVersion]);
+  }, [open, activeTool]);
 
-  // Auto-seed text utilities from active document selection/content.
+  // Seed once on entry so clearing an input never repopulates it.
   useEffect(() => {
     if (!open) return;
-    if (activeTool === "text-case" && !caseInput) {
-      const ctx = getContextText().slice(0, 8000);
-      if (ctx) setCaseInput(ctx);
-    } else if (activeTool === "json-format" && !jsonInput) {
-      const ctx = getContextText().trim().slice(0, 20000);
-      if (ctx && (ctx.startsWith("{") || ctx.startsWith("["))) setJsonInput(ctx);
-    } else if (activeTool === "csv-json" && !csvInput) {
-      const ctx = getContextText().trim().slice(0, 20000);
-      if (ctx && (activeDocKind === "csv" || activeDocKind === "tsv" || ctx.includes(","))) {
-        setCsvInput(ctx);
-      }
+    const ctx = getContextText();
+    if (activeTool === "text-case" && ctx) setCaseInput(ctx);
+    if (activeTool === "json-format" && (activeDocKind === "json" || /^[{\[]/.test(ctx.trim()))) setJsonInput(ctx);
+    if (activeTool === "json-table" && activeDocKind === "json") setTableInput(ctx);
+    if (activeTool !== "csv-json") return;
+    if (activeDocKind === "json") {
+      setCsvDirection("json-to-csv");
+      setCsvInput(ctx);
+    } else if ((activeDocKind === "csv" || activeDocKind === "tsv") && activeFilePath) {
+      let cancelled = false;
+      setCsvDirection("csv-to-json");
+      setCsvDelimiter(activeDocKind === "tsv" ? "\t" : ",");
+      void readBinaryFile(activeFilePath).then(data => {
+        if (!cancelled) setCsvInput(new TextDecoder().decode(base64ToUint8(data)));
+      }).catch(err => { if (!cancelled) setError(formatError(err)); });
+      return () => { cancelled = true; };
     }
-  }, [open, activeTool, activeDocKind, caseInput, jsonInput, csvInput, getContextText]);
+  }, [open, activeTool, activeDocKind, activeFilePath, getContextText]);
+
+  useEffect(() => { setCsvOutput(""); }, [csvInput, csvDirection, csvDelimiter]);
+  useEffect(() => { setJsonOutput(""); }, [jsonInput, jsonMode, jsonSortKeys]);
+  useEffect(() => { setImgResult(null); }, [imgFormat, imgHeight, imgWidth, imgQuality, imgLockAspect]);
+  useEffect(() => { setSigHasInk(false); }, [sigMode, activeTool]);
 
   // Auto-load active image tab when opening the image tool.
   useEffect(() => {
@@ -480,10 +518,17 @@ export function ToolsDrawer({
   const sourceName = source ? fileNameFromPath(source) : activeFileName;
 
   useEffect(() => {
-    if (activeTool === "pdf-inspect" || activeTool === "pdf-redact" || activeTool === "pdf-blank") {
-      setPdfSourcePath(null);
-    }
-  }, [activeDocId, open, activeTool]);
+    setPdfSourcePath(null);
+    setImgSourcePath(null);
+    setImgSourceDataUrl(null);
+    setImgResult(null);
+  }, [activeDocId]);
+
+  useEffect(() => {
+    setPdfCompressInfo(null);
+    setRenderedPngs([]);
+    setExtractedText("");
+  }, [source]);
 
   const loadPdfSourceBytes = async (): Promise<{ bytes: Uint8Array; name: string }> => {
     if (pdfSourcePath) {
@@ -538,7 +583,6 @@ export function ToolsDrawer({
     ext: string;
     base64: string;
     successMessage: string;
-    createNew?: boolean;
   }) => {
     const outPath = await promptSaveAs({
       defaultPath: opts.defaultName,
@@ -546,7 +590,7 @@ export function ToolsDrawer({
       extensions: [opts.ext],
     });
     if (!outPath) return false;
-    await writeBinaryFile(outPath, opts.base64, opts.createNew);
+    await writeBinaryFile(outPath, opts.base64, true);
     setStatus(`${opts.successMessage} (${fileNameFromPath(outPath)})`);
     onNotify(`${opts.successMessage}`);
     return true;
@@ -559,7 +603,6 @@ export function ToolsDrawer({
       ext: "pdf",
       base64: uint8ToBase64(bytes),
       successMessage: "Saved PDF copy",
-      createNew: true,
     });
   };
 
@@ -670,7 +713,7 @@ export function ToolsDrawer({
               : "No PDF selected"}
         </span>
         <div className="tool-source-btns">
-          <button className="mac-btn tool-btn-sm" type="button" disabled={busy} onClick={() => void pickSinglePdf()}>
+          <button className="mac-btn tool-btn-sm" type="button" disabled={busy} onClick={() => void runAsync(pickSinglePdf)}>
             Pick PDF
           </button>
           {pdfSourcePath && hasActivePdf && (
@@ -690,20 +733,30 @@ export function ToolsDrawer({
 
   const renderToolWorkspace = () => {
     switch (activeTool) {
+      case "json-schema":
+      case "json-yaml":
+        return open && <JsonToolPanel key={activeTool} schema={activeTool === "json-schema"}
+          initial={activeDocKind === "json" ? getContextText() : ""} busy={busy} run={runAsync} copy={copyText}
+          save={async (text, ext) => {
+            await saveNewFile({ defaultName: "converted." + ext, filterName: ext.toUpperCase(), ext,
+              base64: textToBase64(text), successMessage: "Saved " + ext.toUpperCase() });
+          }} />;
+
+      case "pdf-json":
       case "pdf-inspect":
         return (
           <div className="tool-panel">
             {renderPdfSourceControl()}
             {open && source && (
-              <PdfInspectionView key={source} path={source} busy={busy} copy={copyText}
-                save={markdown => void runAsync(async () => {
+              <PdfInspectionView key={activeTool + source} path={source} busy={busy} copy={copyText}
+                initialJson={activeTool === "pdf-json"} cite={(page, snippet) => onPdfCitation(source, page, snippet)}
+                save={(content, ext) => void runAsync(async () => {
                   await saveNewFile({
-                    defaultName: replaceExt(sourceName, "md"),
-                    filterName: "Markdown",
-                    ext: "md",
-                    base64: textToBase64(markdown),
-                    successMessage: "Saved Markdown",
-                    createNew: true,
+                    defaultName: replaceExt(sourceName, ext),
+                    filterName: ext === "json" ? "JSON" : "Markdown",
+                    ext,
+                    base64: textToBase64(content),
+                    successMessage: ext === "json" ? "Saved JSON" : "Saved Markdown",
                   });
                 })}
               />
@@ -761,7 +814,6 @@ export function ToolsDrawer({
             ext,
             base64: ext === "csv" ? textToBase64(result.output) : await csvToXlsx(result.output),
             successMessage: `Exported ${result.rows} ${result.rows === 1 ? "row" : "rows"}`,
-            createNew: true,
           });
         });
         return (
@@ -786,7 +838,7 @@ export function ToolsDrawer({
             <p className="tool-intro">
               Pick two or more PDFs in order. Folio writes a brand new merged file without changing originals.
             </p>
-            <button className="mac-btn" type="button" onClick={() => void pickMultiplePdfs()}>
+            <button className="mac-btn" type="button" onClick={() => void runAsync(pickMultiplePdfs)}>
               Add PDF Files...
             </button>
             {mergePaths.length > 0 && (
@@ -1301,7 +1353,7 @@ export function ToolsDrawer({
             <p className="tool-intro">
               Select PNG or JPEG images. Each image becomes a full-bleed PDF page in a new file.
             </p>
-            <button className="mac-btn" type="button" onClick={() => void pickImagesForPdf()}>
+            <button className="mac-btn" type="button" onClick={() => void runAsync(pickImagesForPdf)}>
               Add Images (PNG/JPG)...
             </button>
             {imagesToPdfPaths.length > 0 && (
@@ -1370,7 +1422,7 @@ export function ToolsDrawer({
               <button
                 className="drawer-link-row"
                 type="button"
-                disabled={!activeDocId}
+                disabled={!activeDocId || !["markdown", "docx", "pptx"].includes(activeDocKind ?? "")}
                 onClick={onPrintPdf}
               >
                 <span className="drawer-link-left">
@@ -1420,7 +1472,8 @@ export function ToolsDrawer({
                   className="mac-btn tool-btn-sm"
                   type="button"
                   onClick={() =>
-                    void openDialog({ multiple: false }).then((picked) => {
+                    void runAsync(async () => {
+                      const picked = await openDialog({ multiple: false });
                       if (typeof picked === "string" && picked) setPandocInputPath(picked);
                     })
                   }
@@ -1461,11 +1514,12 @@ export function ToolsDrawer({
                           ? "txt"
                           : pandocTargetFormat;
                   const outPath = await promptSaveAs({
-                    defaultPath: replaceExt(inPath, ext),
+                    defaultPath: replaceExt(inPath, "converted." + ext),
                     filterName: ext.toUpperCase(),
                     extensions: [ext],
                   });
                   if (!outPath) return;
+                  if (outPath === inPath) throw Error("Choose a new output file.");
                   const written = await convertWithPandoc({
                     inputPath: inPath,
                     outputPath: outPath,
@@ -1826,7 +1880,7 @@ export function ToolsDrawer({
                   setImgFormat(e.target.value as "image/png" | "image/jpeg" | "image/webp")
                 }
               >
-                <option value="image/webp">WebP</option>
+                {supportsWebp && <option value="image/webp">WebP</option>}
                 <option value="image/jpeg">JPEG</option>
                 <option value="image/png">PNG</option>
               </select>
@@ -1888,7 +1942,7 @@ export function ToolsDrawer({
                     void runAsync(async () => {
                       const ext = extForImageMime(imgResult.format);
                       await saveNewFile({
-                        defaultName: replaceExt(imgSourcePath ?? "image", ext),
+                        defaultName: replaceExt(imgSourcePath ?? "image", "converted." + ext),
                         filterName: ext.toUpperCase(),
                         ext,
                         base64: dataUrlToBase64(imgResult.dataUrl),

@@ -1,4 +1,5 @@
 export type DocKind =
+  | "json"
   | "markdown"
   | "csv"
   | "tsv"
@@ -138,6 +139,7 @@ export interface DocumentMetadata {
 }
 
 export type InitialContent =
+  | { kind: "json"; raw: string; count: number; invalid?: boolean }
   | {
       kind: "markdown";
       html: string;
@@ -228,6 +230,7 @@ export interface ImageViewerHandle extends EditorSaveHandle {
 
 export interface PdfViewerHandle extends EditorSaveHandle, SearchNavigationHandle {
   readPageTexts: (signal: AbortSignal) => Promise<string[]>;
+  cite: (page: number, snippet: string) => void;
   jumpToPage: (pageNum1Based: number) => void;
   reorderPage: (fromPage1Based: number, toPage1Based: number) => Promise<void>;
   getPageCount: () => number;
@@ -245,6 +248,9 @@ export interface ExtractedTable {
 }
 
 export interface PdfInspectionReport {
+  metadata: { fileName: string; sizeBytes: number };
+  blocks: Record<"heading" | "paragraph" | "table" | "list" | "code" | "image", number>;
+  pages: Array<{ number: number; snippet: string; needsOcr: boolean }>;
   classification: "TextBased" | "Scanned" | "ImageBased" | "Mixed";
   confidence: number;
   pageCount: number;

@@ -7,6 +7,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DocKind {
+    Json,
     Markdown,
     Csv,
     Tsv,
@@ -143,6 +144,8 @@ pub struct DocumentMetadata {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum InitialContent {
     #[serde(rename_all = "camelCase")]
+    Json { raw: String, count: usize },
+    #[serde(rename_all = "camelCase")]
     Markdown {
         html: String,
         raw_markdown: String,
@@ -233,6 +236,7 @@ pub fn detect_doc_kind(path: &Path) -> Result<DocKind> {
     }
 
     match ext.as_str() {
+        "json" | "geojson" => Ok(DocKind::Json),
         "md" | "mdx" | "markdown" => Ok(DocKind::Markdown),
         "csv" => Ok(DocKind::Csv),
         "tsv" => Ok(DocKind::Tsv),
@@ -250,4 +254,30 @@ pub fn detect_doc_kind(path: &Path) -> Result<DocKind> {
             other.into()
         })),
     }
+}
+
+/// Invalid JSON must still open so the user can repair it in Raw.
+pub fn json_outline(raw: &str) -> (usize, Vec<HeadingItem>) {
+    match serde_json::from_str(raw) {
+        Ok(serde_json::Value::Array(items)) => (items.len(), vec![]),
+        Ok(serde_json::Value::Object(map)) => {
+            let headings = map.keys().enumerate().map(|(i, key)| HeadingItem {
+                id: format!("json-{i}"),
+                text: key.clone(),
+                level: 1,
+            }).collect();
+            (map.len(), headings)
+        }
+        _ => (0, vec![]),
+    }
+}
+
+#[test]
+fn json_outline_preserves_source_order_and_allows_invalid_drafts() {
+    let (count, headings) = json_outline(r#"{"z":null,"a":1}"#);
+    assert_eq!(count, 2);
+    assert_eq!(headings[0].text, "z");
+    assert_eq!(headings[1].id, "json-1");
+    assert_eq!(json_outline("[1,2,3]").0, 3);
+    assert_eq!(json_outline("{").0, 0);
 }

@@ -36,6 +36,9 @@ fn parses_all_available_folio_samples_without_panicking() {
         };
         checked += 1;
         let res = match kind {
+            DocKind::Json => std::fs::read_to_string(&path)
+                .map(|raw| { folio_core::types::json_outline(&raw); })
+                .map_err(Into::into),
             DocKind::Markdown => markdown::parse_markdown_file_with_doc_id(&path, Some("test"))
                 .map(|_| ()),
             DocKind::Docx => docx::parse_docx_file(&path).map(|_| ()),

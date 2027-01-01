@@ -42,6 +42,8 @@ export async function readChatSource(
     case "pptx":
       if (!deck) throw new Error("Presentation unavailable");
       return { docId, fileName, kind, slides: deck.readSlideTexts() };
+    case "json":
+      return { docId, fileName, kind, blocks: [{ text: initial.raw }] };
     case "markdown":
     case "docx": {
       const root = proseRoot(panel);

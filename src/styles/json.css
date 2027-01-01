@@ -1,0 +1,212 @@
+.json-viewer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+  background: var(--canvas);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.json-toolbar, .json-message, .json-segments, .json-row, .json-key, .json-row-actions,
+.review-citation, .review-confidence, .review-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.json-toolbar {
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--elevated);
+}
+.json-toolbar button, .json-tree button, .json-message, .review-citation button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 7px;
+  font: inherit;
+  border-radius: 6px;
+  cursor: default;
+}
+.json-toolbar button, .json-toolbar .mac-select {
+  min-height: 28px;
+  font: 550 12px var(--font-body);
+}
+.json-toolbar button:disabled { opacity: .42; }
+.json-toolbar button:enabled:hover, .json-tree button:hover { background: var(--control-bg-hover); }
+.json-toolbar > button[aria-pressed="true"], .json-convert > button[aria-expanded="true"] {
+  background: var(--accent-soft);
+}
+.json-toolbar .mac-search::placeholder { color: var(--fg-subtle); opacity: 1; }
+.json-toolbar .mac-search {
+  flex: 1 0 136px;
+  width: 140px;
+  min-width: 0;
+  padding: 0 9px;
+  height: 28px;
+  color: var(--fg);
+  background: var(--control-bg);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.json-viewer :focus-visible, .inspection-json :focus-visible {
+  outline: 2px solid var(--folio-blue);
+  outline-offset: -2px;
+}
+.json-segments {
+  position: relative;
+  isolation: isolate;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--control-bg);
+  gap: 0;
+}
+.json-segments > span {
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: calc((100% - 4px) / 3);
+  border-radius: 6px;
+  z-index: -1;
+  background: var(--folio-blue);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .json-segments > span { transition: transform 150ms ease-out; }
+}
+.json-segments button { width: 48px; min-height: 25px; }
+.json-segments button[aria-pressed="true"] { color: white; }
+.json-convert { position: relative; }
+.json-menu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 5;
+  width: 166px;
+  display: grid;
+  padding: 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  background: var(--elevated);
+}
+.json-menu button { text-align: left; }
+.json-message {
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 550;
+  padding: 8px 16px;
+  border-radius: 0;
+}
+.json-message svg { color: var(--folio-blue); }
+.json-message.is-error { background: var(--danger-bg); color: var(--danger-fg); text-align: left; }
+.json-schema { display: grid; gap: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.json-viewer .json-schema {
+  padding: 10px 16px;
+  overflow: auto;
+  max-height: 40%;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.json-schema code { font-family: var(--font-mono); font-weight: 600; }
+.json-panes, .inspection-json { display: flex; min-height: 0; }
+.json-panes { flex: 1; }
+.json-raw, .json-tree {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+  font: 13px/21px var(--font-mono);
+  background: var(--canvas);
+  color: var(--fg);
+}
+.json-raw {
+  border: none;
+  resize: none;
+  padding: 8px 16px;
+  tab-size: 2;
+  user-select: text;
+  caret-color: var(--folio-blue);
+}
+.json-tree + .json-raw { border-left: 1px solid var(--hairline); }
+.json-row {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 32px;
+  gap: 9px;
+  padding-right: 12px;
+}
+.json-row:hover, .json-row:focus-within { background: var(--control-bg); }
+.json-row[data-highlight="true"] { background: var(--accent-soft); }
+.json-row .json-key {
+  padding: 0;
+  height: 24px;
+  max-width: 46%;
+  font-weight: 600;
+}
+.json-row span.json-key { display: block; padding-left: 18px; line-height: 24px; }
+.json-key > span, span.json-key, .json-leaf, .review-citation span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.json-key svg { flex-shrink: 0; }
+.json-row .json-leaf { padding: 0; user-select: text; color: var(--fg-muted); }
+.json-leaf-edit {
+  min-width: 50px;
+  flex: 1;
+  font: inherit;
+  color: var(--fg);
+  border: none;
+  background: var(--canvas);
+  padding: 3px;
+}
+.json-row .json-leaf-edit[aria-invalid="true"] { outline-color: var(--danger-fg); }
+.json-type, .json-count, .review-chip, .review-confidence, .json-row-actions {
+  color: var(--fg-muted);
+  font: 550 11px/18px var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+.json-type, .review-chip, .review-confidence {
+  border-radius: 5px;
+  padding: 0 6px;
+  background: var(--control-bg);
+}
+.json-row-actions { margin-left: auto; opacity: 0; gap: 0; white-space: nowrap; }
+.json-row-actions button { height: 24px; }
+.json-row:hover .json-row-actions, .json-row:focus-within .json-row-actions { opacity: 1; }
+.json-tree { container-type: inline-size; }
+@container (max-width: 520px) {
+  .json-row-actions {
+    position: absolute;
+    right: 4px;
+    background: var(--elevated);
+    border-radius: 5px;
+    pointer-events: none;
+  }
+  .json-row:hover .json-row-actions, .json-row:focus-within .json-row-actions { pointer-events: auto; }
+  .json-row:has(input) .json-row-actions { display: none; }
+  .json-row { gap: 5px; font-size: 12px; }
+}
+.inspection-json { height: 310px; border: 1px solid var(--hairline); border-radius: 8px; overflow: hidden; }
+.review-confidence, .review-chip { border-radius: 20px; padding: 3px 8px; }
+.review-confidence > span { width: 34px; background: var(--hairline); border-radius: 3px; }
+.review-confidence i { display: block; height: 5px; border-radius: inherit; background: var(--folio-blue); }
+.review-pages { flex-wrap: wrap; max-height: 90px; overflow: auto; }
+.review-citation {
+  position: absolute;
+  z-index: 2;
+  left: 3%;
+  max-width: 94%;
+  border-radius: 7px;
+  background: var(--folio-blue);
+  color: white;
+  padding: 6px 8px 6px 12px;
+  font: 500 12px/18px var(--font-body);
+  gap: 10px;
+}
+.review-citation strong { white-space: nowrap; }
+.review-citation button { height: 26px; display: grid; place-items: center; }
+.review-citation button:hover { background: var(--folio-ink); }
+.pdf-text-layer span.pdf-cited {
+  background: rgba(55, 96, 249, .18);
+  outline: 1px solid var(--folio-blue);
+}

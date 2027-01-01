@@ -153,7 +153,7 @@ export function SettingsDrawer({
               <MacSwitchRow
                 id="switch-autosave"
                 label="Autosave"
-                description="Save Markdown and DOCX edits automatically."
+                description="Save Markdown, DOCX and valid JSON edits automatically."
                 checked={settings.autosaveEnabled}
                 onToggle={() => update("autosaveEnabled", !settings.autosaveEnabled)}
               />

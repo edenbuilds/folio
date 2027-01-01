@@ -3,7 +3,7 @@ type Identity = { docId: string; fileName: string };
 export type ProseBlock = { text: string; headingId?: string };
 export type IndexSource = Identity & (
   | { kind: "pdf"; pages: string[] }
-  | { kind: "markdown" | "docx"; blocks: ProseBlock[] }
+  | { kind: "markdown" | "docx" | "json"; blocks: ProseBlock[] }
   | { kind: "pptx"; slides: string[] }
   | { kind: "tabular"; sheets: { name: string; text: string }[] }
 );
@@ -11,6 +11,7 @@ export type IndexSource = Identity & (
 export interface DocCitation extends Identity {
   label: string;
   page?: number;
+  snippet?: string;
   slideIndex?: number;
   sheetName?: string;
   headingId?: string;

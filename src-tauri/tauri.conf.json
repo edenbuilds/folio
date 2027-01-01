@@ -29,6 +29,9 @@
   },
   "bundle": {
     "active": true,
+    "fileAssociations": [
+      { "ext": ["json", "geojson"], "name": "JSON Document", "role": "Editor" }
+    ],
     "category": "public.app-category.productivity",
     "targets": ["app"],
     "icon": [

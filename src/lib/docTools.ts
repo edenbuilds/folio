@@ -63,7 +63,7 @@ function sortObjectKeysDeep(value: unknown): unknown {
     return value.map(sortObjectKeysDeep);
   }
   if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     const keys = Object.keys(value as Record<string, unknown>).sort((a, b) =>
       a.localeCompare(b)
     );
@@ -179,7 +179,7 @@ export function csvToJson(
   }
   const headers = rows[0].map((h, idx) => h.trim() || `column_${idx + 1}`);
   const data = rows.slice(1).map((r) => {
-    const obj: Record<string, string> = {};
+    const obj: Record<string, string> = Object.create(null);
     for (let i = 0; i < headers.length; i++) {
       obj[headers[i]] = r[i] ?? "";
     }
@@ -250,7 +250,7 @@ export function jsonToCsv(
     headers.map((h) => escapeCsvCell(h, delimiter)).join(delimiter),
     ...parsed.map((item) => {
       const record = item as Record<string, unknown>;
-      return headers.map((h) => escapeCsvCell(record[h], delimiter)).join(delimiter);
+      return headers.map((h) => escapeCsvCell(Object.hasOwn(record, h) ? record[h] : "", delimiter)).join(delimiter);
     }),
   ];
   return {
@@ -335,6 +335,9 @@ export async function processImageDataUrl(
       ? canvas.toDataURL(options.format)
       : canvas.toDataURL(options.format, q);
 
+  if (!dataUrl.startsWith("data:" + options.format + ";")) {
+    throw Error("This image format is unavailable. Choose PNG or JPEG.");
+  }
   return {
     dataUrl,
     width: targetW,

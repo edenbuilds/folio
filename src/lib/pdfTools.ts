@@ -4,7 +4,7 @@ import { PDFDocument, PageSizes, StandardFonts, degrees as pdfDegrees, rgb } fro
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { parsePageRanges } from "./pdfRanges";
-import { readPageText } from "./pdfText";
+import { readPageContent, readPageText } from "./pdfText";
 import { emptyCounts, piiCategories, scanTextItems, type PiiCounts } from "./pdfPii";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -50,7 +50,7 @@ export async function rotatePdfPages(
   const targets = pageIndices.length > 0 ? pageIndices : pages.map((_, i) => i);
   for (const idx of targets) {
     const page = pages[idx];
-    if (!page) continue;
+    if (!page) throw Error("Page " + (idx + 1) + " is out of range.");
     const current = page.getRotation().angle;
     page.setRotation(pdfDegrees((current + rotationDegrees) % 360));
   }
@@ -63,6 +63,7 @@ export async function deletePdfPages(
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: false });
   const count = doc.getPageCount();
+  if (pageIndices.some(i => i < 0 || i >= count)) throw Error("A selected page is out of range.");
   const unique = Array.from(new Set(pageIndices))
     .filter((i) => i >= 0 && i < count)
     .sort((a, b) => b - a);
@@ -237,7 +238,7 @@ export async function renderPdfPagesToPngs(
     const results: Array<{ page: number; dataUrl: string }> = [];
     for (const idx of targets) {
       const pageNum = idx + 1;
-      if (pageNum < 1 || pageNum > doc.numPages) continue;
+      if (pageNum < 1 || pageNum > doc.numPages) throw Error("Page " + pageNum + " is out of range.");
       const page = await doc.getPage(pageNum);
       const viewport = page.getViewport({ scale: safeScale });
       const canvas = document.createElement("canvas");
@@ -293,7 +294,7 @@ export async function scanPdfPii(bytes: Uint8Array, terms: string[]): Promise<Pd
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
       const viewport = page.getViewport({ scale: 1 });
-      const content = await page.getTextContent();
+      const content = await readPageContent(page.streamTextContent());
       const items = content.items.filter(item => "str" in item);
       const found = scanTextItems(items, terms);
       for (const key of piiCategories) counts[key] += found.counts[key];

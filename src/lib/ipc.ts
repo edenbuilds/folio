@@ -68,6 +68,11 @@ export const exportDocumentAs = (args: {
     csvDelimiter: args.csvDelimiter ?? null,
   });
 
+export const saveJson = (docId: string, content: string, saveAsPath?: string) =>
+  invoke<SaveResponse>("save_json", { docId, content, saveAsPath: saveAsPath ?? null });
+
+export const importJsonTable = (path: string) => invoke<string>("import_json_table", { path });
+
 export const saveMarkdown = (args: {
   docId: string;
   markdown: string;

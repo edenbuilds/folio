@@ -56,7 +56,7 @@ function Response({ turn, onCitation }: { turn: Turn; onCitation: Props["onCitat
             return (
               <div className="chat-match" key={n}>
                 {!answer && <p>{snippet}</p>}
-                <button className="chat-source" type="button" onClick={() => onCitation(citation)} title={snippet}>
+                <button className="chat-source" type="button" onClick={() => onCitation({ ...citation, snippet })} title={snippet}>
                   {answer && `[${n}] `}{citationLabel(citation)}
                 </button>
               </div>

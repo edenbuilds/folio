@@ -15,6 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { headingSelector, proseRoot, readChatSource } from "./lib/chatSources";
 import type { DocCitation } from "./lib/docIndex";
+import { JsonViewer, type JsonHandle } from "./viewers/JsonViewer";
 import { AiDrawer } from "./components/AiDrawer";
 import { CommandPalette, type PaletteItem, type PaletteMode } from "./components/CommandPalette";
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
@@ -139,6 +140,8 @@ const SUPPORTED_EXTENSIONS = [
   "md",
   "mdx",
   "markdown",
+  "json",
+  "geojson",
   "csv",
   "tsv",
   "xls",
@@ -221,6 +224,7 @@ type TabWorkspaceDropZone = "none" | "left" | "right" | "split";
 function buildCardExcerpt(tab: FolioTab): string[] {
   const doc = tab.doc;
   if (!doc) return [];
+  if (doc.initial.kind === "json") return doc.initial.raw.slice(0, 500).split(/\r?\n/).slice(0, 5);
   if (doc.initial.kind === "markdown") {
     const rawLines = doc.initial.rawMarkdown
       .split(/\r?\n/)
@@ -290,6 +294,8 @@ function saveDialogConfig(kind: DocKind, currentPath: string | null): {
 } {
   const defaultPath = currentPath ?? undefined;
   switch (kind) {
+    case "json":
+      return { filterName: "JSON", extensions: ["json", "geojson"], defaultPath };
     case "markdown":
       return { filterName: "Markdown", extensions: ["md", "mdx", "markdown"], defaultPath };
     case "docx":
@@ -437,6 +443,7 @@ function computeDocStats(tab: FolioTab): string[] {
       items.push(`${w.toLocaleString()} x ${h.toLocaleString()} px`);
     }
   }
+  if (doc.initial.kind === "json") items.push(doc.initial.count + (doc.initial.count === 1 ? " entry" : " entries"));
   items.push(formatBytes(doc.metadata.sizeBytes));
   return items;
 }
@@ -540,6 +547,7 @@ function buildDocMetaSubtitle(tab: FolioTab): string | null {
     const h = tab.imageMeta?.height || doc.initial.height || 0;
     if (w > 0 && h > 0) parts.push(`${w}x${h} px`);
   }
+  if (doc.initial.kind === "json") parts.push(doc.initial.count + (doc.initial.count === 1 ? " entry" : " entries"));
   parts.push(formatBytes(doc.metadata.sizeBytes));
   return parts.join(" · ");
 }
@@ -604,6 +612,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const tabStripRef = useRef<HTMLElement>(null);
   const workspaceCanvasRef = useRef<WorkspaceCanvasHandle>(null);
   const sidebarBeforeFocusRef = useRef(true);
+  const jsonRefs = useRef<Record<string, JsonHandle | null>>({});
   const editorRefs = useRef<Record<string, EditorSaveHandle | null>>({});
   const tabularRefs = useRef<Record<string, TabularViewerHandle | null>>({});
   const pdfRefs = useRef<Record<string, PdfViewerHandle | null>>({});
@@ -803,6 +812,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   }, [setTabs]);
 
   const cleanupTabRefs = useCallback((tabId: string) => {
+    delete jsonRefs.current[tabId];
     delete editorRefs.current[tabId];
     delete tabularRefs.current[tabId];
     delete pdfRefs.current[tabId];
@@ -1068,6 +1078,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   ...t,
                   path,
                   doc: next,
+                  editMode: next.initial.kind === "json" ? true : t.editMode,
                   loading: false,
                   loadingPath: null,
                   error: null,
@@ -1192,6 +1203,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const getSaveHandle = useCallback((tab: FolioTab): EditorSaveHandle | null => {
     if (!tab.doc) return null;
     switch (tab.doc.initial.kind) {
+      case "json":
+        return jsonRefs.current[tab.id] ?? null;
       case "pdf":
         return pdfRefs.current[tab.id] ?? null;
       case "tabular":
@@ -1308,7 +1321,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     [captureMode, clearAutosaveTimer, getSaveHandle, updateTab, announceSave, loadPath]
   );
 
-  // Debounced autosave (~900ms) for editable text documents (Markdown & DOCX).
+  // Debounced autosave (~900ms) for editable text documents.
   // Respects the Autosave toggle in Settings, never runs in capture mode, and never touches untouched files.
   useEffect(() => {
     if (captureMode) return;
@@ -1316,7 +1329,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
     for (const tab of tabs) {
       const supportsAutosave =
-        tab.doc?.initial.kind === "markdown" || tab.doc?.initial.kind === "docx";
+        tab.doc?.initial.kind === "markdown" || tab.doc?.initial.kind === "docx" ||
+        (tab.doc?.initial.kind === "json" && !tab.doc.initial.invalid && tab.saveStatus === "unsaved");
       const shouldSchedule =
         themeSettings.autosaveEnabled &&
         supportsAutosave &&
@@ -1411,6 +1425,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   }, []);
 
   const getContextText = useCallback(() => {
+    if (activeDoc?.initial.kind === "json") return activeDoc.initial.raw;
     const sel = window.getSelection()?.toString().trim();
     if (sel) return sel;
     const proseEl = proseRefs.current[currentTabId];
@@ -1432,6 +1447,10 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     setAiOpen(false);
     setSettingsOpen(false);
     setToolsOpen(false);
+    if (jsonRefs.current[currentTabId]) {
+      jsonRefs.current[currentTabId]?.find();
+      return;
+    }
     setShowSearch(true);
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
@@ -1705,6 +1724,16 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     setAiOpen(open => !open);
   }, []);
 
+  const [pendingCitation, setPendingCitation] = useState<{ path: string; page: number; snippet: string }>();
+  useEffect(() => {
+    if (!pendingCitation) return;
+    const tab = tabs.find(t => t.path === pendingCitation.path);
+    if (tab?.error) setPendingCitation(undefined);
+    if (!tab?.pdfMeta?.pageCount) return;
+    pdfRefs.current[tab.id]?.cite(pendingCitation.page, pendingCitation.snippet);
+    setPendingCitation(undefined);
+  }, [pendingCitation, tabs]);
+
   const followCitation = (citation: DocCitation) => {
     const tab = tabs.find(t => t.doc?.metadata.docId === citation.docId);
     if (!tab) {
@@ -1723,7 +1752,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       const panel = scrollRefs.current[id];
       panel?.focus({ preventScroll: true });
       if (citation.page !== undefined) {
-        pdfRefs.current[id]?.jumpToPage(citation.page);
+        pdfRefs.current[id]?.cite(citation.page, citation.snippet ?? "");
       } else if (citation.slideIndex !== undefined) {
         pptxRefs.current[id]?.jumpToSlide(citation.slideIndex + 1);
       } else if (citation.headingIndex !== undefined) {
@@ -1780,7 +1809,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         setAiOpen(false);
         setToolsOpen(false);
         setJumpOpen(false);
-        setExportModalOpen(true);
+        if (activeDoc.initial.kind === "json") jsonRefs.current[currentTabId]?.convert();
+        else setExportModalOpen(true);
         break;
       case "copy-styled-html": handleCopyStyledHtml(); break;
       case "new-tab": openWelcomeTab(); break;
@@ -1993,7 +2023,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           if (supported.length === 0) {
             const { name } = splitDisplayPath(dropped[dropped.length - 1]);
             setBannerError(
-              `Unsupported file type: ${name}. Supported formats: Markdown, Word (.docx), PDF, Spreadsheets, PPTX, and Images.`
+              `Unsupported file type: ${name}. Supported formats: JSON, Markdown, Word (.docx), PDF, Spreadsheets, PPTX, and Images.`
             );
             return;
           }
@@ -2271,6 +2301,11 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
   const handleSelectHeading = (id: string) => {
     setActiveHeadingId(id);
+    if (activeDoc?.initial.kind === "json") {
+      const heading = headings.find(h => h.id === id);
+      if (heading) jsonRefs.current[currentTabId]?.reveal(heading.text);
+      return;
+    }
     const prose = proseRefs.current[currentTabId];
     const target = prose?.querySelector(`#${CSS.escape(id)}`) ?? document.getElementById(id);
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2839,7 +2874,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         overlay={isCompactViewport}
         onDismiss={() => setSidebarOpen(false)}
       >
-        {(docKind === "markdown" || docKind === "docx") && (
+        {(docKind === "json" || docKind === "markdown" || docKind === "docx") && (
           <div className="sidebar-group">
             <div className="sidebar-section-label">
               <span>Outline</span>
@@ -2867,7 +2902,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   type="text"
                   className="sidebar-filter-input"
                   aria-label="Filter outline headings"
-                  placeholder="Filter headings..."
+                  placeholder={docKind === "json" ? "Filter keys..." : "Filter headings..."}
                   value={outlineFilter}
                   onChange={(e) => setOutlineFilter(e.target.value)}
                 />
@@ -2898,14 +2933,14 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                       dismissOverlaySidebar();
                     }}
                   >
-                    <span className="sidebar-item-label">{h.text}</span>
+                    <span className="sidebar-item-label">{h.text || '""'}</span>
                   </a>
                 ))
               ) : (
                 <p className="sidebar-hint">No headings match.</p>
               )
             ) : (
-              <p className="sidebar-hint">No headings in this document.</p>
+              <p className="sidebar-hint">{docKind === "json" ? "No top-level keys." : "No headings in this document."}</p>
             )}
           </div>
         )}
@@ -3950,6 +3985,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               doc?.initial.kind === "tabular" ||
               doc?.initial.kind === "pdf" ||
               doc?.initial.kind === "pptx" ||
+              doc?.initial.kind === "json" ||
               doc?.initial.kind === "image" ||
               ((doc?.initial.kind === "markdown" || doc?.initial.kind === "docx") && tab.editMode);
 
@@ -4272,6 +4308,23 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                   </section>
                 )}
 
+                {!tab.loading && !tab.error && doc?.initial.kind === "json" && (
+                  <JsonViewer key={doc.metadata.docId} docId={doc.metadata.docId} name={doc.metadata.fileName}
+                    ref={handle => { jsonRefs.current[tab.id] = handle; }}
+                    raw={doc.initial.raw} editable={tab.editMode} initialQuery={tab.searchQuery} notify={setToast}
+                    onChange={(raw, keys, count, valid) => {
+                      const headings = keys.map((text, i) => ({ level: 1, text, id: "json-" + i }));
+                      const sizeBytes = new TextEncoder().encode(raw).length;
+                      updateTab(tab.id, t => ({
+                        ...t, isDirty: true, editVersion: t.editVersion + 1, saveStatus: "unsaved",
+                        doc: {
+                          metadata: { ...doc.metadata, headings, sizeBytes },
+                          initial: { kind: "json", raw, count, invalid: !valid },
+                        },
+                      }));
+                    }} />
+                )}
+
                 {!tab.loading && !tab.error && doc?.initial.kind === "markdown" && (
                   <div className={`mode-stage ${tab.editMode ? "is-locked-stage" : ""}`} key={`md-${tab.editMode ? "edit" : "read"}`}>
                     {tab.editMode ? (
@@ -4543,6 +4596,12 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           activeFileName={activeDoc?.metadata.fileName ?? null}
           activeFilePath={effectiveActiveTab.path}
           getContextText={getContextText}
+          onPdfCitation={(path, page, snippet) => {
+            setToolsOpen(false);
+            setCanvasMode(false);
+            setPendingCitation({ path, page, snippet });
+            void loadPath(path);
+          }}
           onOpenExportModal={() => {
             setToolsOpen(false);
             runAction("export");

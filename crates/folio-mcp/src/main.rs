@@ -245,6 +245,10 @@ fn tool_open_summary(args: &Value) -> Result<Value, String> {
         .to_string();
 
     let (headings, sheets, has_media) = match kind {
+        DocKind::Json => {
+            let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            (json!(folio_core::types::json_outline(&raw).1), json!([]), false)
+        }
         DocKind::Markdown => {
             let md = markdown::parse_markdown_file(&path).map_err(|e| e.to_string())?;
             (json!(md.headings), json!([]), false)
@@ -365,13 +369,15 @@ fn tool_search_document(args: &Value) -> Result<Value, String> {
     let q_lower = query.to_ascii_lowercase();
 
     match kind {
-        DocKind::Markdown | DocKind::Docx => {
-            let raw = if kind == DocKind::Markdown {
+        DocKind::Json | DocKind::Markdown | DocKind::Docx => {
+            let raw = if kind == DocKind::Json {
+                std::fs::read_to_string(&path).map_err(|e| e.to_string())?
+            } else if kind == DocKind::Markdown {
                 markdown::parse_markdown_file(&path).map_err(|e| e.to_string())?.html
             } else {
                 docx::parse_docx_file(&path).map_err(|e| e.to_string())?.html
             };
-            let plain = strip_tags(&raw);
+            let plain = if kind == DocKind::Json { raw } else { strip_tags(&raw) };
             let mut matches = Vec::new();
             for (idx, line) in plain.lines().enumerate() {
                 if line.to_ascii_lowercase().contains(&q_lower) {

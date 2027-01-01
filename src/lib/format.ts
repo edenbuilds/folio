@@ -120,7 +120,7 @@ export function describeOpenError(raw: unknown): FriendlyError {
     return {
       title: "Unsupported file format",
       description:
-        "Folio opens Markdown, Word (.docx), PDF, Spreadsheets (.csv, .tsv, .xlsx, .xls, .ods), PowerPoint (.pptx), and common images.",
+        "Folio opens JSON, GeoJSON, Markdown, Word (.docx), PDF, Spreadsheets (.csv, .tsv, .xlsx, .xls, .ods), PowerPoint (.pptx), and common images.",
       detail: shortDetail,
     };
   }
@@ -131,13 +131,14 @@ export function describeOpenError(raw: unknown): FriendlyError {
   };
 }
 
-export type FileBadgeKind = "MD" | "DOCX" | "PDF" | "XLSX" | "CSV" | "TSV" | "PPTX" | "IMG" | "HOME";
+export type FileBadgeKind = "JSON" | "MD" | "DOCX" | "PDF" | "XLSX" | "CSV" | "TSV" | "PPTX" | "IMG" | "HOME";
 
 export function fileBadgeFromPath(filePath: string | null): FileBadgeKind {
   if (!filePath) return "HOME";
   const dot = filePath.lastIndexOf(".");
   if (dot < 0) return "MD";
   const ext = filePath.slice(dot + 1).toLowerCase();
+  if (ext === "json" || ext === "geojson") return "JSON";
   if (ext === "md" || ext === "mdx" || ext === "markdown") return "MD";
   if (ext === "docx") return "DOCX";
   if (ext === "pdf") return "PDF";
@@ -154,6 +155,7 @@ export function fileBadgeFromPath(filePath: string | null): FileBadgeKind {
 }
 
 export function fileBadgeFromDocKind(kind: string, fileName?: string): FileBadgeKind {
+  if (kind === "json") return "JSON";
   if (kind === "markdown") return "MD";
   if (kind === "docx") return "DOCX";
   if (kind === "pdf") return "PDF";
