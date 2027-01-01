@@ -851,6 +851,28 @@ pub async fn convert_with_pandoc(
 }
 
 #[tauri::command]
+pub async fn inspect_pdf(
+    path: String,
+) -> std::result::Result<folio_core::pdf_inspect::PdfInspectionReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        folio_core::pdf_inspect::inspect_pdf_path(Path::new(&path))
+    })
+    .await
+    .map_err(|e| format!("PDF inspection failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn csv_to_xlsx(csv: String) -> std::result::Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tabular::csv_to_xlsx(&csv)
+            .map(|bytes| BASE64.encode(bytes))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Workbook export failed: {e}"))?
+}
+
+#[tauri::command]
 pub async fn read_binary_file(path: String) -> std::result::Result<String, String> {
     let trimmed = path.trim().to_string();
     if trimmed.is_empty() {
@@ -876,6 +898,7 @@ pub async fn read_binary_file(path: String) -> std::result::Result<String, Strin
 pub async fn write_binary_file(
     path: String,
     data_base64: String,
+    create_new: Option<bool>,
 ) -> std::result::Result<(), String> {
     let trimmed = path.trim().to_string();
     if trimmed.is_empty() {
@@ -892,6 +915,21 @@ pub async fn write_binary_file(
             .unwrap_or_else(|| Path::new("."));
         if !parent.exists() {
             return Err("Output folder does not exist.".into());
+        }
+        if create_new.unwrap_or(false) {
+            use std::io::Write;
+            let mut file = std::fs::File::create_new(&dest).map_err(|err| {
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    "Choose a new file name. Existing files cannot be replaced.".to_string()
+                } else {
+                    format!("Could not create file: {err}")
+                }
+            })?;
+            if let Err(err) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+                let _ = std::fs::remove_file(&dest);
+                return Err(format!("Could not save file: {err}"));
+            }
+            return Ok(());
         }
         let tmp_name = format!(
             ".{}.folio-tmp-{}",
@@ -2282,6 +2320,25 @@ pub async fn export_document_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspection_and_new_file_commands_preserve_existing_files() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/sample.pdf");
+        let dest = std::env::temp_dir().join(format!("{}.pdf", Uuid::new_v4()));
+        let path = dest.to_string_lossy().into_owned();
+        let bytes = std::fs::read(src).unwrap();
+        tauri::async_runtime::block_on(async {
+            write_binary_file(path.clone(), BASE64.encode(&bytes), Some(true)).await.unwrap();
+            let report = serde_json::to_value(inspect_pdf(path.clone()).await.unwrap()).unwrap();
+            assert_eq!(report["pageCount"], 1);
+            assert_eq!(report["textPages"], 1);
+            assert_eq!(report["pagesNeedingOcr"][0], 1);
+            let result = write_binary_file(path, BASE64.encode("replacement"), Some(true)).await;
+            assert!(result.is_err());
+        });
+        assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+        std::fs::remove_file(dest).unwrap();
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

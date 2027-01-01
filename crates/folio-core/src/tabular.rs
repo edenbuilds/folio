@@ -529,6 +529,26 @@ fn set_umya_cell(sheet: &mut umya_spreadsheet::Worksheet, col: u32, row: u32, va
     }
 }
 
+/// Keep JSON identifiers and formula-like values as literal spreadsheet text.
+pub fn csv_to_xlsx(csv: &str) -> Result<Vec<u8>> {
+    let mut book = umya_spreadsheet::new_file();
+    let sheet = book.sheet_by_name_mut("Sheet1").unwrap();
+    let mut reader = ReaderBuilder::new().has_headers(false).from_reader(csv.as_bytes());
+    for (row, record) in reader.records().enumerate() {
+        let record = record.map_err(|e| ViewerError::Parse(e.to_string()))?;
+        if row >= MAX_SHEET_ROWS || record.len() > 16_384 {
+            return Err(ViewerError::LimitExceeded("Table exceeds worksheet dimensions".into()));
+        }
+        for (col, value) in record.iter().enumerate() {
+            sheet.cell_mut((col as u32 + 1, row as u32 + 1)).set_value_string(value);
+        }
+    }
+    let mut bytes = Vec::new();
+    umya_spreadsheet::writer::xlsx::write_writer(&book, &mut bytes)
+        .map_err(|e| ViewerError::Parse(e.to_string()))?;
+    Ok(bytes)
+}
+
 /// Writes CSV/TSV rows cleanly using the `csv` crate.
 pub fn save_csv_edits(dest_path: &Path, delimiter: u8, rows: &[Vec<String>]) -> Result<()> {
     let mut writer = WriterBuilder::new()
@@ -592,6 +612,16 @@ mod tests {
         assert_eq!(p.rows[1][0], "Bob, Jr.");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn csv_workbook_preserves_literal_values() {
+        let bytes = csv_to_xlsx("ID,Note\n001,=1+1").unwrap();
+        let book = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes), true).unwrap();
+        let sheet = book.sheet_by_name("Sheet1").unwrap();
+        assert_eq!(sheet.cell((1, 2)).unwrap().value(), "001");
+        assert_eq!(sheet.cell((2, 2)).unwrap().value(), "=1+1");
+        assert!(sheet.cell((2, 2)).unwrap().formula().is_empty());
     }
 
     #[test]

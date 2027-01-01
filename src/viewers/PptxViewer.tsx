@@ -4,6 +4,7 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { formatError } from "../lib/format";
@@ -244,6 +245,10 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
 ) {
   const [slides, setSlides] = useState<SlideModel[]>(() => initialSlides.map(slideToModel));
   const [activeIdx, setActiveIdx] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [presenting, setPresenting] = useState(false);
+  const [fit, setFit] = useState(1);
   const [notesOpen, setNotesOpen] = useState(true);
   const [thumbsOpen, setThumbsOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -278,6 +283,28 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
   }, [activeIdx, slides, zoom, onMetaChange]);
 
   const current = slides[activeIdx] ?? slides[0];
+
+  useEffect(() => {
+    if (!isActive) setPresenting(false);
+  }, [isActive]);
+
+  useEffect(() => {
+    const modal = dialog.current;
+    const area = stage.current;
+    if (!presenting || !modal || !area) return;
+    modal.showModal();
+    const resize = () => setFit(Math.min(area.clientWidth, area.clientHeight * safeRatio) / 960);
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(area);
+    return () => {
+      observer.disconnect();
+      modal.close();
+    };
+  }, [presenting, safeRatio]);
+
+  const advance = (step: number) =>
+    setActiveIdx(i => Math.max(0, Math.min(slides.length - 1, i + step)));
 
   const commitChange = useCallback(
     (updater: (next: SlideModel[]) => void) => {
@@ -367,6 +394,14 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
         e.target instanceof HTMLSelectElement ||
         (e.target instanceof HTMLElement && e.target.isContentEditable)
       ) {
+        return;
+      }
+      if (e.defaultPrevented || document.querySelector(
+        'dialog[open], [role="dialog"]:not([inert] *), .side-drawer.is-open'
+      )) return;
+      if (e.key === "F5" || (e.metaKey && e.shiftKey && e.key === "Enter")) {
+        e.preventDefault();
+        setPresenting(true);
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
@@ -510,6 +545,34 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
 
   return (
     <div className="pptx-shell">
+      {presenting && (
+        <dialog ref={dialog} className="pptx-present" aria-label="Slide presentation"
+          onCancel={event => { event.preventDefault(); setPresenting(false); }}
+          onKeyDown={event => {
+            event.stopPropagation();
+            if (event.key === "Escape") setPresenting(false);
+            else if (event.key === "ArrowLeft") advance(-1);
+            else if (event.key === "ArrowRight" || event.key === " ") advance(1);
+            else return;
+            event.preventDefault();
+          }}>
+          <div ref={stage} className="pptx-present-stage" onClick={() => advance(1)}>
+            <div className="pptx-canvas" style={{
+              aspectRatio: String(safeRatio),
+              background: normalizeColor(current.backgroundColor),
+              transform: `scale(${fit})`,
+            }}>
+              {renderSlideContent(current, false, "")}
+            </div>
+          </div>
+          <div className="pptx-present-controls">
+            <button type="button" disabled={activeIdx === 0} onClick={() => advance(-1)}>Prev</button>
+            <span aria-live="polite">Slide {activeIdx + 1} of {slides.length}</span>
+            <button type="button" disabled={activeIdx === slides.length - 1} onClick={() => advance(1)}>Next</button>
+            <button type="button" onClick={() => setPresenting(false)}>Exit</button>
+          </div>
+        </dialog>
+      )}
       <div className="editor-toolbar">
         <button
           className={`mac-btn pill-tool ${thumbsOpen ? "active" : ""}`}
@@ -608,6 +671,11 @@ export const PptxViewer = forwardRef<PptxViewerHandle, Props>(function PptxViewe
         )}
         <span className="toolbar-spacer" />
         {saving && <span className="status-pill">Saving...</span>}
+        <button className="mac-btn primary pill-tool" type="button"
+          title="Present (Cmd+Shift+Enter or F5)" aria-keyshortcuts="Meta+Shift+Enter F5"
+          onClick={() => setPresenting(true)}>
+          Present
+        </button>
         <button
           className={`mac-btn pill-tool ${notesOpen ? "active" : ""}`}
           type="button"

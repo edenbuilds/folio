@@ -348,3 +348,48 @@ test("shortcutAction maps Cmd+Shift+T to document-tools", () => {
   assert.equal(shortcutAction({ key: "t", metaKey: true, shiftKey: true }), "document-tools");
   assert.equal(shortcutAction({ key: "T", metaKey: true, shiftKey: true }), "document-tools");
 });
+
+test("PII matches spans once per category, including formatted numbers and literal terms", async () => {
+  const { findPii } = await import("../src/lib/pdfPii.ts");
+  const text = "a.b+tag@example.org, (212) 555-0198, +44 20 7946 0958, 4111 1111 1111 1111, 123-45-6789, 192.0.2.42, A+B, a+b";
+  assert.deepEqual(findPii(text, ["a+b", "A+B"]).map(m => [m.category, text.slice(m.start, m.end)]), [
+    ["Email", "a.b+tag@example.org"], ["Phone", "(212) 555-0198"], ["Phone", "+44 20 7946 0958"],
+    ["Credit Card", "4111 1111 1111 1111"], ["SSN", "123-45-6789"], ["IPv4", "192.0.2.42"],
+    ["Custom", "A+B"], ["Custom", "a+b"]
+  ]);
+});
+
+test("PII respects card boundaries, invalid octets and SSN formatting", async () => {
+  const { findPii } = await import("../src/lib/pdfPii.ts");
+  assert.deepEqual(findPii("256.1.1.1, 123456789, 12345678901234567890, 123456789012"), []);
+  assert.deepEqual(findPii("1234567890123, 1234567890123456789").map(m => m.category), ["Credit Card", "Credit Card"]);
+});
+
+test("PII counts a split address once and covers both text items", async () => {
+  const { scanTextItems } = await import("../src/lib/pdfPii.ts");
+  const result = scanTextItems([{str:"user@"}, {str:"example.com", hasEOL:true}, {str:"public"}], []);
+  assert.equal(result.counts.Email, 1);
+  assert.deepEqual([...result.indices], [0, 1]);
+});
+
+test("PII distinguishes adjacent numbers and does not count an SSN as part of a card", async () => {
+  const { findPii } = await import("../src/lib/pdfPii.ts");
+  const text = "212-555-0123 123-45-6789 4111-1111-1111-1111";
+  assert.deepEqual(findPii(text).map(m => m.category), ["Phone", "SSN", "Credit Card"]);
+  assert.deepEqual(findPii("+1 (415) 555-0130, +442079460958, +91 98765 43210").map(m => m.category),
+    ["Phone", "Phone", "Phone"]);
+});
+
+test("PII rejects out-of-range IP segments and finds unformatted and spaced cards", async () => {
+  const { findPii } = await import("../src/lib/pdfPii.ts");
+  const text = "0.0.0.0, 255.255.255.255, 256.255.0.0, 1234 5678 9012 3456 789, 1234567890123456";
+  assert.deepEqual(findPii(text).map(m => m.category), ["IPv4", "IPv4", "Credit Card", "Credit Card"]);
+});
+
+test("PII separates phone and card columns and rejects 20 grouped digits", async () => {
+  const { findPii } = await import("../src/lib/pdfPii.ts");
+  const line = "+44 20 7946 0958 4111 1111 1111 1111";
+  assert.deepEqual(findPii(line).map(m => [m.category, line.slice(m.start, m.end)]),
+    [["Phone", "+44 20 7946 0958"], ["Credit Card", "4111 1111 1111 1111"]]);
+  assert.deepEqual(findPii("1234 5678 9012 3456 7890"), []);
+});

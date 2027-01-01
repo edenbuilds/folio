@@ -6,6 +6,7 @@ import type {
   FolderSearchResponse,
   GlobalSearchHit,
   OpenDocumentResponse,
+  PdfInspectionReport,
   PptxSlideEdit,
   SampleFileInfo,
   SaveResponse,
@@ -143,6 +144,12 @@ export const saveImageBytes = (args: {
     saveAsPath: args.saveAsPath ?? null,
   });
 
+export const inspectPdf = (path: string) =>
+  invoke<PdfInspectionReport>("inspect_pdf", { path });
+
+export const csvToXlsx = (csv: string) =>
+  invoke<string>("csv_to_xlsx", { csv });
+
 export const readPdfBytes = (docId: string) =>
   invoke<string>("read_pdf_bytes", { docId });
 
@@ -163,8 +170,8 @@ export const convertWithPandoc = (args: {
 export const readBinaryFile = (path: string) =>
   invoke<string>("read_binary_file", { path });
 
-export const writeBinaryFile = (path: string, dataBase64: string) =>
-  invoke<void>("write_binary_file", { path, dataBase64 });
+export const writeBinaryFile = (path: string, dataBase64: string, createNew = false) =>
+  invoke<void>("write_binary_file", { path, dataBase64, createNew });
 
 export async function promptSaveAs(args: {
   defaultPath?: string;

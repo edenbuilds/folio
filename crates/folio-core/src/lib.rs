@@ -3,6 +3,7 @@ pub mod error;
 pub mod image;
 pub mod markdown;
 pub mod pdf;
+pub mod pdf_inspect;
 pub mod pptx;
 pub mod security;
 pub mod tabular;

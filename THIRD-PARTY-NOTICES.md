@@ -3,7 +3,7 @@
 This file documents third-party dependency licenses verified from lockfiles in this repository.
 
 - **JavaScript / npm:** Generated from `package-lock.json` on 2026-12-31.
-- **Rust / Cargo:** `Cargo.lock` generated on 2026-12-31 (508 resolved packages across all targets). Top licenses from `cargo +stable metadata --locked`: `MIT OR Apache-2.0` (225), `MIT` (119), `Apache-2.0 OR MIT` (51), `Zlib OR Apache-2.0 OR MIT` (19), `Unicode-3.0` (18), `MIT/Apache-2.0` (14), `MPL-2.0` (5, audit before MAS/OSS release), `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` (5), `Unlicense OR MIT` (4), `Unlicense/MIT` (4), `ISC` (4), `BSD-3-Clause` (3). Generate full per-crate license texts via `cargo about generate` before publishing a public release.
+- **Rust / Cargo:** See `Cargo.lock` for the resolved dependency tree. Generate full per-crate license texts via `cargo about generate` before publishing a public release.
 
 ## Direct & Bundled JavaScript Dependencies (Verified from `package-lock.json`)
 
@@ -27,6 +27,7 @@ This file documents third-party dependency licenses verified from lockfiles in t
 
 | Crate | Declared Version | Status |
 | --- | --- | --- |
+| [firecrawl/pdf-inspector](https://github.com/firecrawl/pdf-inspector) | `1.27.2` | MIT License. Used directly in `folio-core` without optional features for PDF inspection and Markdown extraction. |
 | `calamine` | `0.38` | Audit transitive tree after generating `Cargo.lock` |
 | `csv` | `1.4` | Audit transitive tree after generating `Cargo.lock` |
 | `comrak` | `1.4` | Audit transitive tree after generating `Cargo.lock` |
@@ -52,3 +53,32 @@ Folio is dual-licensed under `MIT OR Apache-2.0`. The Tools Panel was audited ag
 | `bzsanti/oxidizePdf` | MIT | Verified MIT, not added as a dependency because existing `pdf-lib` (MIT) and `pdfjs-dist` (Apache-2.0) already handle all required PDF operations cleanly without duplicating crate weight. |
 
 All bundled PDF dependencies in `package-lock.json` (`pdf-lib` under MIT, `pdfjs-dist` under Apache-2.0) remain permissively licensed and compatible with `MIT OR Apache-2.0`.
+
+## Pass D references
+
+- [mindsurf0176/opendocs](https://github.com/mindsurf0176/opendocs) (MIT License) provided English-only feature inspiration. No code or assets were included.
+- [bhaskatripathi/pdfGPT](https://github.com/bhaskatripathi/pdfGPT/blob/main/LICENSE.txt) (MIT License) was reviewed for licensing only. Zero code reused.
+
+### firecrawl/pdf-inspector
+
+MIT License
+
+Copyright (c) 2026 Firecrawl
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

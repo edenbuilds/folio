@@ -8,6 +8,7 @@ import {
 } from "../lib/format";
 import {
   convertWithPandoc,
+  csvToXlsx,
   detectPandoc,
   promptSaveAs,
   readBinaryFile,
@@ -27,6 +28,8 @@ import {
   deletePdfPages,
   extractPdfText,
   imagesToPdf,
+  insertBlankPage,
+  type BlankSize,
   mergePdfs,
   parsePageRanges,
   renderPdfPagesToPngs,
@@ -35,6 +38,8 @@ import {
   splitPdf,
   watermarkPdf,
 } from "../lib/pdfTools";
+import { PdfInspectionView } from "./PdfInspectionView";
+import { PdfRedactionView } from "./PdfRedactionView";
 import type { DocKind } from "../types/document";
 import {
   CheckIcon,
@@ -54,6 +59,10 @@ export type ToolCategoryFilter = "All" | ToolCategory;
 export type ToolSortMode = "recommended" | "name" | "category";
 
 export type ToolId =
+  | "pdf-inspect"
+  | "pdf-redact"
+  | "pdf-blank"
+  | "json-table"
   | "pdf-merge"
   | "pdf-split"
   | "pdf-rotate-delete"
@@ -78,6 +87,27 @@ export interface DocumentToolDef {
 }
 
 export const DOCUMENT_TOOLS: DocumentToolDef[] = [
+  {
+    id: "pdf-inspect",
+    category: "PDF",
+    name: "Inspect PDF",
+    description: "Check page types, find pages needing OCR and extract Markdown or tables.",
+    keywords: "pdf inspect scanned text image classification confidence markdown tables csv ocr",
+  },
+  {
+    id: "pdf-redact",
+    category: "PDF",
+    name: "Redact PDF PII",
+    description: "Find personal information and custom terms before saving a redacted copy.",
+    keywords: "pdf privacy permanent redact email phone credit card ssn ipv4",
+  },
+  {
+    id: "pdf-blank",
+    category: "PDF",
+    name: "Insert Blank Page",
+    description: "Add a blank page anywhere in a new copy of your PDF.",
+    keywords: "pdf insert page blank append a4 letter",
+  },
   {
     id: "pdf-merge",
     category: "PDF",
@@ -161,6 +191,13 @@ export const DOCUMENT_TOOLS: DocumentToolDef[] = [
     name: "JSON Formatter / Validator",
     description: "Pretty-print, minify, sort keys, and validate JSON.",
     keywords: "json format pretty minify validate sort keys",
+  },
+  {
+    id: "json-table",
+    category: "Text & Data",
+    name: "JSON Array to CSV / XLSX",
+    description: "Turn an array of JSON objects into a CSV file or an Excel workbook.",
+    keywords: "json table spreadsheet excel export convert csv xlsx",
   },
   {
     id: "csv-json",
@@ -273,6 +310,8 @@ export function ToolsDrawer({
   // PDF multi-file / single-file state
   const [mergePaths, setMergePaths] = useState<string[]>([]);
   const [pdfSourcePath, setPdfSourcePath] = useState<string | null>(null);
+  const [blankSize, setBlankSize] = useState<BlankSize>("match");
+  const [blankPosition, setBlankPosition] = useState("1");
   const [pageRangeSpec, setPageRangeSpec] = useState("1-3");
   const [rotateDegrees, setRotateDegrees] = useState<90 | 180 | 270>(90);
   const [pdfCompressInfo, setPdfCompressInfo] = useState<{ before: number; after: number } | null>(null);
@@ -295,6 +334,7 @@ export function ToolsDrawer({
   const [imagesToPdfPaths, setImagesToPdfPaths] = useState<string[]>([]);
 
   // Text & Data state
+  const [tableInput, setTableInput] = useState("");
   const [caseInput, setCaseInput] = useState("");
   const [caseMode, setCaseMode] = useState<TextCaseMode>("title");
   const [jsonInput, setJsonInput] = useState("");
@@ -324,6 +364,7 @@ export function ToolsDrawer({
   } | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
 
   const clearFeedback = useCallback(() => {
     setError(null);
@@ -336,11 +377,17 @@ export function ToolsDrawer({
       setActiveTool(initialToolId);
       onClearInitialTool?.();
     }
-    const raf = requestAnimationFrame(() => {
-      if (!initialToolId) searchRef.current?.focus();
-    });
-    return () => cancelAnimationFrame(raf);
   }, [open, initialToolId, onClearInitialTool]);
+
+  useEffect(() => {
+    if (!open) return;
+    const target = activeTool ? backRef.current : searchRef.current;
+    // WebKit applies drawer visibility after the first frame.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => target?.focus({ preventScroll: true }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, activeTool]);
 
   useEffect(() => {
     if (!open) return;
@@ -429,6 +476,15 @@ export function ToolsDrawer({
   const activeToolDef = DOCUMENT_TOOLS.find((t) => t.id === activeTool) ?? null;
   const hasActivePdf = activeDocKind === "pdf" && Boolean(activeDocId);
 
+  const source = pdfSourcePath ?? (hasActivePdf ? activeFilePath : null);
+  const sourceName = source ? fileNameFromPath(source) : activeFileName;
+
+  useEffect(() => {
+    if (activeTool === "pdf-inspect" || activeTool === "pdf-redact" || activeTool === "pdf-blank") {
+      setPdfSourcePath(null);
+    }
+  }, [activeDocId, open, activeTool]);
+
   const loadPdfSourceBytes = async (): Promise<{ bytes: Uint8Array; name: string }> => {
     if (pdfSourcePath) {
       const b64 = await readBinaryFile(pdfSourcePath);
@@ -482,6 +538,7 @@ export function ToolsDrawer({
     ext: string;
     base64: string;
     successMessage: string;
+    createNew?: boolean;
   }) => {
     const outPath = await promptSaveAs({
       defaultPath: opts.defaultName,
@@ -489,10 +546,21 @@ export function ToolsDrawer({
       extensions: [opts.ext],
     });
     if (!outPath) return false;
-    await writeBinaryFile(outPath, opts.base64);
+    await writeBinaryFile(outPath, opts.base64, opts.createNew);
     setStatus(`${opts.successMessage} (${fileNameFromPath(outPath)})`);
     onNotify(`${opts.successMessage}`);
     return true;
+  };
+
+  const savePdfCopy = async (bytes: Uint8Array, suffix: string) => {
+    await saveNewFile({
+      defaultName: replaceExt(sourceName, `${suffix}.pdf`),
+      filterName: "PDF",
+      ext: "pdf",
+      base64: uint8ToBase64(bytes),
+      successMessage: "Saved PDF copy",
+      createNew: true,
+    });
   };
 
   const copyText = async (text: string, label: string) => {
@@ -602,13 +670,14 @@ export function ToolsDrawer({
               : "No PDF selected"}
         </span>
         <div className="tool-source-btns">
-          <button className="mac-btn tool-btn-sm" type="button" onClick={() => void pickSinglePdf()}>
+          <button className="mac-btn tool-btn-sm" type="button" disabled={busy} onClick={() => void pickSinglePdf()}>
             Pick PDF
           </button>
           {pdfSourcePath && hasActivePdf && (
             <button
               className="mac-btn tool-btn-sm"
               type="button"
+              disabled={busy}
               onClick={() => setPdfSourcePath(null)}
             >
               Use Tab
@@ -621,6 +690,96 @@ export function ToolsDrawer({
 
   const renderToolWorkspace = () => {
     switch (activeTool) {
+      case "pdf-inspect":
+        return (
+          <div className="tool-panel">
+            {renderPdfSourceControl()}
+            {open && source && (
+              <PdfInspectionView key={source} path={source} busy={busy} copy={copyText}
+                save={markdown => void runAsync(async () => {
+                  await saveNewFile({
+                    defaultName: replaceExt(sourceName, "md"),
+                    filterName: "Markdown",
+                    ext: "md",
+                    base64: textToBase64(markdown),
+                    successMessage: "Saved Markdown",
+                    createNew: true,
+                  });
+                })}
+              />
+            )}
+          </div>
+        );
+
+      case "pdf-redact":
+        return (
+          <div className="tool-panel">
+            {renderPdfSourceControl()}
+            {open && (source || hasActivePdf) && (
+              <PdfRedactionView key={source ?? activeDocId} busy={busy} run={runAsync}
+                load={loadPdfSourceBytes} save={bytes => savePdfCopy(bytes, "redacted")} />
+            )}
+          </div>
+        );
+
+      case "pdf-blank":
+        return (
+          <div className="tool-panel">
+            {renderPdfSourceControl()}
+            <label className="drawer-row stacked">
+              <span className="drawer-label">New page number</span>
+              <input type="number" className="tool-input" min={1} value={blankPosition}
+                onChange={e => setBlankPosition(e.target.value)} />
+            </label>
+            <p className="tool-intro">Enter 1 for the first page or one past the last page to append.</p>
+            <label className="drawer-row stacked">
+              <span className="drawer-label">Page size</span>
+              <select className="tool-input" value={blankSize} onChange={e => setBlankSize(e.target.value as BlankSize)}>
+                <option value="match">Match adjacent page</option>
+                <option>Letter</option>
+                <option>A4</option>
+              </select>
+            </label>
+            <button className="mac-btn primary" disabled={busy || (!source && !hasActivePdf) || !blankPosition}
+              onClick={() => void runAsync(async () => {
+                const { bytes } = await loadPdfSourceBytes();
+                await savePdfCopy(await insertBlankPage(bytes, Number(blankPosition), blankSize), "inserted");
+              })}>
+              {busy ? "Inserting..." : "Insert & Save As..."}
+            </button>
+          </div>
+        );
+
+      case "json-table": {
+        const exportTable = (ext: "csv" | "xlsx") => runAsync(async () => {
+          const result = jsonToCsv(tableInput);
+          if (!result.ok) throw new Error(result.error);
+          if (!result.output.trim()) throw new Error("Include at least one object with a named field.");
+          await saveNewFile({
+            defaultName: `table.${ext}`,
+            filterName: ext.toUpperCase(),
+            ext,
+            base64: ext === "csv" ? textToBase64(result.output) : await csvToXlsx(result.output),
+            successMessage: `Exported ${result.rows} ${result.rows === 1 ? "row" : "rows"}`,
+            createNew: true,
+          });
+        });
+        return (
+          <div className="tool-panel">
+            <label className="drawer-row stacked">
+              <span className="drawer-label">JSON array</span>
+              <textarea className="tool-textarea is-mono" rows={12} value={tableInput}
+                placeholder={'[{"name":"Alex","quantity":2}]'}
+                onChange={e => { clearFeedback(); setTableInput(e.target.value); }} />
+            </label>
+            <div className="tool-action-row">
+              <button className="mac-btn" disabled={busy} onClick={() => void exportTable("csv")}>Save as .csv</button>
+              <button className="mac-btn primary" disabled={busy} onClick={() => void exportTable("xlsx")}>Save as .xlsx</button>
+            </div>
+          </div>
+        );
+      }
+
       case "pdf-merge":
         return (
           <div className="tool-panel">
@@ -1769,6 +1928,7 @@ export function ToolsDrawer({
               <button
                 type="button"
                 className="icon-btn"
+                ref={backRef}
                 aria-label="Back to tools list"
                 title="All tools"
                 onClick={() => {

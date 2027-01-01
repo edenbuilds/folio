@@ -57,6 +57,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "View & Quick Look",
     items: [
+      { keys: ["Cmd", "Shift", "Enter"], label: "Present current slide (also F5)" },
       { keys: ["Space"], label: "Scroll page, next slide, or toggle image fit" },
       { keys: ["Shift", "Space"], label: "Scroll up or previous slide" },
       { keys: ["Cmd", "+"], label: "Zoom in" },

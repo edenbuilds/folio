@@ -16,3 +16,4 @@ comrak.workspace = true
 zip.workspace = true
 quick-xml.workspace = true
 umya-spreadsheet.workspace = true
+pdf-inspector = { version = "1.27.2", default-features = false }

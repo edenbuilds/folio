@@ -192,7 +192,7 @@ export function csvToJson(
   };
 }
 
-function escapeCsvCell(value: unknown, delimiter: string): string {
+export function escapeCsvCell(value: unknown, delimiter: string): string {
   const str =
     value === null || value === undefined
       ? ""

@@ -235,3 +235,21 @@ export interface PdfViewerHandle extends EditorSaveHandle, SearchNavigationHandl
   toggleThumbs: () => void;
   scrollPage: (direction: 1 | -1) => void;
 }
+
+export interface ExtractedTable {
+  pageHint: number | null;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface PdfInspectionReport {
+  classification: "TextBased" | "Scanned" | "ImageBased" | "Mixed";
+  confidence: number;
+  pageCount: number;
+  textPages: number;
+  scannedPages: number;
+  pagesNeedingOcr: number[];
+  markdown: string;
+  tables: ExtractedTable[];
+  elapsedMs: number;
+}

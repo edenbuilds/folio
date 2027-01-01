@@ -4479,6 +4479,67 @@ mark.folio-find.folio-find-active {
   overflow: hidden;
 }
 
+.pptx-present[open] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: var(--folio-ink);
+  color: white;
+  overflow: hidden;
+}
+
+.pptx-present-stage {
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  user-select: none;
+}
+
+.pptx-present .pptx-canvas {
+  width: 960px;
+  border-radius: 0;
+  outline: none;
+}
+
+.pptx-present-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--folio-lavender);
+}
+
+.pptx-present-controls button {
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: white;
+  font: inherit;
+}
+
+.pptx-present-controls button:hover:not(:disabled),
+.pptx-present-controls button:focus-visible {
+  background: var(--folio-blue);
+}
+
+.pptx-present-controls button:disabled {
+  opacity: 0.4;
+}
+
 .pptx-stage {
   flex: 1;
   min-height: 0;
@@ -4756,14 +4817,14 @@ mark.folio-find.folio-find-active {
   width: 100%;
   overflow: hidden;
   background-color: var(--canvas);
-  background-image: radial-gradient(circle, var(--hairline) 1.25px, transparent 1.25px);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='50%25' cy='50%25' r='1.25' fill='%23e4e6ee'/%3E%3C/svg%3E");
   cursor: grab;
   user-select: none;
   touch-action: none;
 }
 
 :root[data-theme-mode="dark"] .workspace-canvas {
-  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.12) 1.2px, transparent 1.2px);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='50%25' cy='50%25' r='1.2' fill='white' opacity='.12'/%3E%3C/svg%3E");
 }
 
 .workspace-canvas.is-space-pan {
@@ -6221,6 +6282,7 @@ mark.folio-find.folio-find-active {
    ============================================================================ */
 
 .side-drawer.tools-drawer {
+  color: var(--fg);
   width: min(376px, calc(100vw - 24px));
 }
 
@@ -6331,6 +6393,74 @@ mark.folio-find.folio-find-active {
   display: flex;
   flex-direction: column;
   gap: 11px;
+}
+
+.inspection-summary {
+  display: grid;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 0 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.inspection-badge {
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: var(--folio-lavender);
+  color: var(--folio-ink);
+}
+
+.tools-drawer .filter-pill {
+  min-height: 28px;
+}
+
+.tools-drawer .tool-textarea::placeholder {
+  color: var(--fg-subtle);
+  opacity: 1;
+}
+
+.inspection-pages {
+  max-width: 55%;
+  max-height: 90px;
+  overflow: auto;
+  text-align: right;
+}
+
+.inspection-table {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+}
+
+.inspection-table table {
+  color: var(--fg);
+  width: 100%;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.inspection-table th,
+.inspection-table td {
+  padding: 8px;
+  min-width: 72px;
+  max-width: 230px;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.inspection-table th {
+  position: sticky;
+  top: 0;
+  background: var(--card-bg);
+  text-align: left;
+}
+
+.inspection-table td {
+  border-top: 1px solid var(--hairline);
 }
 
 .tool-intro {
@@ -6597,6 +6727,6 @@ mark.folio-find.folio-find-active {
 @media (prefers-reduced-motion: reduce) {
   .tool-card,
   .side-drawer.tools-drawer {
-    transition: none;
+    transition: none !important;
   }
 }

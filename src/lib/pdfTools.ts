@@ -1,10 +1,11 @@
 // Clean-room PDF tools built solely on Folio's existing MIT pdf-lib and Apache-2.0 pdfjs-dist.
 // Zero copyleft or proprietary code copied from any external repository.
-import { PDFDocument, StandardFonts, degrees as pdfDegrees, rgb } from "pdf-lib";
+import { PDFDocument, PageSizes, StandardFonts, degrees as pdfDegrees, rgb } from "pdf-lib";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { parsePageRanges } from "./pdfRanges";
 import { readPageText } from "./pdfText";
+import { emptyCounts, piiCategories, scanTextItems, type PiiCounts } from "./pdfPii";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -251,6 +252,114 @@ export async function renderPdfPagesToPngs(
     }
     return results;
   } finally {
+    await doc.destroy();
+  }
+}
+
+export type BlankSize = "Letter" | "A4" | "match";
+
+export async function insertBlankPage(bytes: Uint8Array, position: number, size: BlankSize) {
+  const doc = await PDFDocument.load(bytes);
+  const count = doc.getPageCount();
+  if (!Number.isInteger(position) || position < 1 || position > count + 1) {
+    throw new Error(`Enter a position from 1 to ${count + 1}.`);
+  }
+  const adjacent = doc.getPage(Math.min(position - 1, count - 1));
+  const { width, height } = adjacent.getCropBox();
+  const dimensions: [number, number] = adjacent.getRotation().angle % 180
+    ? [height, width] : [width, height];
+  doc.insertPage(position - 1, size === "match" ? dimensions : PageSizes[size]);
+  return doc.save();
+}
+
+interface Mask {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfPiiScan {
+  bytes: Uint8Array;
+  counts: PiiCounts;
+  pages: Mask[][];
+}
+
+export async function scanPdfPii(bytes: Uint8Array, terms: string[]): Promise<PdfPiiScan> {
+  const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  const counts = emptyCounts();
+  const pages: Mask[][] = [];
+  try {
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const viewport = page.getViewport({ scale: 1 });
+      const content = await page.getTextContent();
+      const items = content.items.filter(item => "str" in item);
+      const found = scanTextItems(items, terms);
+      for (const key of piiCategories) counts[key] += found.counts[key];
+      pages.push(Array.from(found.indices, index => {
+        const item = items[index];
+        const style = content.styles[item.fontName];
+        // Transform all four corners to viewport space, including rotation and crop.
+        const [a, b, c, d, x, y] = pdfjsLib.Util.transform(viewport.transform, item.transform);
+        const advance = item.width * page.userUnit / Math.hypot(a, b);
+        const top = Math.max(1, style?.ascent || 0);
+        const bottom = Math.min(-0.35, style?.descent || 0);
+        if (style?.vertical || !Number.isFinite(advance) || !advance || !Math.hypot(c, d)) {
+          throw new Error(`Cannot reliably locate a match on page ${n}. No copy was created.`);
+        }
+        const left = Math.floor(x + Math.min(0, a * advance) + Math.min(c * top, c * bottom)) - 2;
+        const right = Math.ceil(x + Math.max(0, a * advance) + Math.max(c * top, c * bottom)) + 2;
+        const low = Math.floor(y + Math.min(0, b * advance) + Math.min(d * top, d * bottom)) - 2;
+        const high = Math.ceil(y + Math.max(0, b * advance) + Math.max(d * top, d * bottom)) + 2;
+        return { x: left, y: low, width: right - left, height: high - low };
+      }));
+      page.cleanup();
+    }
+    return { bytes, counts, pages };
+  } finally {
+    await doc.destroy();
+  }
+}
+
+export async function redactPdf(scan: PdfPiiScan): Promise<Uint8Array> {
+  if (!scan.pages.some(page => page.length)) throw new Error("No matching text to redact.");
+  const out = await PDFDocument.create();
+  const doc = await pdfjsLib.getDocument({ data: scan.bytes.slice() }).promise;
+  const canvas = document.createElement("canvas");
+  try {
+    for (let n = 1; n <= doc.numPages; n++) {
+      const source = await doc.getPage(n);
+      const { width, height } = source.getViewport({ scale: 1 });
+      const scale = Math.min(2, 4096 / Math.max(width, height));
+      const viewport = source.getViewport({ scale });
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Unable to render the redacted copy.");
+      await source.render({ canvas, canvasContext: ctx, viewport }).promise;
+      // Burn masks into pixels before embedding. Removing PDF drawing commands
+      // cannot expose the original image, text streams, annotations or metadata.
+      ctx.fillStyle = "#17161B";
+      for (const mask of scan.pages[n - 1]) {
+        const x = Math.floor(mask.x * scale);
+        const y = Math.floor(mask.y * scale);
+        ctx.fillRect(x, y, Math.ceil(mask.width * scale) + 1, Math.ceil(mask.height * scale) + 1);
+      }
+      const image = await out.embedPng(dataUrlToBytes(canvas.toDataURL("image/png")));
+      const page = out.addPage([width, height]);
+      page.drawImage(image, { width: canvas.width / scale, height: canvas.height / scale });
+      for (const mask of scan.pages[n - 1]) {
+        page.drawRectangle({
+          ...mask, y: height - mask.y - mask.height,
+          color: rgb(23 / 255, 22 / 255, 27 / 255),
+        });
+      }
+      source.cleanup();
+    }
+    return await out.save();
+  } finally {
+    canvas.width = canvas.height = 0;
     await doc.destroy();
   }
 }
