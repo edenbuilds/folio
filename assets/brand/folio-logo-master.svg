@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Soft ground shadow under folder -->
+    <filter id="groundShadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feGaussianBlur stdDeviation="24" />
+    </filter>
+    <!-- Soft shadow for peeking cards -->
+    <filter id="cardShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#17161B" flood-opacity="0.16" />
+    </filter>
+    <!-- Soft shadow for front frosted flap -->
+    <filter id="flapShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="-4" stdDeviation="10" flood-color="#1E3699" flood-opacity="0.18" />
+    </filter>
+    <!-- Subtle inner shadow for mascot cutout feel -->
+    <filter id="mascotLift" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#1B3499" flood-opacity="0.22" />
+    </filter>
+
+    <!-- Back folder shell gradient (restrained frosted cobalt) -->
+    <linearGradient id="backShell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5B7EFC" />
+      <stop offset="100%" stop-color="#3760F9" />
+    </linearGradient>
+
+    <!-- Front frosted cobalt flap (tinted subtly toward #DAD9FB) -->
+    <linearGradient id="frontFlap" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#8FA6FF" stop-opacity="0.93" />
+      <stop offset="48%" stop-color="#5C7EFA" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#3760F9" stop-opacity="0.97" />
+    </linearGradient>
+
+    <!-- Subtle glass top rim highlight -->
+    <linearGradient id="glassRim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62" />
+      <stop offset="30%" stop-color="#DAD9FB" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08" />
+    </linearGradient>
+
+    <!-- True cutout mask for Omkar's mascot eyes so Cobalt folder shows through -->
+    <mask id="mascotCutout">
+      <rect x="0" y="0" width="1024" height="1024" fill="white" />
+      <!-- Two round eyes set close together in upper middle -->
+      <circle cx="481" cy="576" r="21" fill="black" />
+      <circle cx="543" cy="576" r="21" fill="black" />
+    </mask>
+  </defs>
+
+  <!-- Ground shadow (macOS icon grid ~824x824 safe area centered at 512,512) -->
+  <ellipse cx="512" cy="834" rx="280" ry="34" fill="#3760F9" opacity="0.26" filter="url(#groundShadow)" />
+
+  <!-- Back folder plate -->
+  <rect x="192" y="344" width="640" height="464" rx="74" fill="url(#backShell)" />
+  <rect x="196" y="348" width="632" height="456" rx="70" fill="none" stroke="#DAD9FB" stroke-opacity="0.38" stroke-width="5" />
+
+  <!-- Peeking Card 1 (Left, tilted -24deg): Acid Lime #D2FC59 -->
+  <g transform="translate(226 484) rotate(-25)" filter="url(#cardShadow)">
+    <rect x="-102" y="-122" width="204" height="244" rx="34" fill="#FFFFFF" />
+    <rect x="-82" y="-102" width="164" height="204" rx="22" fill="#D2FC59" />
+  </g>
+
+  <!-- Peeking Card 3 (Top-Right, tilted +12deg): Ink #17161B -->
+  <g transform="translate(684 368) rotate(13)" filter="url(#cardShadow)">
+    <rect x="-102" y="-128" width="204" height="256" rx="34" fill="#FFFFFF" />
+    <rect x="-82" y="-108" width="164" height="216" rx="22" fill="#17161B" />
+    <rect x="-50" y="-66" width="96" height="12" rx="6" fill="#DAD9FB" opacity="0.32" />
+    <rect x="-50" y="-40" width="72" height="12" rx="6" fill="#DAD9FB" opacity="0.22" />
+  </g>
+
+  <!-- Peeking Card 2 (Center-Left, tilted -8deg): Lavender #DAD9FB with Ink "Aa" -->
+  <g transform="translate(454 378) rotate(-8)" filter="url(#cardShadow)">
+    <rect x="-112" y="-134" width="224" height="268" rx="36" fill="#FFFFFF" />
+    <rect x="-92" y="-114" width="184" height="228" rx="24" fill="#DAD9FB" />
+    <text x="0" y="2" text-anchor="middle" font-family="'Plus Jakarta Sans', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif" font-size="112" font-weight="800" letter-spacing="-4" fill="#17161B">Aa</text>
+  </g>
+
+  <!-- Peeking Card 4 (Mid-Right, tilted +18deg): Soft Ice-White with subtle page lines -->
+  <g transform="translate(718 524) rotate(18)" filter="url(#cardShadow)">
+    <rect x="-100" y="-120" width="200" height="240" rx="34" fill="#FFFFFF" />
+    <rect x="-80" y="-100" width="160" height="200" rx="22" fill="#EEF1FF" />
+    <rect x="-50" y="-60" width="92" height="11" rx="5.5" fill="#3760F9" opacity="0.30" />
+    <rect x="-50" y="-36" width="74" height="11" rx="5.5" fill="#3760F9" opacity="0.20" />
+    <rect x="-50" y="-12" width="84" height="11" rx="5.5" fill="#3760F9" opacity="0.16" />
+  </g>
+
+  <!-- Front Frosted Cobalt Folder Flap (with classic smooth macOS folder tab) -->
+  <g filter="url(#flapShadow)">
+    <path d="
+      M 184 484
+      C 184 438 214 410 258 410
+      L 402 410
+      C 436 410 456 426 476 452
+      L 490 470
+      C 502 486 516 492 540 492
+      L 764 492
+      C 810 492 840 522 840 568
+      L 840 738
+      C 840 786 806 818 758 818
+      L 266 818
+      C 218 818 184 786 184 738
+      Z"
+      fill="url(#frontFlap)" />
+    <!-- Subtle inner glass bevel stroke -->
+    <path d="
+      M 190 486
+      C 190 443 217 416 259 416
+      L 400 416
+      C 432 416 451 431 471 456
+      L 485 474
+      C 498 491 514 498 540 498
+      L 762 498
+      C 805 498 834 525 834 568
+      L 834 736
+      C 834 781 803 812 757 812
+      L 267 812
+      C 221 812 190 781 190 736
+      Z"
+      fill="none" stroke="url(#glassRim)" stroke-width="6" />
+  </g>
+
+  <!-- Omkar's Mascot: Solid Acid Lime #D2FC59 circle with TRUE CUTOUT EYES showing Cobalt folder through -->
+  <g filter="url(#mascotLift)">
+    <ellipse cx="512" cy="640" rx="116" ry="120" fill="#D2FC59" mask="url(#mascotCutout)" />
+  </g>
+</svg>

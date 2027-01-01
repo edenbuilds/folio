@@ -9,6 +9,18 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { CitationHighlightOverlay } from "../components/ExtendPrimitives";
+import {
+  addAnnotation as appendAnnotation,
+  burnPdfAnnotations,
+  createAnnotationHistory,
+  createAnnotationId,
+  pushAnnotationHistory,
+  redoAnnotationHistory,
+  removeAnnotation as filterOutAnnotation,
+  undoAnnotationHistory,
+  type AnnotationPoint,
+  type FolioAnnotation,
+} from "../lib/annotations";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { base64ToUint8, formatError, uint8ToBase64 } from "../lib/format";
@@ -21,7 +33,16 @@ import type {
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
-type PdfTool = "select" | "text" | "highlight";
+type PdfTool =
+  | "select"
+  | "highlight"
+  | "underline"
+  | "strike"
+  | "note"
+  | "text"
+  | "rect"
+  | "arrow"
+  | "ink";
 
 interface PdfFormFieldItem {
   name: string;
@@ -51,6 +72,8 @@ interface Props {
   onDirtyChange: (dirty: boolean) => void;
   onMatchStateChange?: (state: SearchMatchState) => void;
   onMetaChange?: (meta: { pageNum: number; pageCount: number; scale: number }) => void;
+  onAnnotationsChange?: (annotations: FolioAnnotation[]) => void;
+  onOpenESign?: () => void;
 }
 
 interface ThumbnailProps {
@@ -131,7 +154,18 @@ function PdfThumbnail({
 const MAX_UNDO_SNAPSHOTS = 15;
 
 export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
-  { docId, streamUrl, editMode, isActive = true, searchQuery, onDirtyChange, onMatchStateChange, onMetaChange },
+  {
+    docId,
+    streamUrl,
+    editMode,
+    isActive = true,
+    searchQuery,
+    onDirtyChange,
+    onMatchStateChange,
+    onMetaChange,
+    onAnnotationsChange,
+    onOpenESign,
+  },
   ref
 ) {
   const [citation, setCitation] = useState<{ page: number; snippet: string }>();
@@ -143,12 +177,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [thumbsOpen, setThumbsOpen] = useState(false);
+  const [annotateOpen, setAnnotateOpen] = useState(false);
   const [formsOpen, setFormsOpen] = useState(false);
   const [tool, setTool] = useState<PdfTool>("select");
   const [noteText, setNoteText] = useState("Note");
   const [noteColor, setNoteColor] = useState("#17161B");
   const [highlightColor, setHighlightColor] = useState("#D2FC59");
   const [dragRect, setDragRect] = useState<DragRect | null>(null);
+  const [inkDraft, setInkDraft] = useState<AnnotationPoint[] | null>(null);
+  const [annHistory, setAnnHistory] = useState(() => createAnnotationHistory([]));
   const [revision, setRevision] = useState(0);
   const [renderedPage, setRenderedPage] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -219,6 +256,42 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     },
     [onDirtyChange]
   );
+
+  const annotations = annHistory.present;
+  const annotationsRef = useRef<FolioAnnotation[]>(annotations);
+  annotationsRef.current = annotations;
+  const onAnnotationsChangeRef = useRef(onAnnotationsChange);
+  onAnnotationsChangeRef.current = onAnnotationsChange;
+
+  useEffect(() => {
+    onAnnotationsChangeRef.current?.(annotations);
+  }, [annotations]);
+
+  const commitAnnotation = useCallback(
+    (ann: FolioAnnotation) => {
+      setAnnHistory((prev) => pushAnnotationHistory(prev, appendAnnotation(prev.present, ann)));
+      markDirty(true);
+    },
+    [markDirty]
+  );
+
+  const removeAnnotationById = useCallback(
+    (id: string) => {
+      setAnnHistory((prev) => pushAnnotationHistory(prev, filterOutAnnotation(prev.present, id)));
+      markDirty(true);
+    },
+    [markDirty]
+  );
+
+  const handleAnnotateUndo = useCallback(() => {
+    setAnnHistory((prev) => undoAnnotationHistory(prev));
+  }, []);
+
+  const handleAnnotateRedo = useCallback(() => {
+    setAnnHistory((prev) => redoAnnotationHistory(prev));
+  }, []);
+
+  const isAnnotateActive = editMode || annotateOpen;
 
   useEffect(() => {
     onMetaChange?.({ pageNum, pageCount, scale });
@@ -359,7 +432,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
   // Lazily load bytes and detect AcroForm fields when entering Edit Mode.
   useEffect(() => {
     if (!editMode) {
-      setTool("select");
+      if (!annotateOpen) setTool("select");
       return;
     }
     let cancelled = false;
@@ -376,7 +449,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     return () => {
       cancelled = true;
     };
-  }, [editMode, ensureBytesLoaded, inspectFormFields]);
+  }, [editMode, annotateOpen, ensureBytesLoaded, inspectFormFields]);
 
   const applyPdfMutation = useCallback(
     async (
@@ -429,13 +502,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     await loadPdfFromSource({ data: nextBytes }, pageNum);
     await inspectFormFields(nextBytes);
   }, [redoStack, markDirty, loadPdfFromSource, pageNum, inspectFormFields]);
-
-  const hexToRgbTuple = (hex: string): [number, number, number] => {
-    const clean = hex.replace("#", "");
-    const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, "$1$1") : clean, 16);
-    if (Number.isNaN(num)) return [0.09, 0.086, 0.106];
-    return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
-  };
 
   const rotateCurrentPage = async (deltaDeg: number) => {
     await applyPdfMutation((pdfLib, pdfDoc) => {
@@ -761,93 +827,191 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isActive, pageNum, pageCount, editMode, handleUndo, handleRedo, scrollStagePage]);
 
+  const activeInkColor =
+    tool === "highlight" || tool === "note" ? highlightColor : noteColor;
+
   const handleOverlayMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (!editMode || tool === "select") return;
+    if (!isAnnotateActive || tool === "select") return;
     const rect = pageContainerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const x = Math.min(Math.max(0, e.clientX - rect.left), rect.width);
+    const y = Math.min(Math.max(0, e.clientY - rect.top), rect.height);
+    const xRatio = x / rect.width;
+    const yRatio = y / rect.height;
 
     if (tool === "text") {
       const label = noteText.trim() || "Note";
-      const xRatio = x / rect.width;
-      const yRatio = y / rect.height;
-      void applyPdfMutation(async (pdfLib, pdfDoc) => {
-        const page = pdfDoc.getPage(pageNum - 1);
-        const { width, height } = page.getSize();
-        const font = await pdfDoc.embedFont(pdfLib.StandardFonts.Helvetica);
-        const [r, g, b] = hexToRgbTuple(noteColor);
-        page.drawText(label, {
-          x: xRatio * width,
-          y: height - yRatio * height - 14,
-          size: 14,
-          font,
-          color: pdfLib.rgb(r, g, b),
-        });
+      commitAnnotation({
+        id: createAnnotationId("ft"),
+        type: "freetext",
+        page: pageNum,
+        color: noteColor,
+        rect: { x: xRatio, y: yRatio, width: 0.24, height: 0.04 },
+        text: label,
+        createdAt: new Date().toISOString(),
       });
       return;
     }
 
-    if (tool === "highlight") {
-      setDragRect({ startX: x, startY: y, endX: x, endY: y });
+    if (tool === "note") {
+      const body = noteText.trim() || "Note";
+      commitAnnotation({
+        id: createAnnotationId("note"),
+        type: "note",
+        page: pageNum,
+        color: highlightColor,
+        rect: { x: xRatio, y: yRatio, width: 0.032, height: 0.032 },
+        comment: body,
+        createdAt: new Date().toISOString(),
+      });
+      return;
     }
+
+    if (tool === "ink") {
+      setInkDraft([{ x: xRatio, y: yRatio }]);
+      return;
+    }
+
+    setDragRect({ startX: x, startY: y, endX: x, endY: y });
   };
 
   const handleOverlayMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (!dragRect || tool !== "highlight") return;
+    if (!isAnnotateActive || tool === "select") return;
     const rect = pageContainerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    setDragRect({
-      ...dragRect,
-      endX: Math.min(Math.max(0, e.clientX - rect.left), rect.width),
-      endY: Math.min(Math.max(0, e.clientY - rect.top), rect.height),
-    });
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const x = Math.min(Math.max(0, e.clientX - rect.left), rect.width);
+    const y = Math.min(Math.max(0, e.clientY - rect.top), rect.height);
+
+    if (tool === "ink" && inkDraft) {
+      const nx = x / rect.width;
+      const ny = y / rect.height;
+      const prev = inkDraft[inkDraft.length - 1];
+      if (!prev || Math.hypot(nx - prev.x, ny - prev.y) > 0.004) {
+        setInkDraft((curr) => (curr ? [...curr, { x: nx, y: ny }] : curr));
+      }
+      return;
+    }
+
+    if (dragRect) {
+      setDragRect({
+        ...dragRect,
+        endX: x,
+        endY: y,
+      });
+    }
   };
 
   const handleOverlayMouseUp = () => {
-    if (!dragRect || tool !== "highlight") return;
     const rect = pageContainerRef.current?.getBoundingClientRect();
+    if (tool === "ink" && inkDraft) {
+      const pts = inkDraft;
+      setInkDraft(null);
+      if (pts.length >= 2) {
+        const minX = Math.min(...pts.map((p) => p.x));
+        const maxX = Math.max(...pts.map((p) => p.x));
+        const minY = Math.min(...pts.map((p) => p.y));
+        const maxY = Math.max(...pts.map((p) => p.y));
+        commitAnnotation({
+          id: createAnnotationId("ink"),
+          type: "ink",
+          page: pageNum,
+          color: noteColor,
+          rect: {
+            x: minX,
+            y: minY,
+            width: Math.max(0.01, maxX - minX),
+            height: Math.max(0.01, maxY - minY),
+          },
+          points: pts,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      return;
+    }
+
+    if (!dragRect || !rect || rect.width <= 0 || rect.height <= 0) {
+      setDragRect(null);
+      return;
+    }
+
     const captured = dragRect;
     setDragRect(null);
-    if (!rect) return;
+
+    if (tool === "arrow") {
+      const x1 = captured.startX / rect.width;
+      const y1 = captured.startY / rect.height;
+      const x2 = captured.endX / rect.width;
+      const y2 = captured.endY / rect.height;
+      commitAnnotation({
+        id: createAnnotationId("arr"),
+        type: "shape",
+        shapeKind: "arrow",
+        page: pageNum,
+        color: noteColor,
+        rect: { x: x1, y: y1, width: x2 - x1, height: y2 - y1 },
+        createdAt: new Date().toISOString(),
+      });
+      return;
+    }
 
     const minX = Math.min(captured.startX, captured.endX);
     const minY = Math.min(captured.startY, captured.endY);
     const rawW = Math.abs(captured.endX - captured.startX);
     const rawH = Math.abs(captured.endY - captured.startY);
-    // Allow a single click to place a preset highlight bar.
     const w = rawW < 8 ? 140 : rawW;
-    const h = rawH < 8 ? 20 : rawH;
-    const xRatio = minX / rect.width;
-    const yRatio = minY / rect.height;
-    const wRatio = w / rect.width;
-    const hRatio = h / rect.height;
+    const h = rawH < 8 ? (tool === "rect" ? 60 : 20) : rawH;
+    const nRect = {
+      x: minX / rect.width,
+      y: minY / rect.height,
+      width: w / rect.width,
+      height: h / rect.height,
+    };
 
-    void applyPdfMutation((pdfLib, pdfDoc) => {
-      const page = pdfDoc.getPage(pageNum - 1);
-      const { width, height } = page.getSize();
-      const [r, g, b] = hexToRgbTuple(highlightColor);
-      page.drawRectangle({
-        x: xRatio * width,
-        y: height - (yRatio + hRatio) * height,
-        width: wRatio * width,
-        height: hRatio * height,
-        color: pdfLib.rgb(r, g, b),
-        opacity: 0.42,
+    if (tool === "rect") {
+      commitAnnotation({
+        id: createAnnotationId("rect"),
+        type: "shape",
+        shapeKind: "rect",
+        page: pageNum,
+        color: noteColor,
+        rect: nRect,
+        createdAt: new Date().toISOString(),
       });
-    });
+      return;
+    }
+
+    if (tool === "highlight" || tool === "underline" || tool === "strike") {
+      commitAnnotation({
+        id: createAnnotationId(tool.slice(0, 2)),
+        type: tool,
+        page: pageNum,
+        color: tool === "highlight" ? highlightColor : noteColor,
+        rect: nRect,
+        createdAt: new Date().toISOString(),
+      });
+    }
   };
 
   useImperativeHandle(
     ref,
     () => ({
       save: async (saveAsPath?: string) => {
-        const bytes = await ensureBytesLoaded();
+        const baseBytes = await ensureBytesLoaded();
+        const pendingAnns = annotationsRef.current;
+        const outputBytes =
+          pendingAnns.length > 0
+            ? await burnPdfAnnotations(baseBytes, pendingAnns)
+            : baseBytes;
         const res = await savePdfBytes({
           docId,
-          bytesBase64: uint8ToBase64(bytes),
+          bytesBase64: uint8ToBase64(outputBytes),
           saveAsPath,
         });
+        if (pendingAnns.length > 0) {
+          currentBytesRef.current = outputBytes;
+          setAnnHistory(createAnnotationHistory([]));
+          await loadPdfFromSource({ data: outputBytes }, pageNum);
+        }
         markDirty(false);
         return res;
       },
@@ -866,13 +1030,35 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
       },
       reorderPage,
       getPageCount: () => pageCount,
+      getPageNum: () => pageNum,
+      getBytes: async () => {
+        const base = await ensureBytesLoaded();
+        const pendingAnns = annotationsRef.current;
+        return pendingAnns.length > 0 ? burnPdfAnnotations(base, pendingAnns) : base;
+      },
+      addAnnotation: commitAnnotation,
+      removeAnnotation: removeAnnotationById,
       zoomIn: () => updateScale((s) => Math.min(3, +(s + 0.25).toFixed(2))),
       zoomOut: () => updateScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2))),
       resetZoom: () => updateScale(1),
       toggleThumbs: () => setThumbsOpen((v) => !v),
       scrollPage: scrollStagePage,
     }),
-    [docId, readPageTexts, ensureBytesLoaded, markDirty, jumpHit, pageCount, reorderPage, updateScale, scrollStagePage]
+    [
+      docId,
+      readPageTexts,
+      ensureBytesLoaded,
+      loadPdfFromSource,
+      pageNum,
+      markDirty,
+      jumpHit,
+      pageCount,
+      reorderPage,
+      commitAnnotation,
+      removeAnnotationById,
+      updateScale,
+      scrollStagePage,
+    ]
   );
 
   const commitPageJump = () => {
@@ -947,140 +1133,167 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           Fit Width
         </button>
         <span className="toolbar-spacer" />
+        <button
+          className={`mac-btn pill-tool ${annotateOpen ? "active" : ""}`}
+          type="button"
+          onClick={() => setAnnotateOpen((v) => !v)}
+          title="Toggle PDF annotation bar"
+        >
+          Annotate{annotations.length > 0 ? ` (${annotations.length})` : ""}
+        </button>
+        {onOpenESign && (
+          <button
+            className="mac-btn pill-tool"
+            type="button"
+            onClick={onOpenESign}
+            title="Fill & Sign PDF with SHA-256 audit trail"
+          >
+            Fill &amp; Sign
+          </button>
+        )}
         {busy && <span className="status-pill">Updating...</span>}
-        {editMode && dirty && <span className="status-pill">Edited</span>}
+        {dirty && <span className="status-pill">Edited</span>}
       </div>
 
-      {editMode && (
-        <div className="editor-subtoolbar">
-          <button
-            className={`mac-btn pill-tool ${tool === "select" ? "active" : ""}`}
-            type="button"
-            onClick={() => setTool("select")}
-          >
-            Select
-          </button>
-          <button
-            className={`mac-btn pill-tool ${tool === "text" ? "active" : ""}`}
-            type="button"
-            onClick={() => setTool("text")}
-          >
-            Text Note
-          </button>
-          <button
-            className={`mac-btn pill-tool ${tool === "highlight" ? "active" : ""}`}
-            type="button"
-            onClick={() => setTool("highlight")}
-          >
-            Highlight
-          </button>
-          {tool === "text" && (
-            <>
-              <input
-                className="mac-search compact"
-                value={noteText}
-                onChange={(e) => setNoteText(e.target.value)}
-                placeholder="Note text..."
-              />
-              <div className="swatch-row">
-                {["#17161B", "#3760F9", "#DC2626"].map((c) => (
+      {isAnnotateActive && (
+        <div className="editor-subtoolbar pdf-annotate-bar">
+          {(
+            [
+              ["select", "Select"],
+              ["highlight", "Highlight"],
+              ["underline", "Underline"],
+              ["strike", "Strike"],
+              ["note", "Note"],
+              ["text", "Text"],
+              ["rect", "Rect"],
+              ["arrow", "Arrow"],
+              ["ink", "Ink"],
+            ] as Array<[PdfTool, string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              className={`mac-btn pill-tool ${tool === id ? "active" : ""}`}
+              type="button"
+              onClick={() => setTool(id)}
+            >
+              {label}
+            </button>
+          ))}
+          {(tool === "text" || tool === "note") && (
+            <input
+              className="mac-search compact"
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              placeholder={tool === "note" ? "Comment..." : "Text..."}
+            />
+          )}
+          {tool !== "select" && (
+            <div className="swatch-row">
+              {(tool === "highlight" || tool === "note"
+                ? ["#D2FC59", "#DAD9FB", "#FDE047"]
+                : ["#17161B", "#3760F9", "#DC2626"]
+              ).map((c) => {
+                const isActiveSwatch =
+                  tool === "highlight" || tool === "note"
+                    ? highlightColor === c
+                    : noteColor === c;
+                return (
                   <button
                     key={c}
                     type="button"
-                    className={`color-dot ${noteColor === c ? "active" : ""}`}
+                    className={`color-dot ${isActiveSwatch ? "active" : ""}`}
                     style={{ background: c }}
-                    onClick={() => setNoteColor(c)}
+                    onClick={() => {
+                      if (tool === "highlight" || tool === "note") setHighlightColor(c);
+                      else setNoteColor(c);
+                    }}
                     title={c}
                   />
-                ))}
-              </div>
-            </>
-          )}
-          {tool === "highlight" && (
-            <div className="swatch-row">
-              {["#D2FC59", "#DAD9FB", "#FDE047"].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  className={`color-dot ${highlightColor === c ? "active" : ""}`}
-                  style={{ background: c }}
-                  onClick={() => setHighlightColor(c)}
-                  title={c}
-                />
-              ))}
+                );
+              })}
             </div>
           )}
-          <span className="toolbar-divider" />
-          <button
-            className="mac-btn pill-tool"
-            type="button"
-            disabled={busy}
-            onClick={() => void rotateCurrentPage(90)}
-          >
-            Rotate 90°
-          </button>
-          <button
-            className="mac-btn pill-tool"
-            type="button"
-            disabled={busy || pageNum <= 1}
-            onClick={() => void moveCurrentPage(-1)}
-          >
-            Move Up
-          </button>
-          <button
-            className="mac-btn pill-tool"
-            type="button"
-            disabled={busy || pageNum >= pageCount}
-            onClick={() => void moveCurrentPage(1)}
-          >
-            Move Down
-          </button>
-          <button
-            className="mac-btn pill-tool"
-            type="button"
-            disabled={busy || pageCount <= 1}
-            onClick={() => void deleteCurrentPage()}
-          >
-            Delete Page
-          </button>
-          <button
-            className="mac-btn pill-tool"
-            type="button"
-            disabled={busy}
-            onClick={() => mergeInputRef.current?.click()}
-          >
-            Merge PDF
-          </button>
-          <input
-            ref={mergeInputRef}
-            type="file"
-            accept="application/pdf,.pdf"
-            hidden
-            onChange={(e) => void handleMergePdf(e)}
-          />
-          {formFields.length > 0 && (
-            <button
-              className={`mac-btn pill-tool ${formsOpen ? "active" : ""}`}
-              type="button"
-              onClick={() => setFormsOpen((v) => !v)}
-            >
-              Forms ({formFields.length})
-            </button>
+          {editMode && (
+            <>
+              <span className="toolbar-divider" />
+              <button
+                className="mac-btn pill-tool"
+                type="button"
+                disabled={busy}
+                onClick={() => void rotateCurrentPage(90)}
+              >
+                Rotate 90°
+              </button>
+              <button
+                className="mac-btn pill-tool"
+                type="button"
+                disabled={busy || pageNum <= 1}
+                onClick={() => void moveCurrentPage(-1)}
+              >
+                Move Up
+              </button>
+              <button
+                className="mac-btn pill-tool"
+                type="button"
+                disabled={busy || pageNum >= pageCount}
+                onClick={() => void moveCurrentPage(1)}
+              >
+                Move Down
+              </button>
+              <button
+                className="mac-btn pill-tool"
+                type="button"
+                disabled={busy || pageCount <= 1}
+                onClick={() => void deleteCurrentPage()}
+              >
+                Delete Page
+              </button>
+              <button
+                className="mac-btn pill-tool"
+                type="button"
+                disabled={busy}
+                onClick={() => mergeInputRef.current?.click()}
+              >
+                Merge PDF
+              </button>
+              <input
+                ref={mergeInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                hidden
+                onChange={(e) => void handleMergePdf(e)}
+              />
+              {formFields.length > 0 && (
+                <button
+                  className={`mac-btn pill-tool ${formsOpen ? "active" : ""}`}
+                  type="button"
+                  onClick={() => setFormsOpen((v) => !v)}
+                >
+                  Forms ({formFields.length})
+                </button>
+              )}
+            </>
           )}
           <span className="toolbar-spacer" />
           <button
             className="mac-btn pill-tool"
             type="button"
-            disabled={busy || undoStack.length === 0}
-            onClick={() => void handleUndo()}
+            disabled={busy || (annHistory.past.length === 0 && undoStack.length === 0)}
+            onClick={() => {
+              if (annHistory.past.length > 0) handleAnnotateUndo();
+              else void handleUndo();
+            }}
           >
             Undo
           </button>
           <button
             className="mac-btn pill-tool"
             type="button"
-            disabled={busy || redoStack.length === 0}
-            onClick={() => void handleRedo()}
+            disabled={busy || (annHistory.future.length === 0 && redoStack.length === 0)}
+            onClick={() => {
+              if (annHistory.future.length > 0) handleAnnotateRedo();
+              else void handleRedo();
+            }}
           >
             Redo
           </button>
@@ -1150,7 +1363,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           )}
           <div
             ref={pageContainerRef}
-            className={`pdf-page-container ${editMode && tool !== "select" ? `tool-${tool}` : ""}`}
+            className={`pdf-page-container ${isAnnotateActive && tool !== "select" ? `tool-${tool}` : ""}`}
             data-rendered-page={renderedPage ?? undefined}
             style={{ display: loading || !pageCount ? "none" : "inline-block" }}
             onMouseDown={handleOverlayMouseDown}
@@ -1159,6 +1372,166 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
           >
             <canvas ref={canvasRef} />
             <div ref={textLayerRef} className="pdf-text-layer" />
+            <svg
+              className="pdf-annotations-layer"
+              viewBox="0 0 1000 1000"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <defs>
+                <marker
+                  id="folio-arrow-head"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" />
+                </marker>
+              </defs>
+              {annotations
+                .filter((ann) => ann.page === pageNum)
+                .map((ann) => {
+                  const x = ann.rect.x * 1000;
+                  const y = ann.rect.y * 1000;
+                  const w = ann.rect.width * 1000;
+                  const h = ann.rect.height * 1000;
+                  if (ann.type === "highlight") {
+                    return (
+                      <rect
+                        key={ann.id}
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={h}
+                        fill={ann.color}
+                        fillOpacity={0.38}
+                        rx={3}
+                      />
+                    );
+                  }
+                  if (ann.type === "underline") {
+                    return (
+                      <line
+                        key={ann.id}
+                        x1={x}
+                        y1={y + h}
+                        x2={x + w}
+                        y2={y + h}
+                        stroke={ann.color}
+                        strokeWidth={4}
+                        strokeLinecap="round"
+                      />
+                    );
+                  }
+                  if (ann.type === "strike") {
+                    return (
+                      <line
+                        key={ann.id}
+                        x1={x}
+                        y1={y + h / 2}
+                        x2={x + w}
+                        y2={y + h / 2}
+                        stroke={ann.color}
+                        strokeWidth={4}
+                        strokeLinecap="round"
+                      />
+                    );
+                  }
+                  if (ann.type === "shape" && ann.shapeKind === "rect") {
+                    return (
+                      <rect
+                        key={ann.id}
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={h}
+                        fill="none"
+                        stroke={ann.color}
+                        strokeWidth={4}
+                      />
+                    );
+                  }
+                  if (ann.type === "shape" && ann.shapeKind === "arrow") {
+                    return (
+                      <line
+                        key={ann.id}
+                        x1={x}
+                        y1={y}
+                        x2={x + w}
+                        y2={y + h}
+                        stroke={ann.color}
+                        strokeWidth={4}
+                        markerEnd="url(#folio-arrow-head)"
+                      />
+                    );
+                  }
+                  if (ann.type === "ink" && ann.points && ann.points.length >= 2) {
+                    const pts = ann.points
+                      .map((p) => `${(p.x * 1000).toFixed(1)},${(p.y * 1000).toFixed(1)}`)
+                      .join(" ");
+                    return (
+                      <polyline
+                        key={ann.id}
+                        points={pts}
+                        fill="none"
+                        stroke={ann.color}
+                        strokeWidth={4}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    );
+                  }
+                  if (ann.type === "note") {
+                    return (
+                      <g key={ann.id}>
+                        <rect
+                          x={x}
+                          y={y}
+                          width={28}
+                          height={28}
+                          rx={4}
+                          fill={ann.color}
+                          stroke="#17161B"
+                          strokeWidth={2}
+                        />
+                        <line x1={x + 6} y1={y + 10} x2={x + 22} y2={y + 10} stroke="#17161B" strokeWidth={2} />
+                        <line x1={x + 6} y1={y + 17} x2={x + 18} y2={y + 17} stroke="#17161B" strokeWidth={2} />
+                      </g>
+                    );
+                  }
+                  return null;
+                })}
+              {inkDraft && inkDraft.length >= 2 && (
+                <polyline
+                  points={inkDraft
+                    .map((p) => `${(p.x * 1000).toFixed(1)},${(p.y * 1000).toFixed(1)}`)
+                    .join(" ")}
+                  fill="none"
+                  stroke={noteColor}
+                  strokeWidth={4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+            </svg>
+            {annotations
+              .filter((ann) => ann.page === pageNum && ann.type === "freetext")
+              .map((ann) => (
+                <div
+                  key={ann.id}
+                  className="pdf-freetext-chip"
+                  style={{
+                    left: `${ann.rect.x * 100}%`,
+                    top: `${ann.rect.y * 100}%`,
+                    color: ann.color,
+                  }}
+                >
+                  {ann.text || "Note"}
+                </div>
+              ))}
             {citation && citation.page === pageNum && renderedPage === pageNum && (
               <CitationHighlightOverlay layer={textLayerRef} page={pageNum} snippet={citation.snippet}
                 revision={textRevision} dismiss={() => setCitation(undefined)} />
@@ -1171,7 +1544,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer(
                   top: Math.min(dragRect.startY, dragRect.endY),
                   width: Math.abs(dragRect.endX - dragRect.startX),
                   height: Math.abs(dragRect.endY - dragRect.startY),
-                  background: highlightColor,
+                  background: tool === "highlight" ? activeInkColor : "transparent",
+                  border: tool === "highlight" ? "none" : `2px solid ${activeInkColor}`,
                 }}
               />
             )}

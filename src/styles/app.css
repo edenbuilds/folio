@@ -614,6 +614,13 @@ html.vibrant .sidebar {
   padding-left: 78px;
 }
 
+.window-frame.is-fullscreen.sidebar-collapsed .toolbar,
+.window-frame.is-fullscreen.is-compact-viewport .toolbar,
+.window-frame.is-fullscreen.is-compact-toolbar.sidebar-collapsed .toolbar,
+.window-frame.is-fullscreen.is-compact-toolbar.is-compact-viewport .toolbar {
+  padding-left: 12px;
+}
+
 .toolbar-zone {
   display: flex;
   align-items: center;
@@ -6952,7 +6959,903 @@ mark.folio-find.folio-find-active {
 
 @media (prefers-reduced-motion: reduce) {
   .tool-card,
-  .side-drawer.tools-drawer {
+  .side-drawer.tools-drawer,
+  .selection-action-bar,
+  .toolbar-more-menu,
+  .page-ai-menu {
     transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+   Pass G: Calm Workspace Shell, Selection Fix, Contextual Bar, Page AI,
+   Annotations & PDF E-Sign (Flat Cobalt #3760F9, Ink #17161B, Lime #D2FC59)
+   ============================================================================ */
+
+/* --- WKWebView Text Selection Spillover Fix --- */
+.tab-panel,
+.doc-shell,
+.doc-canvas,
+.mode-stage {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.prose,
+.prose-sheet,
+.pdf-text-layer,
+.cell-text,
+pre,
+code,
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+::selection {
+  background: rgba(55, 96, 249, 0.22);
+  color: inherit;
+}
+
+:root[data-theme-mode="dark"] ::selection {
+  background: rgba(218, 217, 251, 0.28);
+  color: inherit;
+}
+
+/* --- Sidebar Files Open... Action --- */
+.sidebar-files-group {
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sidebar-files-actions {
+  padding: 2px 8px 0;
+}
+
+.sidebar-open-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: default;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, transform 140ms var(--ease-press);
+}
+
+.sidebar-open-action:active {
+  transform: scale(0.98);
+}
+
+.sidebar-shortcut-hint {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-subtle);
+}
+
+@media (hover: hover) {
+  .sidebar-open-action:hover {
+    background: var(--control-bg);
+    border-color: rgba(55, 96, 249, 0.35);
+  }
+}
+
+/* --- Sidebar Annotations Section --- */
+.sidebar-annotations-group {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.sidebar-annotations-body {
+  padding: 4px 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidebar-annotations-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidebar-annotations-controls .compact-sort-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-mini-text-btn {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--fg-muted);
+  font-family: var(--font-body);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: default;
+  flex-shrink: 0;
+  transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+.sidebar-mini-text-btn:disabled {
+  opacity: 0.4;
+}
+
+.sidebar-annotations-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.sidebar-annotation-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  border-radius: 7px;
+  padding: 2px 2px 2px 0;
+}
+
+.sidebar-annotation-jump {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  font-family: var(--font-body);
+  cursor: default;
+}
+
+.annotation-color-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  margin-top: 4px;
+  flex-shrink: 0;
+  border: 1px solid rgba(23, 22, 27, 0.2);
+}
+
+.sidebar-annotation-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.sidebar-annotation-meta {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sidebar-annotation-text {
+  font-size: 12px;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-annotation-del {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+}
+
+@media (hover: hover) {
+  .sidebar-mini-text-btn:hover:not(:disabled) {
+    background: var(--control-bg);
+    color: var(--fg);
+  }
+  .sidebar-annotation-jump:hover {
+    background: var(--control-bg);
+  }
+}
+
+/* --- Toolbar More ("...") Popover Menu --- */
+.toolbar-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.toolbar-more-menu,
+.page-ai-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 248px;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-popover);
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transform-origin: top right;
+  animation: folio-pop-in 150ms var(--ease-spring);
+}
+
+@keyframes folio-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.popover-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: default;
+  transition: background-color 100ms ease-out;
+}
+
+.popover-item.is-active {
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.popover-kbd {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-subtle);
+  background: var(--control-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.popover-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hairline);
+}
+
+@media (hover: hover) {
+  .popover-item:hover {
+    background: var(--control-bg);
+  }
+}
+
+/* --- Page-Level Document Header / Meta Bar & Copy for AI --- */
+.doc-header-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+  padding: 4px 16px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.doc-header-meta-label {
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-ai-actions {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.page-ai-split {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: var(--card-bg);
+  overflow: hidden;
+}
+
+.page-ai-btn,
+.page-ai-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: default;
+  transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+.page-ai-btn {
+  padding: 0 9px;
+}
+
+.page-ai-chevron {
+  width: 22px;
+  border-left: 1px solid var(--hairline);
+}
+
+.page-ai-chevron.is-open {
+  background: var(--control-bg-hover);
+  color: var(--fg);
+}
+
+@media (hover: hover) {
+  .page-ai-btn:hover:not(:disabled),
+  .page-ai-chevron:hover {
+    background: var(--control-bg);
+    color: var(--fg);
+  }
+}
+
+/* --- Contextual Floating Selection Action Bar --- */
+.selection-action-bar {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-popover);
+  transform-origin: bottom center;
+  animation: sel-bar-in 160ms var(--ease-spring);
+}
+
+@keyframes sel-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.selection-action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.selection-action-row::-webkit-scrollbar {
+  display: none;
+}
+
+.sel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+.sel-btn.is-active {
+  background: var(--accent-soft);
+}
+
+.sel-btn-ai {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sel-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--hairline);
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .sel-btn:hover {
+    background: var(--control-bg);
+  }
+}
+
+.selection-comment-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.selection-comment-input {
+  flex: 1;
+  min-width: 180px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
+.sel-save-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+/* --- PDF Annotations Layer & FreeText Chips --- */
+.pdf-annotate-bar {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pdf-annotations-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.pdf-freetext-chip {
+  position: absolute;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(23, 22, 27, 0.14);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+  z-index: 5;
+  white-space: pre-wrap;
+}
+
+/* --- About Folio Modal --- */
+.about-modal {
+  max-width: 400px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.about-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.about-header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.about-version {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.about-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.about-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.about-license {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+/* --- PDF E-Sign Modal Studio --- */
+.esign-backdrop {
+  z-index: var(--z-modal);
+}
+
+.esign-modal {
+  width: min(1040px, calc(100vw - 32px));
+  height: min(760px, calc(100vh - 40px));
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-modal);
+}
+
+.esign-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--card-bg);
+}
+
+.esign-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.esign-header-left h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.esign-header-left p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.esign-body {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.esign-sidebar {
+  padding: 14px;
+  border-right: 1px solid var(--hairline);
+  background: var(--sidebar-bg);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.esign-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.esign-sig-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.esign-keychain-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--folio-lime);
+  color: var(--folio-ink);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.esign-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--control-bg);
+}
+
+.esign-tab-btn {
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: default;
+}
+
+.esign-tab-btn.is-active {
+  background: var(--canvas);
+  color: var(--fg);
+}
+
+.esign-draw-canvas {
+  width: 100%;
+  height: 92px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: #ffffff;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.esign-pad-controls,
+.esign-keychain-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.esign-type-preview {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: #ffffff;
+  font-family: "Brush Script MT", "Snell Roundhand", Georgia, serif;
+  font-style: italic;
+  font-size: 28px;
+  padding: 6px;
+}
+
+.esign-sig-preview {
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 6px;
+  display: flex;
+  justify-content: center;
+}
+
+.esign-sig-preview img {
+  max-height: 48px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.esign-field-palette {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.esign-field-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: default;
+}
+
+.esign-field-btn.is-active {
+  border-color: var(--folio-blue);
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.esign-selected-box {
+  padding: 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.esign-check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.esign-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas);
+}
+
+.esign-page-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.esign-field-count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.esign-canvas-scroll {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 18px;
+  background: var(--card-bg);
+}
+
+.esign-preview-wrap {
+  position: relative;
+  display: inline-block;
+  border: 1px solid var(--hairline);
+  background: #ffffff;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.esign-preview-canvas {
+  display: block;
+}
+
+.esign-placed-field {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--folio-blue);
+  background: rgba(218, 217, 251, 0.42);
+  color: #17161b;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 4px;
+  cursor: move;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.esign-placed-field.is-selected {
+  border-style: solid;
+  border-color: var(--folio-ink);
+  background: rgba(210, 252, 89, 0.25);
+}
+
+.esign-placed-field img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.esign-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--card-bg);
+}
+
+.esign-legal-notice {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--fg-subtle);
+}
+
+.esign-error {
+  color: var(--danger-fg);
+  font-weight: 500;
+}
+
+.esign-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tool-esign-banner {
+  padding: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--card-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tool-esign-banner p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+@media (max-width: 780px) {
+  .esign-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .esign-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
   }
 }

@@ -185,9 +185,9 @@ export const DOCUMENT_TOOLS: DocumentToolDef[] = [
   {
     id: "pdf-sign",
     category: "PDF",
-    name: "Sign PDF",
-    description: "Draw or type a signature and place it onto a PDF page.",
-    keywords: "pdf sign signature draw handwrite stamp",
+    name: "E-Sign PDF",
+    description: "Fill & Sign with SHA-256 audit trail, Keychain signature, or prepare signature request placeholders.",
+    keywords: "pdf sign esign signature draw handwrite stamp keychain audit trail",
   },
   {
     id: "images-to-pdf",
@@ -302,6 +302,7 @@ interface Props {
   onOpenExportModal: () => void;
   onPdfCitation: (path: string, page: number, snippet: string) => void;
   onPrintPdf: () => void;
+  onOpenESign?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -318,6 +319,7 @@ export function ToolsDrawer({
   onOpenExportModal,
   onPdfCitation,
   onPrintPdf,
+  onOpenESign,
   onNotify,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -1241,6 +1243,21 @@ export function ToolsDrawer({
       case "pdf-sign":
         return (
           <div className="tool-panel">
+            {activeDocKind === "pdf" && onOpenESign && (
+              <div className="tool-esign-banner">
+                <p>Use the full interactive E-Sign studio with macOS Keychain storage, field placement, and SHA-256 audit trail.</p>
+                <button
+                  type="button"
+                  className="mac-btn primary"
+                  onClick={() => {
+                    onClose();
+                    onOpenESign();
+                  }}
+                >
+                  Open E-Sign PDF Studio
+                </button>
+              </div>
+            )}
             {renderPdfSourceControl()}
             <div className="tool-pill-row">
               <button

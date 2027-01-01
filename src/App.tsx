@@ -21,6 +21,24 @@ import { CommandPalette, type PaletteItem, type PaletteMode } from "./components
 import { ConfirmCloseModal } from "./components/ConfirmCloseModal";
 import { ExportModal } from "./components/ExportModal";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
+import { PageAiActions } from "./components/PageAiActions";
+import { PdfESignModal } from "./components/PdfESignModal";
+import { SelectionActionBar, type SelectionSnapshot } from "./components/SelectionActionBar";
+import {
+  ANNOTATION_TYPE_LABELS,
+  ANNOTATION_TYPES,
+  addAnnotation as appendAnnotation,
+  createAnnotationId,
+  filterAnnotations,
+  formatAnnotationsMarkdown,
+  loadSidecarAnnotations,
+  parseAnnotationsJson,
+  removeAnnotation as filterOutAnnotation,
+  saveSidecarAnnotations,
+  serializeAnnotationsJson,
+  type AnnotationType,
+  type FolioAnnotation,
+} from "./lib/annotations";
 import {
   AlertIcon,
   ArrowRightIcon,
@@ -42,16 +60,20 @@ import {
   FolioMark,
   GripDotsIcon,
   HomeTabIcon,
+  InfoIcon,
   KeyboardIcon,
   KindBadge,
+  MoreHorizontalIcon,
   PlusIcon,
   PrinterIcon,
   SearchIcon,
   SettingsIcon,
   SidebarIcon,
+  SignatureIcon,
   SplitViewIcon,
   ThemeModeIcon,
   ToolsIcon,
+  TrashIcon,
   ZoomInIcon,
   ZoomOutIcon,
   ZoomResetIcon,
@@ -77,6 +99,7 @@ import {
   fileBadgeFromPath,
   formatBytes,
   formatError,
+  uint8ToBase64,
   type FriendlyError,
 } from "./lib/format";
 import {
@@ -88,6 +111,7 @@ import {
   openDocument,
   promptSaveAs,
   usesNativeVibrancy,
+  writeBinaryFile,
 } from "./lib/ipc";
 import { reorderTabs, shortcutAction, TAB_DRAG_MIME } from "./lib/navigation";
 import {
@@ -606,8 +630,18 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 859px)").matches : false
   );
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [esignOpen, setEsignOpen] = useState(false);
+  const [aiPrefillPrompt, setAiPrefillPrompt] = useState<string | null>(null);
+  const [annotationsByTab, setAnnotationsByTab] = useState<Record<string, FolioAnnotation[]>>({});
+  const [annotationFilter, setAnnotationFilter] = useState<AnnotationType | "all">("all");
+  const [annotationsExpanded, setAnnotationsExpanded] = useState(true);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const annotationImportRef = useRef<HTMLInputElement>(null);
   const tabPanelsRef = useRef<HTMLDivElement>(null);
   const tabStripRef = useRef<HTMLElement>(null);
   const workspaceCanvasRef = useRef<WorkspaceCanvasHandle>(null);
@@ -692,6 +726,66 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
   useEffect(() => {
     isCompactViewportRef.current = isCompactViewport;
   }, [isCompactViewport]);
+
+  // Detect macOS native fullscreen so the ~78px traffic-light inset collapses cleanly.
+  useEffect(() => {
+    let active = true;
+    const syncFullscreen = async () => {
+      try {
+        const fs = await getCurrentWindow().isFullscreen();
+        if (active) setIsFullscreen(fs);
+      } catch {
+        if (active) setIsFullscreen(Boolean(document.fullscreenElement));
+      }
+    };
+    void syncFullscreen();
+    let unlistenResize: (() => void) | undefined;
+    void getCurrentWindow()
+      .onResized(() => {
+        void syncFullscreen();
+      })
+      .then((fn) => {
+        if (active) unlistenResize = fn;
+        else fn();
+      })
+      .catch(() => {});
+    const onDomFs = () => void syncFullscreen();
+    document.addEventListener("fullscreenchange", onDomFs);
+    window.addEventListener("resize", onDomFs);
+    return () => {
+      active = false;
+      unlistenResize?.();
+      document.removeEventListener("fullscreenchange", onDomFs);
+      window.removeEventListener("resize", onDomFs);
+    };
+  }, []);
+
+  // Dismiss More ("...") toolbar popover on outside click or Escape.
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!moreMenuRef.current?.contains(e.target as Node)) setMoreMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreMenuOpen]);
+
+  // Close About modal on Escape.
+  useEffect(() => {
+    if (!aboutOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAboutOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [aboutOpen]);
 
   // Responsive viewport detection: below 860px auto-collapse sidebar into overlay drawer.
   useEffect(() => {
@@ -2706,6 +2800,28 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       });
     }
 
+    if (docKind === "pdf") {
+      actions.push({
+        id: "act:esign-pdf",
+        group: "Actions",
+        category: "Tools",
+        label: "E-Sign PDF...",
+        keywords: "fill sign signature initials audit trail keychain request",
+        icon: <SignatureIcon size={14} />,
+        onSelect: () => setEsignOpen(true),
+      });
+    }
+
+    actions.push({
+      id: "act:about-folio",
+      group: "Actions",
+      category: "Tools",
+      label: "About Folio",
+      keywords: "version info license",
+      icon: <InfoIcon size={14} />,
+      onSelect: () => setAboutOpen(true),
+    });
+
     return [...actions, ...tabItems, ...recentItems];
   }, [
     tabs,
@@ -2861,9 +2977,179 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
     return list;
   }, [recentFiles, recentMeta, recentFilter, recentSort]);
 
+  const activeTabPath = effectiveActiveTab.path;
+  const activeTabDocKind = activeDoc?.initial.kind ?? null;
+
+  // Load sidecar annotations from localStorage for non-PDF files when opened.
+  useEffect(() => {
+    if (!activeTabPath || activeTabDocKind === "pdf" || !activeTabDocKind) return;
+    const loaded = loadSidecarAnnotations(activeTabPath);
+    setAnnotationsByTab((prev) => {
+      if (prev[currentTabId] !== undefined) return prev;
+      return { ...prev, [currentTabId]: loaded };
+    });
+  }, [currentTabId, activeTabPath, activeTabDocKind]);
+
+  const activeAnnotations = annotationsByTab[currentTabId] ?? [];
+  const filteredAnnotations = useMemo(
+    () => filterAnnotations(activeAnnotations, annotationFilter),
+    [activeAnnotations, annotationFilter]
+  );
+
+  const handleAddAnnotation = useCallback(
+    (ann: FolioAnnotation) => {
+      if (activeTabDocKind === "pdf") {
+        pdfRefs.current[currentTabId]?.addAnnotation(ann);
+        return;
+      }
+      setAnnotationsByTab((prev) => {
+        const nextList = appendAnnotation(prev[currentTabId] ?? [], ann);
+        if (activeTabPath) saveSidecarAnnotations(activeTabPath, nextList);
+        return { ...prev, [currentTabId]: nextList };
+      });
+    },
+    [activeTabDocKind, activeTabPath, currentTabId]
+  );
+
+  const handleDeleteAnnotation = useCallback(
+    (id: string) => {
+      if (activeTabDocKind === "pdf") {
+        pdfRefs.current[currentTabId]?.removeAnnotation(id);
+        return;
+      }
+      setAnnotationsByTab((prev) => {
+        const nextList = filterOutAnnotation(prev[currentTabId] ?? [], id);
+        if (activeTabPath) saveSidecarAnnotations(activeTabPath, nextList);
+        return { ...prev, [currentTabId]: nextList };
+      });
+    },
+    [activeTabDocKind, activeTabPath, currentTabId]
+  );
+
+  const handleJumpToAnnotation = useCallback(
+    (ann: FolioAnnotation) => {
+      if (activeTabDocKind === "pdf") {
+        pdfRefs.current[currentTabId]?.jumpToPage(ann.page);
+      } else if (ann.anchorId) {
+        const container = scrollRefs.current[currentTabId];
+        const target = container?.querySelector<HTMLElement>(`#${CSS.escape(ann.anchorId)}`);
+        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      dismissOverlaySidebar();
+    },
+    [activeTabDocKind, currentTabId, dismissOverlaySidebar]
+  );
+
+  const handleExportAnnotations = useCallback(
+    async (format: "json" | "md") => {
+      if (!activeDoc || activeAnnotations.length === 0) {
+        setToast("No annotations to export.");
+        return;
+      }
+      const stem = activeDoc.metadata.fileName.replace(/\.[^.]+$/, "") || "annotations";
+      const ext = format === "json" ? "folio-notes.json" : "annotations.md";
+      const savePath = await promptSaveAs({
+        defaultPath: `${stem}.${ext}`,
+        filterName: format === "json" ? "Folio Annotations" : "Markdown Summary",
+        extensions: format === "json" ? ["json"] : ["md"],
+      });
+      if (!savePath) return;
+      const content =
+        format === "json"
+          ? serializeAnnotationsJson(activeDoc.metadata.fileName, activeAnnotations, activeTabPath)
+          : formatAnnotationsMarkdown(activeDoc.metadata.fileName, activeAnnotations);
+      await writeBinaryFile(savePath, uint8ToBase64(new TextEncoder().encode(content)), false);
+      setToast(`Exported ${activeAnnotations.length} annotation(s).`);
+    },
+    [activeDoc, activeAnnotations, activeTabPath]
+  );
+
+  const handleImportAnnotationsFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const raw = await file.text();
+        const imported = parseAnnotationsJson(raw);
+        if (activeTabDocKind === "pdf") {
+          for (const ann of imported) pdfRefs.current[currentTabId]?.addAnnotation(ann);
+        } else {
+          setAnnotationsByTab((prev) => {
+            const merged = [...(prev[currentTabId] ?? []), ...imported];
+            if (activeTabPath) saveSidecarAnnotations(activeTabPath, merged);
+            return { ...prev, [currentTabId]: merged };
+          });
+        }
+        setToast(`Imported ${imported.length} annotation(s).`);
+      } catch (err) {
+        setBannerError(formatError(err));
+      }
+    },
+    [activeTabDocKind, activeTabPath, currentTabId]
+  );
+
+  const readActiveDocTextForAi = useCallback(async (): Promise<string> => {
+    if (!activeDoc) return "";
+    if (activeDoc.initial.kind === "markdown") return activeDoc.initial.rawMarkdown;
+    if (activeDoc.initial.kind === "json") return activeDoc.initial.raw;
+    if (activeDoc.initial.kind === "pdf") {
+      const pages = await pdfRefs.current[currentTabId]?.readPageTexts(new AbortController().signal);
+      if (pages?.length) return pages.map((p, i) => `## Page ${i + 1}\n\n${p}`).join("\n\n");
+    }
+    if (activeDoc.initial.kind === "pptx") {
+      const slides = pptxRefs.current[currentTabId]?.readSlideTexts() ?? [];
+      if (slides.length) return slides.map((s, i) => `## Slide ${i + 1}\n\n${s}`).join("\n\n");
+    }
+    const proseText = proseRefs.current[currentTabId]?.innerText?.trim();
+    if (proseText) return proseText;
+    return getContextText();
+  }, [activeDoc, currentTabId, getContextText]);
+
+  const openChatWithPrompt = useCallback((prompt: string) => {
+    setSettingsOpen(false);
+    setToolsOpen(false);
+    setMoreMenuOpen(false);
+    setAiPrefillPrompt(prompt);
+    setAiOpen(true);
+  }, []);
+
+  const handleSelectionHighlight = useCallback(
+    (snap: SelectionSnapshot) => {
+      handleAddAnnotation({
+        id: createAnnotationId("hl"),
+        type: "highlight",
+        page: snap.pageNum ?? 1,
+        color: "#D2FC59",
+        rect: snap.normalizedRect ?? { x: 0.05, y: 0.1, width: 0.3, height: 0.04 },
+        text: snap.text,
+        anchorId: activeHeadingId ?? undefined,
+        createdAt: new Date().toISOString(),
+      });
+    },
+    [handleAddAnnotation, activeHeadingId]
+  );
+
+  const handleSelectionComment = useCallback(
+    (snap: SelectionSnapshot, comment: string) => {
+      handleAddAnnotation({
+        id: createAnnotationId("note"),
+        type: "note",
+        page: snap.pageNum ?? 1,
+        color: "#3760F9",
+        rect: snap.normalizedRect ?? { x: 0.05, y: 0.1, width: 0.04, height: 0.04 },
+        text: snap.text,
+        comment,
+        anchorId: activeHeadingId ?? undefined,
+        createdAt: new Date().toISOString(),
+      });
+    },
+    [handleAddAnnotation, activeHeadingId]
+  );
+
   return (
     <div
-      className={`window-frame ${effectiveSidebarOpen && !isCompactViewport ? "" : "sidebar-collapsed"} ${showTabStrip && !focusMode ? "has-tab-strip" : ""} ${isDragging ? "is-dragging" : ""} ${canvasMode ? "is-canvas-mode" : ""} ${focusMode ? "is-focus-mode" : ""} ${themeSettings.compactToolbar ? "is-compact-toolbar" : ""} ${themeSettings.readingGuides ? "has-reading-guides" : ""} ${isCompactViewport ? "is-compact-viewport" : ""}`}
+      className={`window-frame ${effectiveSidebarOpen && !isCompactViewport ? "" : "sidebar-collapsed"} ${showTabStrip && !focusMode ? "has-tab-strip" : ""} ${isDragging ? "is-dragging" : ""} ${canvasMode ? "is-canvas-mode" : ""} ${focusMode ? "is-focus-mode" : ""} ${themeSettings.compactToolbar ? "is-compact-toolbar" : ""} ${themeSettings.readingGuides ? "has-reading-guides" : ""} ${isCompactViewport ? "is-compact-viewport" : ""} ${isFullscreen ? "is-fullscreen" : ""}`}
       onDragEnter={handleHtmlDragEnter}
       onDragOver={handleHtmlDragOver}
       onDragLeave={handleHtmlDragLeave}
@@ -2874,6 +3160,26 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
         overlay={isCompactViewport}
         onDismiss={() => setSidebarOpen(false)}
       >
+        <div className="sidebar-group sidebar-files-group">
+          <div className="sidebar-section-label">
+            <span>Files</span>
+          </div>
+          <div className="sidebar-files-actions">
+            <button
+              type="button"
+              className="sidebar-open-action"
+              onClick={() => {
+                void pickFile();
+                dismissOverlaySidebar();
+              }}
+              title="Open File (Cmd+O)"
+            >
+              <FolderOpenIcon size={14} />
+              <span>Open...</span>
+              <span className="sidebar-shortcut-hint">Cmd+O</span>
+            </button>
+          </div>
+        </div>
         {(docKind === "json" || docKind === "markdown" || docKind === "docx") && (
           <div className="sidebar-group">
             <div className="sidebar-section-label">
@@ -3305,6 +3611,121 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
           </div>
         )}
 
+        {activeDoc && (
+          <div className="sidebar-group sidebar-annotations-group">
+            <button
+              type="button"
+              className="sidebar-section-toggle"
+              aria-expanded={annotationsExpanded}
+              onClick={() => setAnnotationsExpanded((v) => !v)}
+            >
+              <span className="sidebar-disclosure-icon">
+                {annotationsExpanded ? <ChevronDownIcon size={11} /> : <ChevronRightIcon size={11} />}
+              </span>
+              <span>Annotations</span>
+              {activeAnnotations.length > 0 && (
+                <span className="sidebar-section-count">{activeAnnotations.length}</span>
+              )}
+            </button>
+            {annotationsExpanded && (
+              <div className="sidebar-annotations-body">
+                <div className="sidebar-annotations-controls">
+                  <select
+                    className="sort-select compact-sort-select"
+                    aria-label="Filter annotations by type"
+                    value={annotationFilter}
+                    onChange={(e) => setAnnotationFilter(e.target.value as AnnotationType | "all")}
+                  >
+                    <option value="all">All types</option>
+                    {ANNOTATION_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {ANNOTATION_TYPE_LABELS[t]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="sidebar-mini-text-btn"
+                    disabled={activeAnnotations.length === 0}
+                    onClick={() => void handleExportAnnotations("json")}
+                    title="Export annotations as .folio-notes.json"
+                  >
+                    JSON
+                  </button>
+                  <button
+                    type="button"
+                    className="sidebar-mini-text-btn"
+                    disabled={activeAnnotations.length === 0}
+                    onClick={() => void handleExportAnnotations("md")}
+                    title="Export annotations as Markdown summary"
+                  >
+                    MD
+                  </button>
+                  <button
+                    type="button"
+                    className="sidebar-mini-text-btn"
+                    onClick={() => annotationImportRef.current?.click()}
+                    title="Import .folio-notes.json"
+                  >
+                    Import
+                  </button>
+                  <input
+                    ref={annotationImportRef}
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={(e) => void handleImportAnnotationsFile(e)}
+                  />
+                </div>
+                {filteredAnnotations.length > 0 ? (
+                  <div className="sidebar-annotations-list">
+                    {filteredAnnotations.map((ann) => (
+                      <div key={ann.id} className="sidebar-annotation-row">
+                        <button
+                          type="button"
+                          className="sidebar-annotation-jump"
+                          onClick={() => handleJumpToAnnotation(ann)}
+                          title={ann.comment || ann.text || ANNOTATION_TYPE_LABELS[ann.type]}
+                        >
+                          <span
+                            className="annotation-color-dot"
+                            style={{ background: ann.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="sidebar-annotation-copy">
+                            <span className="sidebar-annotation-meta">
+                              {ANNOTATION_TYPE_LABELS[ann.type]}
+                              {activeTabDocKind === "pdf" ? ` · p.${ann.page}` : ""}
+                            </span>
+                            <span className="sidebar-annotation-text">
+                              {ann.comment || ann.text || ANNOTATION_TYPE_LABELS[ann.type]}
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn sidebar-annotation-del"
+                          aria-label="Delete annotation"
+                          title="Delete annotation"
+                          onClick={() => handleDeleteAnnotation(ann.id)}
+                        >
+                          <TrashIcon size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="sidebar-hint">
+                    {activeAnnotations.length === 0
+                      ? "Select text or annotate to save notes here."
+                      : "No annotations match this filter."}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="sidebar-group sidebar-recents-group">
           <button
             type="button"
@@ -3419,16 +3840,6 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
               >
                 <SidebarIcon size={16} />
               </button>
-              <button
-                className="mac-btn toolbar-open-btn"
-                type="button"
-                onClick={() => void pickFile()}
-                aria-label="Open File"
-                title="Open File (Cmd+O)"
-              >
-                <FolderOpenIcon size={15} />
-                <span className="toolbar-btn-label">Open</span>
-              </button>
             </div>
 
             <div className="toolbar-zone toolbar-center" data-tauri-drag-region>
@@ -3477,109 +3888,201 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
 
             <div className="toolbar-zone toolbar-right" data-tauri-drag-region>
               <button
-                className={`toolbar-icon-btn ${canvasMode ? "is-active" : ""}`}
+                className={`toolbar-icon-btn ${showSearch ? "is-active" : ""}`}
                 type="button"
-                onClick={() => setCanvasMode((v) => !v)}
-                aria-label="Workspace Canvas"
-                aria-pressed={canvasMode}
-                title="Workspace Canvas (Cmd+Shift+G)"
+                disabled={!activeDoc}
+                onClick={() => (showSearch ? dismissFind(true) : showFind())}
+                aria-label="Find in document"
+                title="Find (Cmd+F)"
               >
-                <CanvasGridIcon size={15} />
+                <SearchIcon size={15} />
               </button>
               <button
-                className={`toolbar-icon-btn ${isSplitActive && !canvasMode ? "is-active" : ""}`}
+                className={`toolbar-icon-btn ${exportModalOpen ? "is-active" : ""}`}
                 type="button"
-                onClick={() => {
-                  setCanvasMode(false);
-                  toggleSplitView();
-                }}
-                aria-label="Toggle Split View"
-                aria-pressed={isSplitActive && !canvasMode}
-                title="Toggle Split View (Cmd+\)"
+                disabled={!activeDoc}
+                onClick={() => runAction("export")}
+                aria-label="Share or export document"
+                title="Share / Export (Cmd+Shift+E)"
               >
-                <SplitViewIcon size={15} />
+                <ExportIcon size={15} />
               </button>
-              {activeDoc && (
+              <button
+                className={`toolbar-icon-btn ${effectiveActiveTab.editMode ? "is-active" : ""}`}
+                type="button"
+                disabled={!activeDoc}
+                onClick={toggleEdit}
+                aria-label={effectiveActiveTab.editMode ? "Done editing" : "Edit document"}
+                aria-pressed={effectiveActiveTab.editMode}
+                title={effectiveActiveTab.editMode ? "Done Editing (Cmd+E)" : "Edit Document (Cmd+E)"}
+              >
+                {effectiveActiveTab.editMode ? <CheckIcon size={15} /> : <EditIcon size={15} />}
+              </button>
+              <div ref={moreMenuRef} className="toolbar-more-wrap">
                 <button
-                  className={`toolbar-icon-btn ${showSearch ? "is-active" : ""}`}
+                  className={`toolbar-icon-btn ${moreMenuOpen ? "is-active" : ""}`}
                   type="button"
-                  onClick={() => (showSearch ? dismissFind(true) : showFind())}
-                  aria-label="Find in document"
-                  title="Find (Cmd+F)"
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen}
+                  aria-label="More actions"
+                  title="More Actions"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
                 >
-                  <SearchIcon size={15} />
+                  <MoreHorizontalIcon size={15} />
                 </button>
-              )}
-              {activeDoc && (
-                <button
-                  className={`toolbar-icon-btn ${exportModalOpen ? "is-active" : ""}`}
-                  type="button"
-                  onClick={() => runAction("export")}
-                  aria-label="Export document"
-                  title="Export As (Cmd+Shift+E)"
-                >
-                  <ExportIcon size={15} />
-                </button>
-              )}
-              {activeDoc && (
-                <button
-                  className={`mac-btn toolbar-pill-btn ${effectiveActiveTab.editMode ? "is-editing-quiet" : ""}`}
-                  type="button"
-                  onClick={toggleEdit}
-                  aria-label={effectiveActiveTab.editMode ? "Done editing" : "Edit document"}
-                  title={effectiveActiveTab.editMode ? "Done (Cmd+E)" : "Edit Document (Cmd+E)"}
-                >
-                  {effectiveActiveTab.editMode ? <CheckIcon size={14} /> : <EditIcon size={14} />}
-                  <span className="toolbar-btn-label">{effectiveActiveTab.editMode ? "Done" : "Edit"}</span>
-                </button>
-              )}
-              <button
-                className="toolbar-icon-btn"
-                type="button"
-                onClick={cycleTheme}
-                aria-label={`Appearance: ${themeModeLabel(themeSettings.themeMode)}`}
-                title={`Appearance: ${themeModeLabel(themeSettings.themeMode)} (Cmd+Shift+D)`}
-              >
-                <ThemeModeIcon mode={themeSettings.themeMode} size={15} />
-              </button>
-              <button
-                className={`toolbar-icon-btn ${aiOpen ? "is-active" : ""}`}
-                type="button"
-                onClick={toggleChat}
-                aria-label="Chat with Documents"
-                aria-pressed={aiOpen}
-                title="Chat with Documents (Cmd+Shift+J)"
-              >
-                <ChatIcon />
-              </button>
-              <button
-                className={`toolbar-icon-btn ${toolsOpen ? "is-active" : ""}`}
-                type="button"
-                onClick={() => {
-                  setSettingsOpen(false);
-                  setAiOpen(false);
-                  setToolsInitialId(null);
-                  setToolsOpen((v) => !v);
-                }}
-                aria-label="Document Tools"
-                aria-pressed={toolsOpen}
-                title="Document Tools (Cmd+Shift+T)"
-              >
-                <ToolsIcon size={15} />
-              </button>
-              <button
-                className={`toolbar-icon-btn ${settingsOpen ? "is-active" : ""}`}
-                type="button"
-                onClick={() => {
-                  setAiOpen(false);
-                  setToolsOpen(false);
-                  setSettingsOpen((v) => !v);
-                }}
-                aria-label="Settings"
-                title="Settings (Cmd+,)"
-              >
-                <SettingsIcon size={15} />
-              </button>
+                {moreMenuOpen && (
+                  <div className="toolbar-more-menu" role="menu" aria-label="More workspace actions">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`popover-item ${canvasMode ? "is-active" : ""}`}
+                      title="Workspace Canvas (Cmd+Shift+G)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setCanvasMode((v) => !v);
+                      }}
+                    >
+                      <CanvasGridIcon size={14} />
+                      <span>Workspace Canvas</span>
+                      <kbd className="popover-kbd">Cmd+Shift+G</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`popover-item ${isSplitActive && !canvasMode ? "is-active" : ""}`}
+                      title="Toggle Split View (Cmd+\)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setCanvasMode(false);
+                        toggleSplitView();
+                      }}
+                    >
+                      <SplitViewIcon size={14} />
+                      <span>Split View</span>
+                      <kbd className="popover-kbd">Cmd+\</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`popover-item ${focusMode ? "is-active" : ""}`}
+                      title="Toggle Focus Mode (Cmd+Opt+F)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        toggleFocusMode();
+                      }}
+                    >
+                      <FocusModeIcon size={14} />
+                      <span>Focus Mode</span>
+                      <kbd className="popover-kbd">Cmd+Opt+F</kbd>
+                    </button>
+                    <div className="popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`popover-item ${toolsOpen ? "is-active" : ""}`}
+                      title="Document Tools (Cmd+Shift+T)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setSettingsOpen(false);
+                        setAiOpen(false);
+                        setToolsInitialId(null);
+                        setToolsOpen((v) => !v);
+                      }}
+                    >
+                      <ToolsIcon size={14} />
+                      <span>Document Tools</span>
+                      <kbd className="popover-kbd">Cmd+Shift+T</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`popover-item ${aiOpen ? "is-active" : ""}`}
+                      title="Document Chat (Cmd+Shift+J)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        toggleChat();
+                      }}
+                    >
+                      <ChatIcon size={14} />
+                      <span>Document Chat</span>
+                      <kbd className="popover-kbd">Cmd+Shift+J</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      title="Connect a local Ollama or OpenAI-compatible model"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setSettingsOpen(false);
+                        setToolsOpen(false);
+                        setAiOpen(true);
+                      }}
+                    >
+                      <SignatureIcon size={14} />
+                      <span>Connect to AI</span>
+                    </button>
+                    {docKind === "pdf" && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="popover-item"
+                        title="Fill & Sign PDF with SHA-256 audit trail"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setEsignOpen(true);
+                        }}
+                      >
+                        <SignatureIcon size={14} />
+                        <span>E-Sign PDF</span>
+                      </button>
+                    )}
+                    <div className="popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      title={`Appearance: ${themeModeLabel(themeSettings.themeMode)} (Cmd+Shift+D)`}
+                      onClick={() => {
+                        cycleTheme();
+                      }}
+                    >
+                      <ThemeModeIcon mode={themeSettings.themeMode} size={14} />
+                      <span>Appearance ({themeModeLabel(themeSettings.themeMode)})</span>
+                      <kbd className="popover-kbd">Cmd+Shift+D</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`popover-item ${settingsOpen ? "is-active" : ""}`}
+                      title="Settings (Cmd+,)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setAiOpen(false);
+                        setToolsOpen(false);
+                        setSettingsOpen((v) => !v);
+                      }}
+                    >
+                      <SettingsIcon size={14} />
+                      <span>Settings</span>
+                      <kbd className="popover-kbd">Cmd+,</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item"
+                      title="About Folio"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setAboutOpen(true);
+                      }}
+                    >
+                      <InfoIcon size={14} />
+                      <span>About Folio</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </header>
 
@@ -3688,19 +4191,36 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     </div>
                   );
                 })}
+                <button
+                  type="button"
+                  className="tab-add-btn"
+                  onClick={openWelcomeTab}
+                  title="New Tab (Cmd+T)"
+                  aria-label="New tab"
+                >
+                  <PlusIcon size={13} />
+                </button>
               </div>
-              <button
-                type="button"
-                className="tab-add-btn"
-                onClick={openWelcomeTab}
-                title="New Tab (Cmd+T)"
-                aria-label="New tab"
-              >
-                <PlusIcon size={13} />
-              </button>
             </nav>
           )}
         </div>
+
+        {activeDoc && !canvasMode && !focusMode && (
+          <div className="doc-header-meta-bar">
+            <span className="doc-header-meta-label" title={effectiveActiveTab.path ?? activeDoc.metadata.fileName}>
+              {activeDoc.metadata.fileName}
+              {activeMetaSubtitle ? ` · ${activeMetaSubtitle}` : ""}
+            </span>
+            <PageAiActions
+              fileName={activeDoc.metadata.fileName}
+              filePath={effectiveActiveTab.path}
+              docKind={activeDoc.metadata.kind}
+              readDocumentText={readActiveDocTextForAi}
+              onAskAboutPage={openChatWithPrompt}
+              onNotify={(msg) => setToast(msg)}
+            />
+          </div>
+        )}
 
         {showSearch && (
           <div className="search-cluster" role="search">
@@ -4511,6 +5031,12 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
                     onDirtyChange={getDirtyHandler(tab.id)}
                     onMatchStateChange={getMatchHandler(tab.id)}
                     onMetaChange={getPdfMetaHandler(tab.id)}
+                    onAnnotationsChange={(anns) => {
+                      setAnnotationsByTab((prev) =>
+                        prev[tab.id] === anns ? prev : { ...prev, [tab.id]: anns }
+                      );
+                    }}
+                    onOpenESign={() => setEsignOpen(true)}
                   />
                 )}
 
@@ -4584,6 +5110,8 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             }];
           })}
           onCitation={followCitation}
+          prefillPrompt={aiPrefillPrompt}
+          onClearPrefill={() => setAiPrefillPrompt(null)}
         />
 
         <ToolsDrawer
@@ -4610,6 +5138,7 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
             setToolsOpen(false);
             runAction("print");
           }}
+          onOpenESign={() => setEsignOpen(true)}
           onNotify={(msg) => setToast(msg)}
         />
 
@@ -4680,6 +5209,79 @@ export default function App({ captureMode = false }: { captureMode?: boolean } =
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <SelectionActionBar
+        containerRef={tabPanelsRef}
+        enabled={Boolean(activeDoc) && !effectiveActiveTab.editMode && !canvasMode}
+        docKind={activeDoc?.metadata.kind ?? null}
+        fileName={activeDoc?.metadata.fileName ?? "document"}
+        filePath={effectiveActiveTab.path}
+        activePageNum={effectiveActiveTab.pdfMeta?.pageNum}
+        activeHeading={
+          headings.find((h) => h.id === activeHeadingId)?.text ?? null
+        }
+        onHighlight={handleSelectionHighlight}
+        onComment={handleSelectionComment}
+        onEdit={
+          activeDoc?.initial.kind === "markdown" || activeDoc?.initial.kind === "docx"
+            ? toggleEdit
+            : undefined
+        }
+        onCrop={
+          activeDoc?.initial.kind === "pdf" || activeDoc?.initial.kind === "image"
+            ? () => {
+                if (!effectiveActiveTab.editMode) toggleEdit();
+                setToast("Edit mode opened for cropping.");
+              }
+            : undefined
+        }
+        onAskAi={openChatWithPrompt}
+        onNotify={(msg) => setToast(msg)}
+      />
+
+      {activeDoc?.initial.kind === "pdf" && (
+        <PdfESignModal
+          open={esignOpen}
+          fileName={activeDoc.metadata.fileName}
+          filePath={effectiveActiveTab.path}
+          loadPdfBytes={() => {
+            const handle = pdfRefs.current[currentTabId];
+            if (!handle) return Promise.reject(new Error("PDF viewer is not ready."));
+            return handle.getBytes();
+          }}
+          onClose={() => setEsignOpen(false)}
+          onSuccess={(msg) => setToast(msg)}
+        />
+      )}
+
+      {aboutOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="About Folio"
+          onClick={() => setAboutOpen(false)}
+        >
+          <div className="modal-card about-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="about-header">
+              <FolioMark size={48} />
+              <div>
+                <h2>folio</h2>
+                <p className="about-version">Version 0.2.1 · macOS Universal Document Viewer</p>
+              </div>
+            </div>
+            <p className="about-copy">
+              Fast, local-first viewing, editing, annotation, and electronic signing for Markdown, PDF, DOCX, CSV, XLSX, PPTX, JSON, and images.
+            </p>
+            <div className="about-footer">
+              <span className="about-license">MIT OR Apache-2.0</span>
+              <button type="button" className="mac-btn primary" onClick={() => setAboutOpen(false)}>
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmCloseModal
         fileName={pendingCloseTab ? tabDisplayTitle(pendingCloseTab) : null}

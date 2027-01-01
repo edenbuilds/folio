@@ -591,3 +591,211 @@ test("schema validation discloses unsupported constraints and invalid schemas", 
   assert.ok(validateJsonSchema({}, { required: 1 }).length);
   assert.equal(validateJsonSchema(1, { $schema: "https://json-schema.org/draft/2020-12/schema", title: "N", type: "integer" }).length, 0);
 });
+
+test("annotations CRUD, history, sidecar storage, and JSON/Markdown export work", async () => {
+  const {
+    addAnnotation,
+    createAnnotationHistory,
+    filterAnnotations,
+    formatAnnotationsMarkdown,
+    loadSidecarAnnotations,
+    parseAnnotationsJson,
+    pushAnnotationHistory,
+    redoAnnotationHistory,
+    removeAnnotation,
+    saveSidecarAnnotations,
+    serializeAnnotationsJson,
+    undoAnnotationHistory,
+    updateAnnotation,
+  } = await import("../src/lib/annotations.ts");
+
+  const a1 = {
+    id: "ann-1",
+    type: "highlight",
+    page: 1,
+    color: "#D2FC59",
+    rect: { x: 0.1, y: 0.2, width: 0.4, height: 0.05 },
+    text: "Key finding",
+    createdAt: "2027-01-01T00:00:00.000Z",
+  };
+  const a2 = {
+    id: "ann-2",
+    type: "note",
+    page: 2,
+    color: "#3760F9",
+    rect: { x: 0.5, y: 0.3, width: 0.05, height: 0.05 },
+    comment: "Follow up",
+    createdAt: "2027-01-01T00:01:00.000Z",
+  };
+
+  let list = addAnnotation([], a1);
+  list = addAnnotation(list, a2);
+  assert.equal(list.length, 2);
+  assert.equal(filterAnnotations(list, "all").length, 2);
+  assert.equal(filterAnnotations(list, "highlight").length, 1);
+  assert.equal(filterAnnotations(list, "note")[0].id, "ann-2");
+
+  const updated = updateAnnotation(list, "ann-2", { comment: "Updated comment" });
+  assert.equal(updated[1].comment, "Updated comment");
+  assert.equal(removeAnnotation(updated, "ann-1").length, 1);
+
+  let hist = createAnnotationHistory([]);
+  hist = pushAnnotationHistory(hist, [a1]);
+  hist = pushAnnotationHistory(hist, [a1, a2]);
+  assert.equal(hist.present.length, 2);
+  hist = undoAnnotationHistory(hist);
+  assert.equal(hist.present.length, 1);
+  hist = redoAnnotationHistory(hist);
+  assert.equal(hist.present.length, 2);
+
+  const mem = new Map();
+  const fakeStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => { mem.set(k, v); },
+    removeItem: (k) => { mem.delete(k); },
+  };
+  assert.equal(saveSidecarAnnotations("/tmp/notes.md", list, fakeStorage), true);
+  assert.equal(loadSidecarAnnotations("/tmp/notes.md", fakeStorage).length, 2);
+  assert.equal(saveSidecarAnnotations("/tmp/notes.md", [], fakeStorage), true);
+  assert.equal(loadSidecarAnnotations("/tmp/notes.md", fakeStorage).length, 0);
+
+  const json = serializeAnnotationsJson("notes.md", list, "/tmp/notes.md");
+  const parsed = parseAnnotationsJson(json);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].text, "Key finding");
+  assert.throws(() => parseAnnotationsJson('{"bad":true}'));
+
+  const md = formatAnnotationsMarkdown("notes.md", list);
+  assert.ok(md.includes("# Annotations: notes.md"));
+  assert.ok(md.includes("Key finding"));
+  assert.ok(md.includes("Follow up"));
+  assert.equal(md.includes("\u2014"), false);
+});
+
+test("burnPdfAnnotations writes standard PDF annotation dictionaries and appearance streams", async () => {
+  const { PDFDocument, PDFName, PDFArray } = await import("pdf-lib");
+  const { burnPdfAnnotations } = await import("../src/lib/annotations.ts");
+
+  const doc = await PDFDocument.create();
+  doc.addPage([612, 792]);
+  const baseBytes = new Uint8Array(await doc.save());
+
+  const anns = [
+    { id: "h1", type: "highlight", page: 1, color: "#D2FC59", rect: { x: 0.1, y: 0.1, width: 0.3, height: 0.04 }, text: "Hi", createdAt: "2027-01-01T00:00:00Z" },
+    { id: "u1", type: "underline", page: 1, color: "#3760F9", rect: { x: 0.1, y: 0.2, width: 0.3, height: 0.03 }, createdAt: "2027-01-01T00:00:00Z" },
+    { id: "s1", type: "strike", page: 1, color: "#DC2626", rect: { x: 0.1, y: 0.3, width: 0.3, height: 0.03 }, createdAt: "2027-01-01T00:00:00Z" },
+    { id: "n1", type: "note", page: 1, color: "#D2FC59", rect: { x: 0.5, y: 0.1, width: 0.04, height: 0.04 }, comment: "Check", createdAt: "2027-01-01T00:00:00Z" },
+    { id: "f1", type: "freetext", page: 1, color: "#17161B", rect: { x: 0.5, y: 0.2, width: 0.25, height: 0.05 }, text: "Free note", createdAt: "2027-01-01T00:00:00Z" },
+    { id: "r1", type: "shape", shapeKind: "rect", page: 1, color: "#3760F9", rect: { x: 0.1, y: 0.4, width: 0.2, height: 0.1 }, createdAt: "2027-01-01T00:00:00Z" },
+    { id: "a1", type: "shape", shapeKind: "arrow", page: 1, color: "#17161B", rect: { x: 0.4, y: 0.4, width: 0.2, height: 0.1 }, createdAt: "2027-01-01T00:00:00Z" },
+    { id: "i1", type: "ink", page: 1, color: "#3760F9", rect: { x: 0.1, y: 0.6, width: 0.2, height: 0.1 }, points: [{ x: 0.1, y: 0.6 }, { x: 0.2, y: 0.65 }, { x: 0.3, y: 0.7 }], createdAt: "2027-01-01T00:00:00Z" },
+  ];
+
+  const outBytes = await burnPdfAnnotations(baseBytes, anns);
+  const reloaded = await PDFDocument.load(outBytes);
+  const page = reloaded.getPage(0);
+  const annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+  assert.ok(annots, "Expected /Annots array on page");
+  assert.equal(annots.size(), anns.length);
+
+  const subtypes = [];
+  for (let i = 0; i < annots.size(); i += 1) {
+    const dict = reloaded.context.lookup(annots.get(i));
+    subtypes.push(dict.get(PDFName.of("Subtype")).toString());
+    assert.ok(dict.get(PDFName.of("AP")), "Expected appearance stream /AP on annotation");
+  }
+  assert.deepEqual(subtypes, [
+    "/Highlight",
+    "/Underline",
+    "/StrikeOut",
+    "/Text",
+    "/FreeText",
+    "/Square",
+    "/Line",
+    "/Ink",
+  ]);
+});
+
+test("copyForAi builds clean contextual Markdown and external AI URLs", async () => {
+  const { buildDocumentMarkdownForAi, buildExternalAiUrl, buildSelectionMarkdown } = await import("../src/lib/copyForAi.ts");
+  const selMd = buildSelectionMarkdown({
+    fileName: "spec.pdf",
+    filePath: "/docs/spec.pdf",
+    docKind: "pdf",
+    contextLabel: "Page 3",
+    selectedText: "Line one\nLine two",
+  });
+  assert.ok(selMd.includes("spec.pdf / Page 3"));
+  assert.ok(selMd.includes("> Line one"));
+  assert.ok(selMd.includes("> Line two"));
+  assert.equal(selMd.includes("\u2014"), false);
+
+  const docMd = buildDocumentMarkdownForAi({
+    fileName: "README.md",
+    docKind: "markdown",
+    content: "A".repeat(120),
+    maxChars: 50,
+  });
+  assert.ok(docMd.includes("# README.md"));
+  assert.ok(docMd.includes("truncated at 50 characters"));
+
+  assert.ok(buildExternalAiUrl("chatgpt", "Summarize").startsWith("https://chatgpt.com/?q=Summarize"));
+  assert.ok(buildExternalAiUrl("claude", "Summarize").startsWith("https://claude.ai/new?q=Summarize"));
+});
+
+test("pdfESign computes SHA-256, flattens fields, and appends audit trail only in fill-and-sign mode", async () => {
+  const { PDFDocument } = await import("pdf-lib");
+  const {
+    applyESignAndAuditTrail,
+    computeSha256Hex,
+    deriveInitials,
+    ESIGN_LEGAL_NOTICE,
+    formatFieldSummary,
+  } = await import("../src/lib/pdfESign.ts");
+
+  assert.equal(deriveInitials("Ada Lovelace"), "AL");
+  assert.equal(deriveInitials("Grace"), "GR");
+
+  const doc = await PDFDocument.create();
+  doc.addPage([612, 792]);
+  const baseBytes = new Uint8Array(await doc.save());
+  const expectedHash = await computeSha256Hex(baseBytes);
+  assert.match(expectedHash, /^[0-9a-f]{64}$/);
+
+  const fields = [
+    { id: "f1", type: "signature", page: 1, x: 0.1, y: 0.7, width: 0.3, height: 0.08, label: "Signer" },
+    { id: "f2", type: "initials", page: 1, x: 0.5, y: 0.7, width: 0.1, height: 0.05 },
+    { id: "f3", type: "date", page: 1, x: 0.65, y: 0.7, width: 0.2, height: 0.04 },
+    { id: "f4", type: "text", page: 1, x: 0.1, y: 0.8, width: 0.3, height: 0.04, value: "CTO" },
+    { id: "f5", type: "checkbox", page: 1, x: 0.45, y: 0.8, width: 0.04, height: 0.04, checked: true },
+  ];
+  assert.ok(formatFieldSummary(fields).includes("Signature: 1"));
+
+  const signed = await applyESignAndAuditTrail({
+    pdfBytes: baseBytes,
+    fileName: "agreement.pdf",
+    signerName: "Ada Lovelace",
+    signerEmail: "ada@example.com",
+    mode: "fill-and-sign",
+    fields,
+    signedAt: new Date("2027-01-01T12:00:00.000Z"),
+  });
+  assert.equal(signed.sha256, expectedHash);
+  assert.equal(signed.auditPageAppended, true);
+  assert.equal(signed.fieldCount, 5);
+  const signedDoc = await PDFDocument.load(signed.bytes);
+  assert.equal(signedDoc.getPageCount(), 2);
+  assert.equal(ESIGN_LEGAL_NOTICE.includes("not a CA-issued PAdES or AATL"), true);
+  assert.equal(ESIGN_LEGAL_NOTICE.includes("\u2014"), false);
+
+  const prepared = await applyESignAndAuditTrail({
+    pdfBytes: baseBytes,
+    fileName: "agreement.pdf",
+    signerName: "",
+    mode: "prepare-request",
+    fields: [{ id: "p1", type: "request-placeholder", page: 1, x: 0.1, y: 0.7, width: 0.3, height: 0.08, label: "Sign Here" }],
+  });
+  assert.equal(prepared.auditPageAppended, false);
+  const preparedDoc = await PDFDocument.load(prepared.bytes);
+  assert.equal(preparedDoc.getPageCount(), 1);
+});

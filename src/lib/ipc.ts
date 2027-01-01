@@ -196,6 +196,10 @@ export const chatKeychainSet = (key: string) => invoke<void>("chat_keychain_set"
 export const chatKeychainStatus = () => invoke<boolean>("chat_keychain_status");
 export const chatKeychainDelete = () => invoke<void>("chat_keychain_delete");
 
+export const esignKeychainSet = (data: string) => invoke<void>("esign_keychain_set", { data });
+export const esignKeychainGet = () => invoke<string | null>("esign_keychain_get");
+export const esignKeychainDelete = () => invoke<void>("esign_keychain_delete");
+
 export const detectOllama = () =>
   invoke<{ available: boolean; models: string[] }>("detect_ollama");
 

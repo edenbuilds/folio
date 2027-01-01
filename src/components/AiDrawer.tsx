@@ -23,6 +23,8 @@ interface Props {
   tabs: ChatTab[];
   canvasIds: string[];
   onCitation: (citation: DocCitation) => void;
+  prefillPrompt?: string | null;
+  onClearPrefill?: () => void;
 }
 
 interface Turn {
@@ -68,7 +70,16 @@ function Response({ turn, onCitation }: { turn: Turn; onCitation: Props["onCitat
   );
 }
 
-export function AiDrawer({ open, onClose, activeId, tabs, canvasIds, onCitation }: Props) {
+export function AiDrawer({
+  open,
+  onClose,
+  activeId,
+  tabs,
+  canvasIds,
+  onCitation,
+  prefillPrompt,
+  onClearPrefill,
+}: Props) {
   const [scope, setScope] = useState<ChatScope>("current");
   const [revision, setRevision] = useState(0);
   const [index, setIndex] = useState<{ key: string; count: number; chunks: DocChunk[]; failed: string[] }>();
@@ -117,6 +128,14 @@ export function AiDrawer({ open, onClose, activeId, tabs, canvasIds, onCitation 
   useEffect(() => {
     if (open) composer.current?.focus({ preventScroll: true });
   }, [open]);
+
+  useEffect(() => {
+    if (open && prefillPrompt) {
+      setDraft(prefillPrompt);
+      onClearPrefill?.();
+      window.setTimeout(() => composer.current?.focus({ preventScroll: true }), 40);
+    }
+  }, [open, prefillPrompt, onClearPrefill]);
 
   useEffect(() => {
     const log = thread.current;

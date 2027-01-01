@@ -2453,6 +2453,75 @@ pub async fn chat_keychain_delete() -> std::result::Result<(), String> {
     chat_keychain::delete()
 }
 
+#[cfg(all(feature = "byok", target_os = "macos"))]
+mod esign_keychain {
+    use security_framework::passwords;
+
+    const SERVICE: &str = "com.folio.app.esign";
+    const ACCOUNT: &str = "saved-signature";
+    const ITEM_NOT_FOUND: i32 = -25300;
+
+    pub fn set(data: &str) -> Result<(), String> {
+        passwords::set_generic_password(SERVICE, ACCOUNT, data.as_bytes())
+            .map_err(|_| "Could not save signature in macOS Keychain.".into())
+    }
+
+    pub fn read() -> Result<Option<String>, String> {
+        match passwords::get_generic_password(SERVICE, ACCOUNT) {
+            Ok(bytes) => String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|_| "Invalid stored signature data.".into()),
+            Err(e) if e.code() == ITEM_NOT_FOUND => Ok(None),
+            Err(_) => Err("Could not read signature from macOS Keychain.".into()),
+        }
+    }
+
+    pub fn delete() -> Result<(), String> {
+        match passwords::delete_generic_password(SERVICE, ACCOUNT) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == ITEM_NOT_FOUND => Ok(()),
+            Err(_) => Err("Could not remove signature from macOS Keychain.".into()),
+        }
+    }
+}
+
+#[cfg(not(all(feature = "byok", target_os = "macos")))]
+mod esign_keychain {
+    pub fn set(_: &str) -> Result<(), String> {
+        Err("Keychain is unavailable in this build.".into())
+    }
+    pub fn read() -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    pub fn delete() -> Result<(), String> {
+        Err("Keychain is unavailable in this build.".into())
+    }
+}
+
+const MAX_ESIGN_KEYCHAIN_BYTES: usize = 512 * 1024;
+
+#[tauri::command]
+pub async fn esign_keychain_set(data: String) -> std::result::Result<(), String> {
+    let trimmed = data.trim();
+    if trimmed.is_empty() {
+        return Err("Signature data cannot be empty.".into());
+    }
+    if trimmed.len() > MAX_ESIGN_KEYCHAIN_BYTES {
+        return Err("Signature image is too large to store in Keychain (max 512 KB).".into());
+    }
+    esign_keychain::set(trimmed)
+}
+
+#[tauri::command]
+pub async fn esign_keychain_get() -> std::result::Result<Option<String>, String> {
+    esign_keychain::read()
+}
+
+#[tauri::command]
+pub async fn esign_keychain_delete() -> std::result::Result<(), String> {
+    esign_keychain::delete()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -234,6 +234,10 @@ export interface PdfViewerHandle extends EditorSaveHandle, SearchNavigationHandl
   jumpToPage: (pageNum1Based: number) => void;
   reorderPage: (fromPage1Based: number, toPage1Based: number) => Promise<void>;
   getPageCount: () => number;
+  getPageNum: () => number;
+  getBytes: () => Promise<Uint8Array>;
+  addAnnotation: (ann: import("../lib/annotations").FolioAnnotation) => void;
+  removeAnnotation: (id: string) => void;
   zoomIn: () => void;
   zoomOut: () => void;
   resetZoom: () => void;
